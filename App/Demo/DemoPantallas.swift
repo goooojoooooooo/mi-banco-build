@@ -15,6 +15,13 @@ extension DemoMode {
     /// `-MiBancoDemoExpandedAlertBare`: el mismo aviso sin historial del comercio ni gasto de hoy (la extensión no tiene
     /// nada que añadir al texto).
     static var expandedAlertIsBare: Bool { isActive && arguments.contains("-MiBancoDemoExpandedAlertBare") }
+    /// `-MiBancoDemoExpandedAlertPerson` / `-MiBancoDemoExpandedAlertUnnamed` (Pantallas, ronda 2): el mismo aviso con
+    /// una persona (un pago a alguien) o sin nombre de contraparte, en vez de una tienda.
+    static var expandedAlertIsPerson: Bool { isActive && arguments.contains("-MiBancoDemoExpandedAlertPerson") }
+    static var expandedAlertIsUnnamed: Bool { isActive && arguments.contains("-MiBancoDemoExpandedAlertUnnamed") }
+    /// `-MiBancoDemoOldFlightBalance` (Pantallas, ronda 2): vuelve el defecto de antes, el saldo pequeño de la tarjeta que
+    /// vuela sigue a la vista al posarse. Solo para ver en rojo su prueba.
+    static var oldFlightBalance: Bool { isActive && arguments.contains("-MiBancoDemoOldFlightBalance") }
     /// `-MiBancoDemoOldFlightFace` (Pantallas, ronda 1): vuelve el defecto de antes, la cara de la tarjeta que vuela se
     /// apaga antes del 34 % del vuelo. Solo para ver en rojo la prueba del vuelo.
     static var oldFlightFace: Bool { isActive && arguments.contains("-MiBancoDemoOldFlightFace") }
@@ -25,7 +32,7 @@ extension DemoMode {
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
 /// «vueloFotogramas=42;vueloEnBlanco=0;vuelosAcabados=1;vueloBanco=rev;desfaseRotulo=0.0;saldoPequenoAlPosarse=0;
-/// avisoAlto=96».
+/// asimetria=0.0;esperaAlPosar=16;avisoAlto=96».
 @MainActor @Observable final class PantallasProbe {
     static let shared = PantallasProbe()
 
@@ -33,38 +40,65 @@ extension DemoMode {
     /// fundiéndose al aterrizar. Los escribe el dibujo: no observados.
     @ObservationIgnored var flightFrames = 0
     @ObservationIgnored var blankFlightFrames = 0
-    /// Dónde está dibujado ahora el rótulo de la copia (lo apunta la copia). No observado.
+    /// Dónde están dibujados ahora el rótulo y la tarjeta de la copia (los apunta la copia). No observados.
     @ObservationIgnored var copyLabelFrame: CGRect?
+    @ObservationIgnored var copyCardFrame: CGRect?
+    /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
+    @ObservationIgnored var lastBalanceOpacity: Double = 1
+    /// Cuándo se dibujó el primer fotograma con la copia a menos de 1 pt de su llegada.
+    @ObservationIgnored var arrivedAt: Date?
     /// Sube al acabar cada vuelo: la sonda se vuelve a leer con los contadores de ese vuelo.
     var flightsFinished = 0
-    /// Del último aterrizaje: el banco, la distancia (pt) entre el rótulo de la copia y el de la cabecera al empezar el
-    /// fundido, y la opacidad (en %) del saldo pequeño de la copia en ese instante.
+    /// Del último aterrizaje, al empezar el fundido: el banco; la distancia (pt) entre el rótulo de la copia y el de la
+    /// cabecera; la opacidad (en %) DIBUJADA del saldo pequeño; la diferencia (pt) entre los márgenes izquierdo y derecho
+    /// de la tarjeta respecto a la cabecera; y cuánto (ms, a velocidad real) estuvo la copia quieta antes del fundido.
     var landedBank = "-"
     var labelOffset = "-"
     var smallBalanceAtLanding = "-"
+    var asymmetry = "-"
+    var restBeforeFade = "-"
     /// El alto que pediría la extensión para el aviso ampliado («-» sin medir, «nil» si no hay medida).
     var alertHeight = "-"
 
-    func recordFlightFrame(labelOpacity: Double, fading: Bool) {
-        flightFrames += 1
-        if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
+    func beginFlight() {
+        arrivedAt = nil
+        lastBalanceOpacity = 1
     }
 
-    func recordLanding(bank: BankID?, labelDestination: CGRect?, smallBalanceOpacity: Double) {
+    /// Un fotograma dibujado de la copia: la opacidad de su rótulo y de su saldo, y cuánto le queda (pt) para llegar.
+    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, remaining: CGFloat, fading: Bool) {
+        flightFrames += 1
+        if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
+        lastBalanceOpacity = balanceOpacity
+        if arrivedAt == nil, remaining < 1 { arrivedAt = Date() }
+    }
+
+    func recordLanding(bank: BankID?, labelDestination: CGRect?, destination: CGRect?) {
         landedBank = bank?.rawValue ?? "-"
         if let a = copyLabelFrame, let b = labelDestination {
             labelOffset = String(format: "%.1f", hypot(a.minX - b.minX, a.minY - b.minY))
         } else {
             labelOffset = "nil"
         }
-        smallBalanceAtLanding = String(Int((smallBalanceOpacity * 100).rounded()))
+        smallBalanceAtLanding = String(Int((lastBalanceOpacity * 100).rounded()))
+        if let card = copyCardFrame, let header = destination {
+            asymmetry = String(format: "%.1f", abs((card.minX - header.minX) - (header.maxX - card.maxX)))
+        } else {
+            asymmetry = "nil"
+        }
+        if let arrivedAt {
+            let real = Date().timeIntervalSince(arrivedAt) / max(DemoMode.motionScale, 0.01)
+            restBeforeFade = String(Int((real * 1000).rounded()))
+        } else {
+            restBeforeFade = "nil"
+        }
     }
 
     var summary: String {
         [
             "vueloFotogramas=\(flightFrames)", "vueloEnBlanco=\(blankFlightFrames)", "vuelosAcabados=\(flightsFinished)",
             "vueloBanco=\(landedBank)", "desfaseRotulo=\(labelOffset)", "saldoPequenoAlPosarse=\(smallBalanceAtLanding)",
-            "avisoAlto=\(alertHeight)",
+            "asimetria=\(asymmetry)", "esperaAlPosar=\(restBeforeFade)", "avisoAlto=\(alertHeight)",
         ].joined(separator: ";")
     }
 }
@@ -140,7 +174,18 @@ struct ExpandedAlertPreview: View {
     }
 
     /// Un pago inventado en una tienda, con saldo, historial del comercio y gasto de hoy (salvo `-…Bare`).
+    /// Una tienda («Prueba»); con `-…Person`, un pago a una persona inventada; con `-…Unnamed`, sin contraparte.
     private static var movement: Movement {
+        if DemoMode.expandedAlertIsPerson {
+            var m = Movement(bank: .rev, amountCents: -1250, merchant: "Nombre Inventado", kind: .payment,
+                             source: .notification, date: .now)
+            m.personPayment = true
+            return m
+        }
+        if DemoMode.expandedAlertIsUnnamed {
+            return Movement(bank: .rev, amountCents: -1250, merchant: nil, kind: .payment, source: .notification,
+                            date: .now)
+        }
         var m = Movement(bank: .rev, amountCents: -1250, merchant: "Prueba", kind: .payment, source: .notification,
                          date: .now)
         m.isShop = true

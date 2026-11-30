@@ -106,6 +106,9 @@ struct CardFlightLayer: View {
         // La copia se dibuja YA, encima de la tarjeta tocada: así sigue a la vista cuando el abanico se va y la pantalla
         // del banco aún no ha apuntado su cabecera.
         current = request
+        #if DEBUG
+        PantallasProbe.shared.beginFlight()
+        #endif
         travel = .zero
         distance = 0
         progress = 0
@@ -178,7 +181,7 @@ struct CardFlightLayer: View {
         // la cabecera, y cuánto se ve aún el saldo pequeño de la copia (el mismo cálculo con que se dibuja).
         if onHeader {
             PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination,
-                                                smallBalanceOpacity: CardFlyer.balanceOpacity(at: progress))
+                                                destination: flight.destination)
         }
         #endif
     }
@@ -209,11 +212,15 @@ private struct CardFlyer: View {
     let labelOffset: CGPoint
 
     @Environment(\.cardFlightProgress) private var progress
+    @Environment(\.cardFlightTravelLength) private var travelLength
     @Environment(\.cardFlightFading) private var fading
 
     /// El saldo pequeño: entero hasta el 55 % del vuelo, apagado del todo al 85 %.
     static func balanceOpacity(at k: CGFloat) -> Double {
-        Double(max(0, min(1, (0.85 - k) / 0.30)))
+        #if DEBUG
+        if DemoMode.oldFlightBalance { return 1 }
+        #endif
+        return Double(max(0, min(1, (0.85 - k) / 0.30)))
     }
 
     /// El rótulo: siempre a la vista (`-MiBancoDemoOldFlightFace`, solo DEBUG: el defecto de antes, apagado al 34 %).
@@ -227,7 +234,7 @@ private struct CardFlyer: View {
     var body: some View {
         let k = min(max(progress, 0), 1)
         let label = Self.labelOpacity(at: progress)
-        let _ = probe(label)
+        let _ = probe(label, balance: Self.balanceOpacity(at: progress))
         ZStack(alignment: .topLeading) {
             CardSurface(material: card.material, moves: false)
             if let cents {
@@ -259,12 +266,16 @@ private struct CardFlyer: View {
             .opacity(label)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .modifier(CopyCardProbe())
     }
 
     /// Solo DEBUG (demo): apunta cada fotograma dibujado de la copia con la opacidad de su rótulo.
-    private func probe(_ labelOpacity: Double) -> Bool {
+    private func probe(_ labelOpacity: Double, balance: Double) -> Bool {
         #if DEBUG
-        if DemoMode.isActive { PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, fading: fading) }
+        if DemoMode.isActive {
+            PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, balanceOpacity: balance,
+                                                    remaining: (1 - min(progress, 1)) * travelLength, fading: fading)
+        }
         #endif
         return true
     }
@@ -275,6 +286,8 @@ extension EnvironmentValues {
     @Entry var cardFlightProgress: CGFloat = 0
     /// La copia se está fundiendo al aterrizar.
     @Entry var cardFlightFading = false
+    /// Lo que recorre la copia (pt), para saber cuánto le queda.
+    @Entry var cardFlightTravelLength: CGFloat = 0
 }
 
 /// El vuelo de la copia, solo con transformaciones: se desplaza `travel` × el avance del muelle, sube 20 pt a mitad de
@@ -298,6 +311,7 @@ private struct CardFlightEffect: ViewModifier, Animatable {
         content
             .environment(\.cardFlightProgress, k)
             .environment(\.cardFlightFading, fading)
+            .environment(\.cardFlightTravelLength, hypot(travel.x, travel.y))
             .rotation3DEffect(.degrees(9 * arc), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotationEffect(.degrees(spin))
             .offset(x: travel.x * k, y: travel.y * k - 20 * arc)
@@ -312,6 +326,24 @@ private struct CopyLabelProbe: ViewModifier {
         if DemoMode.isActive {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 PantallasProbe.shared.copyLabelFrame = $0
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Solo DEBUG (demo): apunta dónde está dibujada la tarjeta de la copia, para medir al posarse si queda centrada sobre
+/// la cabecera. En Release no hace nada.
+private struct CopyCardProbe: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.isActive {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                PantallasProbe.shared.copyCardFrame = $0
             }
         } else {
             content

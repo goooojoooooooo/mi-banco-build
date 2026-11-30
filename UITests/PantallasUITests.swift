@@ -90,6 +90,43 @@ final class PantallasUITests: XCTestCase {
         XCTAssertFalse(joined.contains("Prueba"), "Con el ojo cerrado la extensión enseña el nombre del comercio: \(joined)")
         XCTAssertNil(joined.range(of: #"\d,\d{2}"#, options: .regularExpression),
                      "Con el ojo cerrado la extensión enseña un importe: \(joined)")
+        // Ronda 2: ningún dígito (ni el número de compras) y la tienda sin nombre.
+        XCTAssertNil(joined.range(of: #"\d"#, options: .regularExpression),
+                     "Con el ojo cerrado la extensión enseña un número: \(joined)")
+        XCTAssertTrue(joined.contains("Este mes en este comercio"), "Con el ojo cerrado, la tienda es «este comercio»: \(joined)")
+        XCTAssertTrue(joined.contains("varias compras"), "Con el ojo cerrado, las compras sin número: \(joined)")
+    }
+
+    /// Con el ojo abierto y una tienda: su nombre y el número de compras.
+    func testExpandedAlertForAShopWithTheEyeOpenNamesIt() throws {
+        let joined = extensionTexts([]).joined(separator: " | ")
+        XCTAssertTrue(joined.contains("Este mes en Prueba"), "Con el ojo abierto falta la tienda: \(joined)")
+        XCTAssertTrue(joined.contains("3 compras"), "Con el ojo abierto falta el número de compras: \(joined)")
+    }
+
+    /// Un pago a una persona: la franja nunca habla de «comercio» ni cuenta «compras», ni con el ojo abierto ni cerrado;
+    /// con el ojo cerrado, tampoco su nombre ni un número.
+    func testExpandedAlertForAPersonNeverSaysShopOrPurchases() throws {
+        for eye in [[String](), ["-MiBancoDemoPrivate"]] {
+            let joined = extensionTexts(["-MiBancoDemoExpandedAlertPerson"] + eye).joined(separator: " | ")
+            XCTAssertFalse(joined.contains("comercio"), "Con una persona la extensión dice «comercio» (\(eye)): \(joined)")
+            XCTAssertFalse(joined.contains("compra"), "Con una persona la extensión cuenta compras (\(eye)): \(joined)")
+            if !eye.isEmpty {
+                XCTAssertFalse(joined.contains("Nombre Inventado"), "Con el ojo cerrado sale el nombre de la persona: \(joined)")
+                XCTAssertNil(joined.range(of: #"\d"#, options: .regularExpression), "Con el ojo cerrado sale un número: \(joined)")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Sin contraparte conocida: ni «comercio» ni «compras» (no se sabe si es una tienda).
+    func testExpandedAlertForAnUnknownCounterpartyNeverSaysShop() throws {
+        for eye in [[String](), ["-MiBancoDemoPrivate"]] {
+            let joined = extensionTexts(["-MiBancoDemoExpandedAlertUnnamed"] + eye).joined(separator: " | ")
+            XCTAssertFalse(joined.contains("comercio"), "Sin contraparte la extensión dice «comercio» (\(eye)): \(joined)")
+            XCTAssertFalse(joined.contains("compra"), "Sin contraparte la extensión cuenta compras (\(eye)): \(joined)")
+            app.terminate()
+        }
     }
 
     /// Sin historial ni gasto de hoy, la extensión no tiene nada que añadir: pide un alto mínimo (nada de plataforma
@@ -157,6 +194,30 @@ final class PantallasUITests: XCTestCase {
         let offset = Double(p["desfaseRotulo"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
         XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+    }
+
+    /// Ronda 2 (N-1): al posarse, la tarjeta queda centrada sobre la cabecera (los dos márgenes iguales: ninguna esquina
+    /// cortada ni hueco a un lado) y el fundido empieza en cuanto llega (sin tiempo muerto con la tarjeta quieta).
+    func testLandingIsCenteredAndWithoutDeadTime() throws {
+        openRevolutFromTheFan([])
+        let p = landRevolut()
+        let asymmetry = Double(p["asimetria"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(asymmetry, 1.5, "Al posarse, la tarjeta no queda centrada sobre la cabecera: \(p)")
+        let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")
+    }
+
+    /// La sonda del saldo pequeño puede fallar: con el defecto de antes (`-MiBancoDemoOldFlightBalance`, el saldo se
+    /// queda a la vista) la prueba tiene que fallar por el saldo, y solo por eso.
+    func testSmallBalanceProbeCanFail() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("el saldo pequeño de la copia aún se ve") }
+        continueAfterFailure = true
+        XCTExpectFailure("Con el saldo de antes, se ve al posarse", options: options) {
+            openRevolutFromTheFan(["-MiBancoDemoOldFlightBalance"])
+            let p = landRevolut()
+            XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+        }
     }
 
     /// La sonda del vuelo puede fallar: con el defecto de antes (`-MiBancoDemoOldFlightFace`, la cara se apaga antes del

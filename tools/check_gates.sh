@@ -307,7 +307,7 @@ self_test() {
   printf 'public let appDisplayName = "Onyx"\n' > Core/Sources/MiBancoCore/AppName.swift
   printf 'Text("Mi Banco")\nlet k = "com.mibanco.banking"\nlet x = "Abre MiBanco ya"\nlet a = ["-MiBancoDemoToday", "group.com.mibanco.shared"]\nlet f = "MiBanco-%s.json"\n// en mibanco://cb\n' '\\(dia)' > App/Views/Nombre.swift
   printf '<title>Mi Banco</title>\n' > Redirect/index.html
-  printf 'targets:\n  A:\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n        CFBundleDisplayName: Mi Banco\n' > project.yml
+  printf 'targets:\n  A:\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n        CFBundleDisplayName: Mi Banco\n  MiBancoNotification:\n    info:\n      properties:\n        ALTAppGroups: [g]\n        NSExtension:\n          NSExtensionAttributes:\n            UNNotificationExtensionDefaultContentHidden: true\n            UNNotificationExtensionInitialContentSizeRatio: 0.6\n' > project.yml
   git -c core.autocrlf=false -c core.safecrlf=false add -A >/dev/null 2>&1
   o=$(correr)
   esperar "registros: print" "$o" 'App/Log\.swift:2:'
@@ -339,6 +339,9 @@ self_test() {
   esperar "manifiesto ausente en App" "$o" 'App/PrivacyInfo\.xcprivacy$'
   esperar "manifiesto ausente en NotificationExt" "$o" 'NotificationExt/PrivacyInfo\.xcprivacy$'
   esperar "manifiesto ausente en Widgets" "$o" 'Widgets/PrivacyInfo\.xcprivacy$'
+  esperar "aviso ampliado: hueco inicial grande" "$o" 'InitialContentSizeRatio debe ser <= 0.05 \(hay: 0.6\)'
+  esperar "aviso ampliado: texto del sistema oculto" "$o" 'DefaultContentHidden debe ser false \(hay: true\)'
+  esperar "aviso ampliado: grupo de apps en la extension" "$o" 'extension de avisos no debe usar el grupo de apps'
   esperar "resumen con fallos" "$o" 'Comprobaciones: [0-9]+ fallo'
 
   printf 'UIPasteboard.general\n' > App/MoveMoney/Pasteboard.swift
@@ -354,7 +357,7 @@ self_test() {
   mkdir -p App NotificationExt Widgets Core/Sources/MiBancoCore .github/workflows
   printf 'public let appDisplayName = "Onyx"\n' > Core/Sources/MiBancoCore/AppName.swift
   printf 'let k = "com.mibanco.banking"\nlet s = "mibanco"\nlet t = AppIdentity.displayName\n' > App/Ids.swift
-  printf 'targets:\n  A:\n    sources:\n      - path: App/PrivacyInfo.xcprivacy\n      - path: NotificationExt/PrivacyInfo.xcprivacy\n      - path: Widgets/PrivacyInfo.xcprivacy\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n' > project.yml
+  printf 'targets:\n  A:\n    sources:\n      - path: App/PrivacyInfo.xcprivacy\n      - path: NotificationExt/PrivacyInfo.xcprivacy\n      - path: Widgets/PrivacyInfo.xcprivacy\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n  MiBancoNotification:\n    info:\n      properties:\n        NSExtension:\n          NSExtensionAttributes:\n            UNNotificationExtensionDefaultContentHidden: false\n            UNNotificationExtensionInitialContentSizeRatio: 0.01\n' > project.yml
   for m in App/PrivacyInfo.xcprivacy NotificationExt/PrivacyInfo.xcprivacy Widgets/PrivacyInfo.xcprivacy; do
     printf '<plist><dict><key>NSPrivacyTracking</key><false/><key>NSPrivacyTrackingDomains</key><array/><key>NSPrivacyCollectedDataTypes</key><array/><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>\n' > "$m"
   done

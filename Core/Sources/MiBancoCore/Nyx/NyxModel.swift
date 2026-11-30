@@ -415,6 +415,27 @@ public struct NyxMemory: Codable, Equatable, Sendable {
         }
     }
 
+    /// Ronda 1 (I-3): marca como vistas solo las entradas que se enseñaron (`ids`), sin tocar las que lleguen después.
+    public mutating func markSeen(_ ids: Set<String>, now: Date) {
+        for index in entries.indices where entries[index].status == .new && ids.contains(entries[index].id) {
+            entries[index].status = .seen
+            entries[index].statusAt = now
+        }
+    }
+
+    /// Ronda 1 (I-2, I-4): un aviso dentro de la app que se apuntó en espera (`.list`) y que la interfaz acaba de
+    /// enseñar de verdad: pasa a `.banner` («Te lo dije en la app») y solo ahora cuenta como interrupción.
+    /// false si la entrada no existe o ya no está en espera (no cuenta dos veces).
+    @discardableResult
+    public mutating func confirmBanner(_ id: String, now: Date) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].delivery == .list else { return false }
+        let old = entries[index]
+        entries[index] = NyxEntry(observation: old.observation, delivery: .banner, status: old.status, statusAt: old.statusAt)
+        interruptions.append(now)
+        lastInterruption[old.observation.situation.rawValue] = now
+        return true
+    }
+
     public mutating func prune(now: Date) {
         let entryCutoff = now.addingTimeInterval(-Double(Self.entryRetentionDays) * 86_400)
         let historyCutoff = now.addingTimeInterval(-Double(Self.historyRetentionDays) * 86_400)

@@ -98,8 +98,11 @@ private func computeNyxBaselines(in state: LedgerState, now: Date, calendar: Cal
 
 /// Observaciones de dinero: espejos de `immediateAlerts` sobre `newMovementIDs` y vigilantes de estado (cobros que no caben,
 /// presupuestos y gasto por categoría por encima de lo habitual). Sin duplicados, ordenadas por prioridad y fecha.
+/// `publishedInstantAlertIDs` (ronda 1, m-1): en el momento «aviso», solo cuenta como «Te avisó Avisos» lo que Avisos
+/// publicó de verdad; nil = todo lo de ese momento (comportamiento de antes).
 public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovementIDs: [UUID],
-                                 moment: NyxMoment, now: Date, calendar: Calendar) -> [NyxObservation] {
+                                 moment: NyxMoment, now: Date, calendar: Calendar,
+                                 publishedInstantAlertIDs: Set<String>? = nil) -> [NyxObservation] {
     let exclusions = spendingExclusions(in: state, now: now)
     let subs = activeSubscriptions(in: state, now: now, calendar: calendar, notSpending: exclusions)
     let subKeys = Set(subs.map(\.id))
@@ -108,7 +111,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
     let ledger = Ledger(state: state)
     let statuses = budgetStatuses(in: state, month: now, now: now, calendar: calendar,
                                   notSpending: exclusions, subscriptionKeys: subKeys)
-    let viaInstant = (moment == .notice)
+    let noticeMoment = (moment == .notice)
 
     var raw: [NyxObservation] = []
 
@@ -120,6 +123,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
         let merchantKey = normalizeMerchant(m.merchant ?? "")
 
         for alert in alerts {
+            let viaInstant = noticeMoment && (publishedInstantAlertIDs?.contains(alert.id) ?? true)
             switch alert.kind {
             case .unusualPayment:
                 let previous = index.payments(for: merchantKey)

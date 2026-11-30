@@ -13,6 +13,8 @@ final class AlertModel {
     var isIncome = false
     var isNegative = false
     var merchant: String?
+    /// Con el ojo cerrado y una persona: no llega su nombre; se dice «Ingreso de una persona» / «Pago a una persona».
+    var person = false
     /// Saldo de este banco antes y después del movimiento (nil = sin saldo configurado u omitido con el ojo cerrado).
     var balanceBefore: Int?
     var balanceAfter: Int?
@@ -45,6 +47,7 @@ final class AlertModel {
         isIncome = (info["isIncome"] as? Bool) ?? (amountCents > 0)
         isNegative = (info["isNegative"] as? Bool) ?? (amountCents < 0)
         merchant = info["merchant"] as? String
+        person = (info["person"] as? Bool) ?? false
         let balances = (info["balances"] as? [String: Int]) ?? [:]
         balanceAfter = bank.flatMap { balances[$0.rawValue] }
         balanceBefore = (info["previousBalance"] as? Int) ?? balanceAfter

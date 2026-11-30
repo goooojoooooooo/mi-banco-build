@@ -36,7 +36,12 @@ private extension MovementActivityAttributes.ContentState {
         return sign + text
     }
     /// Lo que pasó, sin repetir el importe: el comercio o, si no hay, "Pago"/"Ingreso".
-    var headline: String { merchant ?? (isIncome ? "Ingreso" : "Pago") }
+    var headline: String {
+        if let merchant { return merchant }
+        // I-2 (avisos reales): con el ojo cerrado no viaja el nombre de una persona.
+        if person == true { return personHeadline(kind: isIncome ? .income : .payment) }
+        return isIncome ? "Ingreso" : "Pago"
+    }
     var amountColor: Color { isIncome ? Theme.income : Theme.label }
     var balanceText: String {
         guard showsBalance else { return "Saldo sin configurar" }

@@ -278,13 +278,17 @@ public struct LedgerState: Codable, Equatable, Sendable {
     /// La cuenta remunerada de Revolut que puso el dueño (Plan 12); nil = no hay y no se escribe: los libros de antes se
     /// leen y se vuelven a guardar igual.
     public var savings: SavingsAccount?
+    /// Lo último que llegó por «Pasar aviso a Onyx», por banco (`quickNoticeLogKey`): solo la hora y qué se hizo, sin
+    /// cifras ni texto. nil = nunca ha llegado nada y no se escribe (los libros de antes se leen igual).
+    public var quickNoticeLog: [String: QuickNoticeSighting]?
 
     public init(balances: [BankID: ManualBalance] = [:], movements: [Movement] = [], unread: [UnreadNotice] = [],
                 alertSettings: AlertSettings = AlertSettings(), mutedMerchants: Set<String> = [],
                 categoryOverrides: [String: SpendingCategory] = [:], budgets: Budgets = Budgets(),
                 dismissedSubscriptions: Set<String> = [],
                 links: [BankID: BankLinkInfo] = [:], statementCoverage: [BankID: [DateInterval]] = [:],
-                guideSightings: [String: GuideSighting] = [:], savings: SavingsAccount? = nil) {
+                guideSightings: [String: GuideSighting] = [:], savings: SavingsAccount? = nil,
+                quickNoticeLog: [String: QuickNoticeSighting]? = nil) {
         self.balances = balances
         self.movements = movements
         self.unread = unread
@@ -297,10 +301,11 @@ public struct LedgerState: Codable, Equatable, Sendable {
         self.statementCoverage = statementCoverage
         self.guideSightings = guideSightings
         self.savings = savings
+        self.quickNoticeLog = quickNoticeLog
     }
 
     private enum CodingKeys: String, CodingKey { case balances, movements, unread, alertSettings, mutedMerchants, categoryOverrides, budgets, dismissedSubscriptions
-        case links, statementCoverage, guideSightings, savings
+        case links, statementCoverage, guideSightings, savings, quickNoticeLog
     }
 
     /// Los libros guardados antes de los avisos no traen ajustes ni silenciados: valores por defecto.
@@ -319,6 +324,8 @@ public struct LedgerState: Codable, Equatable, Sendable {
         // Tolerante: un registro ausente o estropeado no impide abrir el libro.
         guideSightings = (try? c.decodeIfPresent([String: GuideSighting].self, forKey: .guideSightings)) ?? [:]
         savings = try c.decodeIfPresent(SavingsAccount.self, forKey: .savings)
+        // Tolerante, como el registro de las guías: estropeado o ausente = nada que enseñar.
+        quickNoticeLog = (try? c.decodeIfPresent([String: QuickNoticeSighting].self, forKey: .quickNoticeLog)) ?? nil
     }
 }
 
@@ -336,6 +343,9 @@ public enum IngestOutcome: Equatable, Sendable {
     case duplicate
     case ignored
     case unread
+    /// Un aviso de dinero de `bank` sin importe: se guardó sin leer (saldo sin tocar). Es el punto de enganche para pedir
+    /// a ese banco sus datos al día (`IngestRunner.movementWithoutAmount(bank:)`).
+    case unreadWithoutAmount(bank: BankID)
 }
 
 /// Calendario de los días en la lógica de `ingest` (que no recibe calendario): gregoriano, Madrid.
@@ -531,6 +541,8 @@ public struct Ledger: Sendable {
                 restored.guideSightings[key] = local
             }
         }
+        // El registro de «Pasar aviso a Onyx» es de este iPhone (dice si SU automatización funciona): no sale de una copia.
+        restored.quickNoticeLog = state.quickNoticeLog
         state = restored
     }
 
@@ -570,6 +582,11 @@ public struct Ledger: Sendable {
             switch parseNotification(bank: b, title: title, subtitle: subtitle, body: body) {
             case .ignore:
                 return .ignored
+            case .noAmount:
+                // Un movimiento sin importe nunca se tira: queda sin leer de ese banco, sin tocar el saldo.
+                let text = [title, subtitle, body].compactMap { $0 }.joined(separator: "\n")
+                let stored = storeUnread(bank: b, text: text, now: now)
+                return stored == .unread ? .unreadWithoutAmount(bank: b) : stored
             case .unreadable:
                 return storeUnread(bank: b, text: [title, subtitle, body].compactMap { $0 }.joined(separator: "\n"), now: now)
             case .movement(let m):

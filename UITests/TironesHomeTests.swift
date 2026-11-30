@@ -32,11 +32,11 @@ final class TironesHomeTests: XCTestCase {
     }
 
     /// Bloqueo → Inicio con el libro grande y las consultas de la apertura; devuelve la sonda ya cerrada.
-    private func openHomeAfterUnlock(bigLedger: Bool = true) -> [String: String] {
+    private func openHomeAfterUnlock(bigLedger: Bool = true, extra: [String] = []) -> [String: String] {
         app = XCUIApplication()
         app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoPerfProbe", "-MiBancoDemoOpenSync",
                                "-MiBancoDemoLock", "-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
-            + (bigLedger ? ["-MiBancoDemoBigLedger"] : [])
+            + (bigLedger ? ["-MiBancoDemoBigLedger"] : []) + extra
         app.launch()
         // El bloqueo de demo se quita solo a los ~4 s y la sonda se cierra 3 s después del montaje.
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 40), "Inicio no aparece tras el bloqueo")
@@ -52,6 +52,16 @@ final class TironesHomeTests: XCTestCase {
         let p = openHomeAfterUnlock(bigLedger: false)
         print("TIRONES-UI-PEQUENO " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
         XCTAssertEqual(p["listo"], "1")
+    }
+
+    /// Ronda 1, C1: una consulta a un banco termina (su relectura aparte lee el almacén aún SIN el pago) y 50 ms después
+    /// llega un pago con la app abierta. Al final el pago tiene que estar en el libro, en la lista y con «Te quedan»: la
+    /// relectura vieja nunca puede tapar la llegada.
+    func testLlegadaEnPlenaRelecturaNoSePierde() throws {
+        let p = openHomeAfterUnlock(extra: ["-MiBancoDemoRaceArrival"])
+        let summary = p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        print("TIRONES-UI-LLEGADA " + summary)
+        XCTAssertEqual(p["llegada"], "libro,lista,teQuedan", "La llegada en plena relectura: \(summary)")
     }
 
     /// Tras desbloquear (con dos consultas a bancos que cambian el libro mientras Inicio se monta): la instantánea se

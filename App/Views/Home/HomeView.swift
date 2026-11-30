@@ -480,6 +480,7 @@ struct HomeView: View {
         // Tirones (`-MiBancoDemoPerfProbe`, `-MiBancoDemoOpenSync`): la medida empieza con el montaje.
         PerfProbe.shared.markReveal()
         model.demoSimulateOpen()
+        model.demoRaceArrival()
         #endif
         beginEntrance(.assembly)
         #if DEBUG

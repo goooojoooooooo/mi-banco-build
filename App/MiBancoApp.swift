@@ -201,6 +201,9 @@ private struct AppShellView: View {
                     // Va por encima del bloqueo SOLO mientras este se está fundiendo (ya desbloqueado).
                     LaunchExit(from: geometry.from, cold: exit.cold) {
                         shell.apply(.exitFinished(id: exit.id))
+                        #if DEBUG
+                        PerfProbe.shared.mark("vueloFin")
+                        #endif
                     }
                     .id(exit.id)
                     .transition(transition(of: .exit))
@@ -491,6 +494,7 @@ private struct AppShellView: View {
             if seconds > 0 { try? await Task.sleep(for: .seconds(seconds), tolerance: .milliseconds(20)) }
             shell.apply(.lockFadeFinished(id: fade))
             #if DEBUG
+            PerfProbe.shared.mark("fundidoFin")
             LaunchProbe.shared.lockFading = shell.lockFading
             LaunchProbe.shared.slotHiddenByLock = shell.hidesBrandSlot
             if !shell.lockFading { LaunchProbe.shared.lockFadesWithItsMark = false }

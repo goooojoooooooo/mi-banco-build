@@ -255,11 +255,12 @@ final class LedgerModel {
     private func backgroundLoader() -> @Sendable () -> LedgerState? {
         #if DEBUG
         if DemoMode.isActive {
+            // Con `-MiBancoDemoOpenSync` la demo tiene «almacén»: se lee tal como está AHORA (como `ledger.json`).
+            if let data = demoStore { return { try? JSONDecoder().decode(LedgerState.self, from: data) } }
             if let incoming = demoIncoming {
                 demoIncoming = nil
                 return { incoming }
             }
-            if let data = demoStore { return { try? JSONDecoder().decode(LedgerState.self, from: data) } }
             return { nil }
         }
         #endif
@@ -483,7 +484,33 @@ final class LedgerModel {
             : .wallet(bank: .ima, amount: "23,45", merchant: "Carrefour")
         guard case .stored = ledger.ingest(input, now: clock) else { return }
         demoIncoming = ledger.state
+        // Con «almacén» de demo, el pago queda escrito en él (como el intent escribe `ledger.json`).
+        if demoStore != nil { demoStore = try? JSONEncoder().encode(ledger.state) }
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+    }
+
+    /// Demo (`-MiBancoDemoRaceArrival`, ronda 1 C1): a los 1,8 s del montaje acaba una consulta a un banco (su relectura
+    /// aparte lee el almacén SIN el pago) y 50 ms después llega un pago. Al cerrar la sonda se mira si el pago está en el
+    /// libro, en la lista y con «Te quedan».
+    func demoRaceArrival() {
+        guard DemoMode.racesArrival, demoStore != nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1_800))
+            NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self else { return }
+            self.demoSimulateArrival(income: false)
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let id = self.arrival?.id else { return }
+            PerfProbe.shared.raceCheck = { [weak self] in
+                guard let self else { return "-" }
+                let inLedger = self.state.movements.contains { $0.id == id }
+                let inList = self.snapshot.searchIndex.contains { $0.id == id }
+                let left = self.snapshot.balanceAfter[id] != nil
+                return [inLedger ? "libro" : "sinLibro", inList ? "lista" : "sinLista", left ? "teQuedan" : "sinTeQuedan"]
+                    .joined(separator: ",")
+            }
+        }
     }
     #endif
 

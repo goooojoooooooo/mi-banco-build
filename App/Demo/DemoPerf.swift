@@ -20,6 +20,11 @@ extension DemoMode {
     /// monta, llegan dos consultas a bancos que cambian el libro (la hora de la última consulta) y lo avisan con
     /// `ledgerDidSyncFromBank`, a los 0,3 s y a los 0,9 s.
     static var simulatesOpenSync: Bool { isActive && arguments.contains("-MiBancoDemoOpenSync") }
+
+    /// `-MiBancoDemoRaceArrival` (con `-MiBancoDemoOpenSync`): a los 1,8 s del desbloqueo termina una consulta a un banco
+    /// (relectura aparte del almacén, que aún no tiene el pago) y 50 ms después llega un pago de Cartera (ronda 1, C1). La
+    /// sonda dice al cerrar si el pago está en el libro, en la lista y con «Te quedan» (`llegada=libro,lista,teQuedan`).
+    static var racesArrival: Bool { isActive && arguments.contains("-MiBancoDemoRaceArrival") }
 }
 
 /// Solo DEBUG (`-MiBancoDemoPerfProbe`): lo que cuesta abrir Inicio. Cuenta las reconstrucciones de la instantánea (y
@@ -44,6 +49,17 @@ extension DemoMode {
     @ObservationIgnored private var launchBuilds = 0
     @ObservationIgnored private var launchMainMs = 0.0
     @ObservationIgnored private var published = false
+    /// Momentos con nombre desde el desbloqueo (ms): fin del fundido del bloqueo, fin del vuelo de la marca.
+    @ObservationIgnored private var marks: [String] = []
+    /// `-MiBancoDemoRaceArrival`: cómo acabó la llegada que cae en plena relectura (lo rellena el modelo al cerrar).
+    @ObservationIgnored var raceCheck: (@MainActor () -> String)?
+
+    /// Un momento con nombre (solo dentro de la ventana de medida).
+    func mark(_ name: String) {
+        guard DemoMode.exposesPerfProbe, let revealAt else { return }
+        let ms = (CACurrentMediaTime() - revealAt) * 1_000
+        if ms <= Self.window * 1_000 { marks.append("\(name)@\(Int(ms.rounded()))") }
+    }
 
     nonisolated static let signposter = OSSignposter(subsystem: "com.mibanco.app", category: "Tirones")
 
@@ -106,7 +122,9 @@ extension DemoMode {
             "listo=1", "reconstrucciones=\(builds.count)", "principalMaxMs=\(r(mainMax))", "principalSumaMs=\(r(mainSum))",
             "totalMaxMs=\(r(totalMax))", "peorHuecoMs=\(r(worst))", "fotogramaMs=\(r(frame))", "tirones=\(hitches)",
             "fotogramas=\(gaps.count)", "huecos=\(gapList.isEmpty ? "-" : gapList)",
-            "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)", "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
+            "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)",
+            "marcas=\(marks.isEmpty ? "-" : marks.joined(separator: ","))", "llegada=\(raceCheck?() ?? "-")",
+            "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
         ].joined(separator: ";")
     }
 

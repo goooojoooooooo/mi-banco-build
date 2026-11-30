@@ -99,6 +99,8 @@ struct CardCarousel: View {
             links: links,
             total: snapshot.total,
             savingsCents: snapshot.savings?.cents,
+            // Remunerada 2: a Ajustes sin foco (con `.rev` se abriría la ficha del banco conectado, que no tiene la pregunta).
+            savingsToConfirm: snapshot.savingsToConfirm.count, onOpenSavingsToConfirm: { onEdit(nil) },
             monthSpent: snapshot.monthSpent[card] ?? 0,
             portfolioSummary: portfolioSummary,
             portfolioLastImport: portfolioLastImport,

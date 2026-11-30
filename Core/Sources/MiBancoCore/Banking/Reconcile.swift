@@ -193,6 +193,7 @@ extension Ledger {
                 }
             }
             if !toDelete.isEmpty {
+                carrySavingsAnswers(removing: toDelete)
                 state.movements.removeAll { toDelete.contains($0.id) }
                 report.removed = toDelete.count
             }

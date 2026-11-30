@@ -11,6 +11,9 @@ struct AccountCardView: View {
     let total: Int?
     /// La cuenta remunerada de Revolut (estimada), ya dentro de `total`: «Todo» la enseña en su línea para que cuadre.
     var savingsCents: Int? = nil
+    /// Remunerada 2: traspasos con la remunerada por confirmar; «Todo» lo dice bajo su línea y lleva a Ajustes › Saldos.
+    var savingsToConfirm = 0
+    var onOpenSavingsToConfirm: () -> Void = {}
     let monthSpent: Int
     var portfolioSummary: PortfolioSummary? = nil
     var portfolioLastImport: Date? = nil
@@ -49,12 +52,21 @@ struct AccountCardView: View {
                     balances: balances,
                     total: total,
                     savingsCents: savingsCents,
+                    savingsToConfirm: savingsToConfirm,
                     portfolioSummary: portfolioSummary,
                     revealed: revealed
                 )
             }
             .buttonStyle(CardPressStyle(onPressing: onPressing))
             .accessibilityIdentifier("card-front-\(card.rawValue)")
+            // Encima de la cara (no dentro de su botón, que voltea la tarjeta), en el hueco que la cara le deja abajo.
+            .overlay(alignment: .bottomLeading) {
+                if card == .all, savingsCents != nil, savingsToConfirm > 0 {
+                    SavingsConfirmLink(count: savingsToConfirm, action: onOpenSavingsToConfirm)
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 20)
+                }
+            }
             .modifier(FlipFace(angle: flipped ? 180 : 0, isBack: false))
 
             CardBack(
@@ -170,12 +182,46 @@ private struct FlipPeek: ViewModifier {
     }
 }
 
+/// Remunerada 2: «1 traspaso por confirmar» bajo la línea de la remunerada de «Todo». Lleva a Ajustes › Saldos, donde se
+/// responde (cambio de pestaña, ninguna presentación). Con el ojo cerrado, sin cifras: «Traspasos por confirmar».
+private struct SavingsConfirmLink: View {
+    let count: Int
+    let action: () -> Void
+
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        let text = preferences.privateMode ? "Traspasos por confirmar"
+            : count == 1 ? "1 traspaso por confirmar" : "\(count) traspasos por confirmar"
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(text)
+                    .titan(.meta)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Theme.label2)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(preferences.privateMode ? "Hay traspasos con la remunerada por confirmar. Abre Ajustes."
+            : count == 1 ? "Hay un traspaso con la remunerada por confirmar. Abre Ajustes."
+            : "Hay \(count) traspasos con la remunerada por confirmar. Abre Ajustes.")
+        .accessibilityIdentifier("card-savings-confirm")
+    }
+}
+
 /// Cara delantera: «Todo» (total y los tres bancos), un banco (logo, saldo, estado, total al pie) o «Inversiones».
 private struct CardFront: View {
     let card: AccountCard
     let balances: [BankID: BalanceInfo]
     let total: Int?
     var savingsCents: Int? = nil
+    var savingsToConfirm = 0
     let portfolioSummary: PortfolioSummary?
     let revealed: Bool
 
@@ -230,6 +276,10 @@ private struct CardFront: View {
                             .accessibilityIdentifier("card-savings")
                     }
                     .padding(.top, 10)
+                    // El hueco de «N traspasos por confirmar» (`SavingsConfirmLink`, encima de la cara).
+                    if savingsToConfirm > 0 {
+                        Color.clear.frame(height: 44).accessibilityHidden(true)
+                    }
                 }
             } else if card == .investments {
                 investmentsFooter

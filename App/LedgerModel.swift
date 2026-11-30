@@ -350,9 +350,11 @@ final class LedgerModel {
     }
 
     /// Pone o corrige la cuenta remunerada: el saldo de ahora pasa a ser la base (Plan 12).
+    /// Remunerada 2: con el mismo saldo que se ve (solo cambia el interés, o nada) se queda la base y sus respuestas.
     func setSavings(cents: Int, annualRateBasisPoints: Int?) throws {
-        try mutate { $0.setSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock) }
-        refreshRevolutForSavingsBase()
+        var newBaseline = false
+        try mutate { newBaseline = $0.saveSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock) }
+        if newBaseline { refreshRevolutForSavingsBase() }
     }
 
     /// Remunerada 2: respuesta a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?».
@@ -374,7 +376,15 @@ final class LedgerModel {
         #endif
         guard state.links[.rev] != nil else { return }
         Task { [weak self] in
-            _ = await BankSync.shared.refresh(trigger: .manual, only: .rev)
+            let first = await BankSync.shared.refresh(trigger: .manual, only: .rev)
+            // Remunerada 2: si otra consulta acababa de hacerse (120 s entre consultas), se reintenta una vez cuando se
+            // pueda, solo con la app delante. Lo que traiga una consulta tardía se pregunta (Core, `savingsTransferTiming`).
+            if case .skipped(.fresh)? = first[.rev] {
+                try? await Task.sleep(for: .seconds(SyncPolicy.userPresentSpacing + 1))
+                if !Task.isCancelled, UIApplication.shared.applicationState == .active {
+                    _ = await BankSync.shared.refresh(trigger: .manual, only: .rev)
+                }
+            }
             var waited = 0
             while BankSyncStatus.shared.running.contains(.rev), waited < 60 {
                 try? await Task.sleep(for: .seconds(1))

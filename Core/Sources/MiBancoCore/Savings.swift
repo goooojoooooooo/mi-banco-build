@@ -108,8 +108,15 @@ struct SavingsTransferCandidate {
     let timing: SavingsTransferTiming
     let answer: SavingsTransferAnswer?
 
-    /// Mueve el saldo: es posterior, o era dudoso y el dueño dijo «No, súmalo».
-    var counts: Bool { timing == .after || (timing == .unsure && answer == .add) }
+    /// Mueve el saldo. La respuesta del dueño manda: «Sí, ya estaba» no cuenta nunca (aunque su apuntado llegue al día
+    /// siguiente) y «No, súmalo» cuenta salvo que el traspaso sea anterior a la base. Sin respuesta, solo lo posterior.
+    var counts: Bool {
+        switch answer {
+        case .alreadyIncluded: false
+        case .add: timing != .before
+        case nil: timing == .after
+        }
+    }
     /// Falta la respuesta del dueño.
     var awaitsAnswer: Bool { timing == .unsure && answer == nil }
 }
@@ -188,7 +195,19 @@ func savingsTransferTiming(_ m: Movement, _ account: SavingsAccount) -> SavingsT
     guard let firstSeen else { return .unsure }
     if firstSeen <= account.baselineAt { return .before }
     guard let covered = account.coveredThrough else { return .unsure }
-    return firstSeen > covered ? .after : .before
+    if firstSeen > covered { return .after }
+    // Lo que trajo esa consulta ya estaba dentro solo si acabó enseguida (60 s): una más tardía (el reintento tras los
+    // 120 s entre consultas) pudo traer un traspaso hecho después de poner el saldo. Se pregunta.
+    return covered.timeIntervalSince(account.baselineAt) > savingsQuickSyncWindow ? .unsure : .before
+}
+
+/// Cuánto puede tardar la consulta de después de guardar para que lo que traiga se tome por «ya estaba».
+let savingsQuickSyncWindow: TimeInterval = 60
+
+/// Los ids de los traspasos que esperan la respuesta del dueño (no mueven la remunerada todavía).
+func savingsTransferIDsAwaitingAnswer(in state: LedgerState, now: Date) -> Set<UUID> {
+    guard let account = state.savings else { return [] }
+    return Set(savingsTransferCandidates(in: state, account: account, now: now).filter(\.awaitsAnswer).map(\.movement.id))
 }
 
 extension Ledger {
@@ -196,6 +215,26 @@ extension Ledger {
     public mutating func setSavings(balanceCents: Int, annualRateBasisPoints: Int?, now: Date) {
         let rate = annualRateBasisPoints.flatMap { $0 > 0 ? $0 : nil }
         state.savings = SavingsAccount(baselineCents: balanceCents, baselineAt: now, annualRateBasisPoints: rate)
+    }
+
+    /// ¿Guardar este saldo en el editor sería una base nueva? Solo si cambia el importe respecto al que se ve ahora (o si
+    /// aún no hay remunerada). Una base nueva incluye lo que esté por confirmar: el editor lo dice antes de guardar.
+    public func savingsSaveStartsNewBaseline(balanceCents: Int, now: Date) -> Bool {
+        guard state.savings != nil, let shown = savingsBalance(now: now) else { return true }
+        return shown.cents != balanceCents
+    }
+
+    /// Guardar desde el editor. Con el mismo saldo que se ve (solo cambia el interés, o nada) se queda la base, la consulta
+    /// que la cubre y las respuestas; con otro saldo, base nueva (`setSavings`). Devuelve si se puso una base nueva.
+    @discardableResult
+    public mutating func saveSavings(balanceCents: Int, annualRateBasisPoints: Int?, now: Date) -> Bool {
+        guard savingsSaveStartsNewBaseline(balanceCents: balanceCents, now: now) else {
+            let rate = annualRateBasisPoints.flatMap { $0 > 0 ? $0 : nil }
+            if state.savings?.annualRateBasisPoints != rate { state.savings?.annualRateBasisPoints = rate }
+            return false
+        }
+        setSavings(balanceCents: balanceCents, annualRateBasisPoints: annualRateBasisPoints, now: now)
+        return true
     }
 
     /// Deja de seguir la cuenta remunerada: el libro queda como si nunca se hubiera puesto.
@@ -227,10 +266,38 @@ extension Ledger {
     /// súmalo» (cuenta). Vale para esta base: poner otra empieza de cero.
     public mutating func answerSavingsTransfer(id: UUID, alreadyIncluded: Bool) {
         guard var account = state.savings else { return }
-        var answers = account.transferAnswers ?? [:]
-        answers[id.uuidString] = alreadyIncluded ? .alreadyIncluded : .add
+        let answer: SavingsTransferAnswer = alreadyIncluded ? .alreadyIncluded : .add
+        // Las de movimientos que ya no están en el libro se van.
+        let present = Set(state.movements.map(\.id.uuidString))
+        var answers = (account.transferAnswers ?? [:]).filter { present.contains($0.key) }
+        answers[id.uuidString] = answer
+        // El par pendiente↔apuntado es UN traspaso: la respuesta va con los dos, así sigue al que quede.
+        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
+        for pair in Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
+        where pair.pending.id == id || pair.booked.id == id {
+            answers[pair.pending.id.uuidString] = answer
+            answers[pair.booked.id.uuidString] = answer
+        }
         account.transferAnswers = answers
         state.savings = account
+    }
+
+    /// La sincronización va a borrar estos movimientos (pendientes que el banco ya no da). Si uno tenía su apuntado con
+    /// otra clave, lo que decidía pasa al apuntado: su respuesta, o «ya estaba» si era de antes de la base. Así el
+    /// traspaso no se pregunta dos veces ni cuenta tras «Sí, ya estaba». Las respuestas de los borrados se van.
+    mutating func carrySavingsAnswers(removing ids: Set<UUID>) {
+        guard var account = state.savings, !ids.isEmpty else { return }
+        var answers = account.transferAnswers ?? [:]
+        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
+        for pair in Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
+        where ids.contains(pair.pending.id) && !ids.contains(pair.booked.id) && isSavingsTransfer(pair.booked) {
+            let carried = answers[pair.pending.id.uuidString]
+                ?? (savingsTransferTiming(pair.pending, account) == .before ? .alreadyIncluded : nil)
+            if let carried, answers[pair.booked.id.uuidString] == nil { answers[pair.booked.id.uuidString] = carried }
+        }
+        for id in ids { answers[id.uuidString] = nil }
+        account.transferAnswers = answers.isEmpty ? nil : answers
+        if account != state.savings { state.savings = account }
     }
 
     /// El movimiento se borró o es «no es mío»: su respuesta se va con él (y sin respuestas el campo no se escribe).
@@ -282,11 +349,20 @@ public func formatAnnualRate(_ basisPoints: Int) -> String {
     return "\(basisPoints < 0 ? "-" : "")\(m / 100),\(frac < 10 ? "0" : "")\(frac)\u{00A0}%"
 }
 
-/// La pregunta de un traspaso por confirmar. Sin cifras (tampoco la fecha), así vale igual con el ojo cerrado.
-public func savingsConfirmQuestion(baselineAt: Date, now: Date) -> String {
-    madridCalendar.isDate(baselineAt, inSameDayAs: now)
-        ? "¿Este traspaso de hoy ya estaba en el saldo que pusiste?"
-        : "¿Este traspaso ya estaba en el saldo que pusiste?"
+/// La pregunta de un traspaso por confirmar, que dice de cuál habla: su importe y su día («de hoy» o «del 10 de
+/// noviembre»). Con el ojo cerrado, sin ninguna cifra: ni importe ni fecha.
+public func savingsConfirmQuestion(_ transfer: Movement, baselineAt: Date, now: Date, hidden: Bool) -> String {
+    let today = madridCalendar.isDate(baselineAt, inSameDayAs: now)
+    if hidden {
+        return today ? "¿El traspaso de hoy ya estaba en el saldo que pusiste?"
+            : "¿El traspaso del día en que pusiste el saldo ya estaba en él?"
+    }
+    let amount = formatEUR(abs(transfer.amountCents))
+    let parts = madridCalendar.dateComponents([.day, .month], from: baselineAt)
+    let months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+                  "noviembre", "diciembre"]
+    let day = today ? "de hoy" : "del \(parts.day ?? 1) de \(months[max(0, min(11, (parts.month ?? 1) - 1))])"
+    return "¿El traspaso de \(amount) \(day) ya estaba en el saldo que pusiste?"
 }
 
 /// Hacia dónde va un traspaso por confirmar, visto desde la remunerada (el importe va aparte, con su máscara).

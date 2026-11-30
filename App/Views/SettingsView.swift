@@ -167,10 +167,10 @@ struct SettingsView: View {
                             if bank == .rev {
                                 SavingsRow(savings: model.snapshot.savings, onOpen: { present(.savings) })
                                 // Remunerada 2: los traspasos del día de la base que no se sabe si ya estaban en el saldo.
-                                if let base = model.state.savings?.baselineAt {
-                                    ForEach(Ledger(state: model.state).savingsTransfersToConfirm(now: now)) { transfer in
-                                        SavingsConfirmRow(transfer: transfer,
-                                                          question: savingsConfirmQuestion(baselineAt: base, now: now),
+                                // La lista sale de la instantánea (se calcula una vez por cambio del libro, no en cada dibujo).
+                                if let base = model.snapshot.savings?.baselineAt {
+                                    ForEach(model.snapshot.savingsToConfirm) { transfer in
+                                        SavingsConfirmRow(transfer: transfer, baselineAt: base, now: now,
                                                           onAnswer: { included in answerSavingsTransfer(transfer.id, included) })
                                     }
                                 }
@@ -668,67 +668,6 @@ private struct BalanceRow: View {
             }
             return "Estimado · corregido \(whenCorrected)"
         }
-    }
-}
-
-/// Remunerada 2: un traspaso del día de la base que no se sabe si ya estaba en el saldo que puso el dueño. No mueve el
-/// saldo hasta que responde, con un toque: «Sí, ya estaba» (no se suma nunca) o «No, súmalo». Con el ojo cerrado no lleva
-/// ninguna cifra (el importe va con `MaskedText` y la pregunta no tiene fecha ni números).
-private struct SavingsConfirmRow: View {
-    let transfer: Movement
-    let question: String
-    let onAnswer: (Bool) -> Void
-
-    @Environment(AppPreferences.self) private var preferences
-
-    var body: some View {
-        let hidden = preferences.privateMode
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(question)
-                    .titan(.callout)
-                    .foregroundStyle(Theme.label)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: Theme.Space.small) {
-                    Text(savingsConfirmDirection(transfer))
-                        .titan(.meta)
-                        .foregroundStyle(Theme.label3)
-                    Spacer(minLength: Theme.Space.small)
-                    MaskedText(cents: abs(transfer.amountCents), hidden: hidden)
-                        .titan(.meta)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.label2)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("savings-confirm")
-            HStack(spacing: 10) {
-                answerButton("Sí, ya estaba", spoken: "Sí, ya estaba en el saldo", id: "savings-confirm-included",
-                             included: true)
-                answerButton("No, súmalo", spoken: "No, súmalo al saldo", id: "savings-confirm-add", included: false)
-            }
-        }
-        .padding(.leading, 44)
-        .padding(.vertical, 6)
-        .listRowBackground(Theme.grouped)
-        .listRowSeparatorTint(Theme.separator)
-    }
-
-    private func answerButton(_ title: String, spoken: String, id: String, included: Bool) -> some View {
-        Button {
-            onAnswer(included)
-        } label: {
-            Text(title)
-                .titan(.meta)
-                .fontWeight(.semibold)
-                .foregroundStyle(Theme.label)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Theme.raised, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel(spoken)
-        .accessibilityIdentifier(id)
     }
 }
 

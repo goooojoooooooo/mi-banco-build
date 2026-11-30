@@ -120,7 +120,8 @@ struct WalletFan: View {
     }
 
     /// En dos tiempos, sin doble exposición: primero el negro tapa Inicio (cabecera, título, ojo y la tarjeta grande con
-    /// su total) en 0,10 s; solo entonces las tarjetas salen de debajo y «Tus tarjetas» entra (0,15 s, subiendo 6 pt).
+    /// su total) en 0,10 s; casi al final (a los 0,07 s) las tarjetas salen de debajo y «Tus tarjetas» entra (0,15 s,
+    /// subiendo 6 pt).
     private func open() {
         // Con Reducir movimiento, dos fundidos que se solapan: el abanico empieza cuando el negro ya tapa la mayor
         // parte de Inicio (nunca dos cabeceras legibles a la vez) y antes de que acabe (nunca un fotograma en negro).
@@ -137,9 +138,12 @@ struct WalletFan: View {
             return
         }
         let first: Animation = motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.10))
-        withAnimation(first) {
-            dark = true
-        } completion: {
+        withAnimation(first) { dark = true }
+        // Las tarjetas empiezan a los 0,07 s, con Inicio ya por debajo del ~10 %: no esperan a que el negro acabe
+        // (Pantallas: esperar a su `completion` dejaba un par de fotogramas en negro total antes del montón).
+        let overlap = motion.seconds(0.07)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(overlap))
             guard !closing, picked == nil else { return }
             withAnimation(motion.calmAnimation(.snap)) { fanned = true }
             withAnimation(motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.15))) { headerIn = true }
@@ -357,6 +361,13 @@ private struct FanCard: View {
         .buttonStyle(.pressable)
         .onChange(of: fanned, initial: true) { _, now in
             guard now, !labelShown else { return }
+            // Sin retraso (la de delante del montón), el texto está desde el primer fotograma de la tarjeta.
+            if labelDelay == 0 {
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { labelShown = true }
+                return
+            }
             withAnimation(.easeOut(duration: motion.seconds(0.12)).delay(labelDelay)) { labelShown = true }
         }
         .accessibilityElement(children: .ignore)

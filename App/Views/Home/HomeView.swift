@@ -631,10 +631,18 @@ struct HomeView: View {
     /// Una tarjeta del abanico: la de un banco abre su pantalla (el vuelo ya está apuntado); «Todo» e «Inversiones»
     /// se quedan delante en el carrusel.
     private func pickFromFan(_ card: AccountCard) {
-        fan = nil
         if let bank = card.bank {
             openBankSettings(bank)
+            // Con Reducir movimiento la pantalla del banco entra con un fundido: el abanico se queda debajo hasta que
+            // acaba (un fundido cruzado del abanico al banco; antes Inicio asomaba entre los dos).
+            guard kit.reduce else { fan = nil; return }
+            let wait = kit.fadeDuration
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                fan = nil
+            }
         } else {
+            fan = nil
             withAnimation(kit.reduce ? nil : kit.animation(.snap)) { selection = card }
         }
     }

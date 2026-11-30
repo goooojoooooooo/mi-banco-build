@@ -129,8 +129,12 @@ struct CardFlightLayer: View {
         // llegar al instante con la app cargada).
         try? await Task.sleep(for: .seconds(spec.response))
         guard !Task.isCancelled else { return }
-        // Fundido cruzado: la cabecera entra mientras la copia se va, con el mismo fundido.
+        // Fundido cruzado: la cabecera entra mientras la copia se va, con el mismo fundido. Si la cabecera se ha asentado
+        // en otro sitio mientras la copia volaba (su entrada sube unos puntos), la copia se desliza hasta él al fundirse:
+        // el logo y el nombre de las dos coinciden y no se ven dos nombres desplazados.
+        let settled = flight.destination.map(Self.landing(on:)) ?? target
         withAnimation(motion.fade) {
+            target = settled
             fading = true
             land(onHeader: true)
         }
@@ -216,13 +220,18 @@ extension EnvironmentValues {
 private struct CardFlightEffect: ViewModifier, Animatable {
     var progress: CGFloat
     let from: CGRect
-    let to: CGRect
+    var to: CGRect
     let distance: CGFloat
     let fading: Bool
 
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    /// El avance y el marco de llegada: si la cabecera acaba de asentarse en otro sitio, la copia se desliza hasta él
+    /// mientras se funde (nunca un salto).
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGRect.AnimatableData> {
+        get { AnimatablePair(progress, to.animatableData) }
+        set {
+            progress = newValue.first
+            to.animatableData = newValue.second
+        }
     }
 
     func body(content: Content) -> some View {

@@ -219,10 +219,12 @@ private func moved(_ l: Ledger, now: Date = nov(10, 20)) -> Int? {
     // MARK: Textos
 
     @Test func questionTextHasNoDigits() {
-        #expect(savingsConfirmQuestion(baselineAt: nov(10, 10), now: nov(10, 20))
-                == "¿Este traspaso de hoy ya estaba en el saldo que pusiste?")
-        #expect(savingsConfirmQuestion(baselineAt: nov(10, 10), now: nov(11, 9))
-                == "¿Este traspaso ya estaba en el saldo que pusiste?")
+        // Ronda 1: la pregunta nombra el traspaso (ver `SavingsConfirmRound1Tests.questionNamesTheTransfer`).
+        let twenty = row(-2_000, 10, imported: nil)
+        #expect(savingsConfirmQuestion(twenty, baselineAt: nov(10, 10), now: nov(10, 20), hidden: true)
+                == "¿El traspaso de hoy ya estaba en el saldo que pusiste?")
+        #expect(savingsConfirmQuestion(twenty, baselineAt: nov(10, 10), now: nov(11, 9), hidden: true)
+                .rangeOfCharacter(from: .decimalDigits) == nil)
         #expect(savingsConfirmDirection(row(-2_000, 10, imported: nil)) == "Entra en la remunerada")
         #expect(savingsConfirmDirection(row(100, 10, imported: nil)) == "Sale de la remunerada")
     }

@@ -33,12 +33,28 @@ import Testing
 
     /// Lo mismo que pide `LedgerSnapshot.init` a Core, pieza a pieza, con su tiempo.
     @Test func costeDeCadaPiezaDeLaInstantanea() throws {
+        // Antes: sin memoria (como antes de Tirones). Después: la primera pasada llena la memoria y la segunda la lee (lo
+        // que pasa en cada reconstrucción tras la primera).
+        let before = try PureMemoSwitch.$bypass.withValue(true) { try pieces() }
+        let cold = try pieces()
+        let warm = try pieces()
+        print("TIRONES-CORE antes " + before.joined(separator: " "))
+        print("TIRONES-CORE primera " + cold.joined(separator: " "))
+        print("TIRONES-CORE siguientes " + warm.joined(separator: " "))
+        #expect(before.count > 10 && cold.count == before.count && warm.count == before.count)
+    }
+
+    private func pieces() throws -> [String] {
         let now = Self.now
         let cal = Calendar.current
         let state = BigLedgerFixture.state(now: now)
         let ledger = Ledger(state: state)
         var lines: [String] = ["movimientos=\(state.movements.count)"]
-        func add(_ name: String, _ value: Double) { lines.append("\(name)=\((value * 10).rounded() / 10)ms") }
+        var sum = 0.0
+        func add(_ name: String, _ value: Double) {
+            sum += value
+            lines.append("\(name)=\((value * 10).rounded() / 10)ms")
+        }
 
         let data = try JSONEncoder().encode(state)
         add("json-decode", ms { _ = try? JSONDecoder().decode(LedgerState.self, from: data) })
@@ -89,7 +105,7 @@ import Testing
         })
         let style = Date.FormatStyle(locale: Locale(identifier: "es_ES")).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
         add("formatoHoras", ms { for m in state.movements { _ = m.date.formatted(style) } })
-        print("TIRONES-CORE " + lines.joined(separator: " "))
-        #expect(lines.count > 10)
+        lines.append("suma=\(sum.rounded())ms")
+        return lines
     }
 }

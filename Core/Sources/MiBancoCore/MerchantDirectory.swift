@@ -4,6 +4,13 @@
 /// "MERCADONA Torrejón, S.A." -> "mercadona torrejon".
 /// Minúsculas, sin tildes, sin apóstrofos, el resto de signos como espacio y sin sufijos societarios al final.
 public func normalizeMerchant(_ raw: String) -> String {
+    normalizedMerchantMemo.value(for: raw, compute: normalizeMerchantUncached)
+}
+
+private let normalizedMerchantMemo = PureMemo<String, String>(limit: 8_192)
+
+/// `normalizeMerchant` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func normalizeMerchantUncached(_ raw: String) -> String {
     var out = ""
     for ch in raw.lowercased() {
         if ch == "'" || ch == "’" || ch == "`" || ch == "´" { continue }
@@ -37,6 +44,15 @@ public func merchantDomain(for merchant: String) -> String? {
 /// no casan nunca: pueden ser una persona o una "HM Hospitales". Con `isShop` true casan si lo que sigue
 /// solo parece tienda/ciudad/número ("ZARA ES 1234 MADRID"), no otro negocio ("Mango Bar", "Shell Mercado").
 public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
+    merchantDomainMemo.value(for: MerchantShopKey(text: merchant, isShop: isShop)) {
+        merchantDomainUncached(for: $0.text, isShop: $0.isShop)
+    }
+}
+
+private let merchantDomainMemo = PureMemo<MerchantShopKey, String?>(limit: 8_192)
+
+/// `merchantDomain(for:isShop:)` sin memoria (recorre el directorio hasta tres veces).
+func merchantDomainUncached(for merchant: String, isShop: Bool) -> String? {
     // Primero sobre el nombre limpio (sin pasarelas, formas jurídicas, ciudades ni códigos de tienda).
     let cleaned = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     if !cleaned.isEmpty, let hit = longestAlias(in: cleaned, isShop: isShop) { return hit }

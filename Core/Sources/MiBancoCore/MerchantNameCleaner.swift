@@ -7,6 +7,13 @@ import Foundation
 /// - quita ciudades y provincias españolas y código país (`ES`/`ESP`) al final;
 /// - quita números de tienda/sucursal (`1234`, `#42`, `TIENDA 12`, `SUC 05`) y códigos de referencia al final, sin romper marcas con número (`100 Montaditos`, `O2`, `Todo a 100`).
 public func cleanMerchantName(_ raw: String) -> String {
+    cleanedMerchantMemo.value(for: raw, compute: cleanMerchantNameUncached)
+}
+
+private let cleanedMerchantMemo = PureMemo<String, String>(limit: 8_192)
+
+/// `cleanMerchantName` sin memoria.
+func cleanMerchantNameUncached(_ raw: String) -> String {
     let folded = foldKeepingSeparators(raw)
     guard !folded.isEmpty else { return "" }
 

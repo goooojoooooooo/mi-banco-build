@@ -58,6 +58,13 @@ final class LedgerModel {
     @ObservationIgnored private var doneMoveTimers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var resolvingMoves = false
     @ObservationIgnored private var generation = 0
+    /// Sube cada vez que se publica un estado nuevo: una relectura hecha aparte sobre un estado anterior no se publica.
+    @ObservationIgnored private var stateGeneration = 0
+    /// Relectura del almacén en marcha fuera del hilo principal, y lo que se le ha pedido mientras tanto.
+    @ObservationIgnored private var backgroundReload: Task<Void, Never>?
+    @ObservationIgnored private var pendingReload = PendingReload()
+    /// Hasta cuándo se monta Inicio: hasta entonces no se publica ninguna relectura hecha aparte.
+    @ObservationIgnored private var quietUntil: ContinuousClock.Instant?
     /// Presupuestos escritos que no se entienden («abc»): se quedan (solo en memoria) para enseñarlos con su error al
     /// volver a la pantalla, en vez de perderse sin decir nada.
     @ObservationIgnored var budgetDrafts: [BudgetScope: String] = [:]
@@ -149,9 +156,122 @@ final class LedgerModel {
         return LedgerSnapshot(state: state, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
     }
 
-    /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén.
+    /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén, fuera del hilo
+    /// principal (ver `reloadInBackground`).
     func sceneDidBecomeActive() {
-        reload()
+        reloadInBackground(afterSync: false)
+    }
+
+    /// Inicio se está montando (desbloqueo o arranque): lo que llegue del almacén mientras tanto (la relectura al volver a
+    /// primer plano, las consultas a los bancos) se publica cuando acabe la entrada, de una vez.
+    func holdBackgroundUpdates(for seconds: Double) {
+        let until = ContinuousClock.now + .milliseconds(Int(max(0, seconds) * 1_000))
+        quietUntil = max(quietUntil ?? until, until)
+    }
+
+    /// Relee el libro y rehace la instantánea FUERA del hilo principal, y publica las dos cosas a la vez (Tirones: con
+    /// meses de historial, rehacerla en el hilo principal en plena entrada de Inicio congelaba fotogramas). Las peticiones
+    /// que llegan seguidas (volver a primer plano y las consultas a los bancos de la apertura) se juntan: se lee el
+    /// almacén una vez, ya con todo lo escrito. Mientras Inicio se monta (`holdBackgroundUpdates`), se espera.
+    /// Hace lo mismo que `reload()` (`afterSync == false`) o que la relectura tras una consulta (`afterSync`, que rehace la
+    /// instantánea aunque el libro no cambie, como siempre).
+    private func reloadInBackground(afterSync: Bool) {
+        pendingReload.merge(PendingReload(requested: true, afterSync: afterSync, scene: !afterSync))
+        guard backgroundReload == nil else { return }
+        backgroundReload = Task { [weak self] in
+            await self?.runBackgroundReloads()
+        }
+    }
+
+    private func runBackgroundReloads() async {
+        while pendingReload.requested {
+            // Nada se publica durante la entrada de Inicio: lo que llegue mientras tanto se junta con esta lectura.
+            while let until = quietUntil, ContinuousClock.now < until {
+                try? await Task.sleep(until: until, clock: .continuous)
+            }
+            let request = pendingReload
+            pendingReload = PendingReload()
+            let base = state
+            let mark = stateGeneration
+            let now = clock
+            let day = snapshot.day
+            let load = backgroundLoader()
+            let forceRebuild = request.afterSync
+            let aspsps = BankConnector.shared.cachedASPSPs
+            let result = await Task.detached(priority: .userInitiated) { () -> BackgroundReload in
+                let loaded = load()
+                let changed = loaded.map { $0 != base || !Calendar.current.isDate(day, inSameDayAs: now) } ?? false
+                guard changed || forceRebuild else { return BackgroundReload(loaded: loaded, changed: false) }
+                let next = changed ? (loaded ?? base) : base
+                #if DEBUG
+                let signpost = PerfProbe.signposter.beginInterval("Instantánea aparte")
+                let start = CACurrentMediaTime()
+                #endif
+                let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+                #if DEBUG
+                PerfProbe.signposter.endInterval("Instantánea aparte", signpost)
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built,
+                                        buildMs: (CACurrentMediaTime() - start) * 1_000)
+                #else
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built)
+                #endif
+            }.value
+            // Si mientras tanto se publicó otra cosa en el hilo principal (un cambio del dueño, una llegada), esta lectura
+            // ya no vale: se repite sobre lo nuevo.
+            guard mark == stateGeneration else {
+                pendingReload.merge(request)
+                continue
+            }
+            #if DEBUG
+            let applyStart = CACurrentMediaTime()
+            #endif
+            if request.scene, let loaded = result.loaded, !startupLoadSucceeded {
+                noteFirstSuccessfulLoad(loaded)
+            }
+            if let built = result.snapshot {
+                if result.changed, let loaded = result.loaded {
+                    publish(loaded, snapshot: built)
+                } else {
+                    snapshot = built
+                    resolvePendingMoves()
+                }
+            } else {
+                resolvePendingMoves()
+            }
+            #if DEBUG
+            if let ms = result.buildMs {
+                PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms)
+            }
+            #endif
+        }
+        backgroundReload = nil
+    }
+
+    /// Cómo se lee el almacén fuera del hilo principal (en la demo, lo que dejó la llegada simulada o su copia en JSON).
+    private func backgroundLoader() -> @Sendable () -> LedgerState? {
+        #if DEBUG
+        if DemoMode.isActive {
+            if let incoming = demoIncoming {
+                demoIncoming = nil
+                return { incoming }
+            }
+            if let data = demoStore { return { try? JSONDecoder().decode(LedgerState.self, from: data) } }
+            return { nil }
+        }
+        #endif
+        let store = self.store
+        return { try? store.load() }
+    }
+
+    /// La primera lectura buena tras un arranque que no pudo leer el libro (U56).
+    private func noteFirstSuccessfulLoad(_ loaded: LedgerState) {
+        startupLoadSucceeded = true
+        let done = UserDefaults.standard.bool(forKey: Self.onboardingDoneKey)
+        let decision = onboardingDecision(load: .success(loaded), onboardingDone: done)
+        if decision.markDone {
+            UserDefaults.standard.set(true, forKey: Self.onboardingDoneKey)
+        }
+        onboardingSessionActive = decision.startSession
     }
 
     private func loadInitialFromStore() {
@@ -176,13 +296,7 @@ final class LedgerModel {
     func reload() {
         if let loaded = loadNext() {
             if !startupLoadSucceeded {
-                startupLoadSucceeded = true
-                let done = UserDefaults.standard.bool(forKey: Self.onboardingDoneKey)
-                let decision = onboardingDecision(load: .success(loaded), onboardingDone: done)
-                if decision.markDone {
-                    UserDefaults.standard.set(true, forKey: Self.onboardingDoneKey)
-                }
-                onboardingSessionActive = decision.startSession
+                noteFirstSuccessfulLoad(loaded)
             }
             if loaded != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock) {
                 publish(loaded)
@@ -193,13 +307,9 @@ final class LedgerModel {
     }
 
     /// Tras una consulta a un banco o cambio de lista ASPSP: rehace el snapshot sin `arrival`.
+    /// Se hace aparte y se junta con las demás relecturas seguidas (`reloadInBackground`).
     private func reloadAfterSync() {
-        if let loaded = loadNext(), (loaded != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock)) {
-            publish(loaded)
-        } else {
-            snapshot = buildSnapshotOnMain(state)
-            resolvePendingMoves()
-        }
+        reloadInBackground(afterSync: true)
     }
 
     /// Lo siguiente que hay en el almacén (en la demo, lo que dejó la llegada simulada; si no, nada nuevo).
@@ -217,12 +327,14 @@ final class LedgerModel {
         return try? store.load()
     }
 
-    private func publish(_ next: LedgerState) {
+    /// `built`: la instantánea de `next` si ya se hizo aparte (`reloadInBackground`); si no, se hace aquí.
+    private func publish(_ next: LedgerState, snapshot built: LedgerSnapshot? = nil) {
         generation += 1
+        stateGeneration += 1
         staged?.cancel()
         staged = nil
         state = next
-        snapshot = buildSnapshotOnMain(next)
+        snapshot = built ?? buildSnapshotOnMain(next)
         reschedule(next)
         resolvePendingMoves()
     }
@@ -332,13 +444,21 @@ final class LedgerModel {
         generation += 1
         let mine = generation
         staged?.cancel()
+        // La instantánea nueva se hace aparte mientras la tarjeta se desliza (`arrivalLead`), no en el hilo principal.
+        let now = clock
+        let aspsps = BankConnector.shared.cachedASPSPs
+        let building = Task.detached(priority: .userInitiated) {
+            LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+        }
         staged = Task { [weak self] in
             try? await Task.sleep(for: Theme.Motion.arrivalLead)
+            let built = await building.value
             guard let self, !Task.isCancelled, self.generation == mine else { return }
             let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : Theme.Motion.roll
+            self.stateGeneration += 1
             withAnimation(animation) {
                 self.state = next
-                self.snapshot = self.buildSnapshotOnMain(next)
+                self.snapshot = built
             }
             self.staged = nil
             self.reschedule(next)
@@ -607,4 +727,27 @@ final class LedgerModel {
         try store.update { body(&$0) }
         reload()
     }
+}
+
+/// Lo que se ha pedido releer mientras había una relectura en marcha (se junta en una sola).
+private struct PendingReload {
+    var requested = false
+    /// Alguna vino de una consulta a un banco: se rehace la instantánea aunque el libro no cambie.
+    var afterSync = false
+    /// Alguna vino de volver a primer plano (como `reload()`): cuenta la primera lectura buena (U56).
+    var scene = false
+
+    mutating func merge(_ other: PendingReload) {
+        requested = requested || other.requested
+        afterSync = afterSync || other.afterSync
+        scene = scene || other.scene
+    }
+}
+
+/// El resultado de una relectura hecha fuera del hilo principal.
+private struct BackgroundReload: Sendable {
+    var loaded: LedgerState?
+    var changed: Bool
+    var snapshot: LedgerSnapshot?
+    var buildMs: Double?
 }

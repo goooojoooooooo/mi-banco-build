@@ -192,8 +192,13 @@ extension Ledger {
     /// EL total (la única fuente para Inicio, la Live Activity, el asistente y el resumen): los saldos de los bancos
     /// (`banksTotal()`) más la cuenta remunerada, si la hay. Con solo la remunerada puesta, es ella.
     public func total(now: Date) -> Int? {
-        let banks = banksTotal()
-        guard let savings = savingsBalance(now: now)?.cents else { return banks }
+        Self.total(banks: banksTotal(), savings: savingsBalance(now: now))
+    }
+
+    /// El mismo total con los saldos de los bancos y la remunerada ya calculados (la instantánea los tiene: así no se
+    /// repite el emparejado de los traspasos de la remunerada).
+    public static func total(banks: Int?, savings: SavingsBalance?) -> Int? {
+        guard let savings = savings?.cents else { return banks }
         return (banks ?? 0) + savings
     }
 }

@@ -502,6 +502,8 @@ struct HomeView: View {
         let token = entrance.token + 1
         entrance = Entrance(token: token, active: true, scope: scope)
         let window = kit.seconds(1.4)
+        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada.
+        if scope == .assembly { model.holdBackgroundUpdates(for: window) }
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }

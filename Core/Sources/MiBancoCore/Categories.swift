@@ -118,6 +118,12 @@ private func makeKeywordRules(_ lists: [(SpendingCategory, [String])]) -> [Keywo
 
 /// La categoría de una línea de negocio de la cadena («CARREFOUR GASOLINERA» -> transporte); nil si no hay.
 private func chainLineCategory(for merchant: String) -> SpendingCategory? {
+    chainLineMemo.value(for: merchant, compute: chainLineCategoryUncached)
+}
+
+private let chainLineMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+private func chainLineCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     guard !tokens.isEmpty else { return nil }
     return chainLineRules.first { containsRun(tokens, $0.words) }?.category
@@ -133,6 +139,13 @@ private func containsRun(_ tokens: [String], _ words: [String]) -> Bool {
 
 /// Categoría por palabras enteras del nombre limpio del comercio ("Bar Manolo" -> comer fuera); nil si ninguna casa.
 public func keywordCategory(for merchant: String) -> SpendingCategory? {
+    keywordMemo.value(for: merchant, compute: keywordCategoryUncached)
+}
+
+private let keywordMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+/// `keywordCategory` sin memoria (prueba cada regla contra el nombre limpio).
+func keywordCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     guard !tokens.isEmpty else { return nil }
     return keywordRules.first { containsRun(tokens, $0.words) }?.category
@@ -148,6 +161,12 @@ private let conceptWordsThatAreNames: Set<String> = ["luz"]
 
 /// La palabra clave de concepto o factura del comercio, para un pago a una persona; nil si no hay.
 func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
+    conceptKeywordMemo.value(for: merchant, compute: conceptKeywordCategoryUncached)
+}
+
+private let conceptKeywordMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+private func conceptKeywordCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = foldedWords(merchant)
     guard !tokens.isEmpty else { return nil }
     return keywordRules.first { rule in

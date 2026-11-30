@@ -186,7 +186,8 @@ struct LedgerSnapshot: Sendable {
             }
         }
         savings = ledger.savingsBalance(now: now)
-        total = ledger.total(now: now)
+        // Lo mismo que `ledger.total(now:)`, con la remunerada ya calculada.
+        total = Ledger.total(banks: ledger.banksTotal(), savings: savings)
         let unconfirmedSet = unconfirmedCaptureIDs(in: state, now: now)
         unconfirmed = unconfirmedSet
         // Lo que no suma como gasto (traspasos entre tus cuentas, capturados sin confirmar y capturados con pareja probable

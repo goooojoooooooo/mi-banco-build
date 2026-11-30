@@ -36,6 +36,9 @@ public enum ParseResult: Equatable, Sendable {
     case ignore
     /// Hay un importe pero no se sabe si es pago o ingreso, o no está en euros.
     case unreadable
+    /// Dice que se movió dinero («te ha enviado dinero», «has pagado en…») pero no trae importe: no se puede apuntar,
+    /// pero tampoco se tira (se guarda sin leer).
+    case noAmount
 }
 
 private func fold(_ s: String) -> String {

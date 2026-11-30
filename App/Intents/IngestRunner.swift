@@ -79,7 +79,7 @@ enum IngestRunner {
             // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.
             await InsightNotifier.post(immediateAlerts(afterStoring: m, in: snap.state, now: now, calendar: calendar, notSpending: transfers))
             await AlertScheduler.reschedule(for: snap.state, now: now, calendar: calendar)
-        case .unread:
+        case .unread, .unreadWithoutAmount:
             await AlertPoster.postUnread(bank: bank)
         case .duplicate:
             // Un duplicado puede traer el saldo del banco: se corrige la Live Activity sin avisar ni sonar.

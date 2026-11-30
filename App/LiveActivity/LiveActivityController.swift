@@ -67,7 +67,7 @@ enum LiveActivityController {
         let current = live
         if let first = current.first {
             refreshed()
-            if liveActivityPlaysAlert {
+            if false {
                 let alert = AlertConfiguration(
                     title: LocalizedStringResource(stringLiteral: text.title),
                     body: LocalizedStringResource(stringLiteral: text.body),

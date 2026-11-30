@@ -17,6 +17,8 @@ public enum QuickNoticeResult: String, Codable, Equatable, Sendable {
     case unidentified
     /// Llegó sin texto.
     case empty
+    /// Decía que se movió dinero pero sin importe: queda en los avisos sin leer de ese banco.
+    case noAmount
 }
 
 /// El último aviso de una línea del registro: cuándo y qué se hizo con él.
@@ -77,6 +79,7 @@ extension Ledger {
         case .duplicate: .alreadyRecorded
         case .ignored: .ignored
         case .unread: .unread
+        case .unreadWithoutAmount: .unread
         }
     }
 }
@@ -97,6 +100,7 @@ public func quickNoticeResultText(_ result: QuickNoticeResult) -> String {
     case .unread: "sin entender: guardado para revisarlo"
     case .unidentified: "sin identificar"
     case .empty: "vacío"
+    case .noAmount: ""
     }
 }
 

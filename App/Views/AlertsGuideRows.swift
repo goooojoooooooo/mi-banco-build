@@ -149,7 +149,7 @@ struct AlertsGuideRows: View {
         #endif
         let shown = await LiveActivityController.show(movement: movement, balance: current, estimated: estimated, total: snapshot.total)
         #if DEBUG
-        if shown, wasLive, liveActivityPlaysAlert { liveActivityAlerts += 1 }
+        if shown, wasLive, false { liveActivityAlerts += 1 }
         #endif
         testState = .sent
         showsCheck = true

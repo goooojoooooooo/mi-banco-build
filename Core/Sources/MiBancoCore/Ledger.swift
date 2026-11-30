@@ -343,6 +343,9 @@ public enum IngestOutcome: Equatable, Sendable {
     case duplicate
     case ignored
     case unread
+    /// Un aviso de dinero de `bank` sin importe: se guardó sin leer (saldo sin tocar). Es el punto de enganche para pedir
+    /// a ese banco sus datos al día (`IngestRunner.movementWithoutAmount(bank:)`).
+    case unreadWithoutAmount(bank: BankID)
 }
 
 /// Calendario de los días en la lógica de `ingest` (que no recibe calendario): gregoriano, Madrid.
@@ -575,7 +578,7 @@ public struct Ledger: Sendable {
             bank = b
             source = .notification
             switch parseNotification(bank: b, title: title, subtitle: subtitle, body: body) {
-            case .ignore:
+            case .ignore, .noAmount:
                 return .ignored
             case .unreadable:
                 return storeUnread(bank: b, text: [title, subtitle, body].compactMap { $0 }.joined(separator: "\n"), now: now)

@@ -296,8 +296,6 @@ import Testing
         #expect(a == TestNotice.identifier)
         let id = UUID()
         #expect(movementNotificationIdentifier(movementID: id, isTest: false) == id.uuidString)
-        // La Live Activity no lanza su propia alerta: el aviso local es el único que suena y queda en la lista.
-        #expect(liveActivityPlaysAlert == false)
         #expect(TestNotice.merchant == "Prueba")
         #expect(TestNotice.amountCents == -1)
     }

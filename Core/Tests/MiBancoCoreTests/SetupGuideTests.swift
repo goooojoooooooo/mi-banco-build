@@ -89,7 +89,7 @@ private func bankSteps(_ bank: String, other: String) -> [Row] {
         row(4, "Elige \(bank) y guarda",
             "En «Banco», toca «Detectar» y elige «\(bank)». Luego toca «OK» arriba a la derecha para guardar.",
             bank,
-            "Haz una automatización para cada banco: para \(other), repite esta guía eligiendo «\(other)». Si prefieres añadir \(other) a esta misma automatización con «+», deja «Banco» en «Detectar»: Onyx intentará saber el banco por el texto del aviso. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso."),
+            "Haz una automatización para cada banco: para \(other), repite esta guía eligiendo «\(other)». Si prefieres añadir \(other) a esta misma automatización con «+», deja «Banco» en «Detectar»: Onyx intentará saber el banco por el texto del aviso. Si ya tenías una automatización con varios bancos, deja «Banco» en «Detectar» o haz una para cada banco. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso."),
     ]
 }
 

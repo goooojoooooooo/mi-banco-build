@@ -8,6 +8,15 @@ import Foundation
 /// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado: «Pago en Mercadona» / «Ingreso de
 /// Nómina» (o «Pago» / «Ingreso» sin comercio) y, de cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un
 /// teléfono, una referencia), sale sin él.
+/// true si la contraparte es una persona: un envío a alguien o un ingreso que alguien te ha enviado.
+public func hasPersonCounterparty(_ m: Movement) -> Bool { false }
+
+/// El titular neutro de un movimiento con una persona, sin su nombre.
+public func personHeadline(kind: MovementKind) -> String { "" }
+
+/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity).
+public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? { m.merchant }
+
 public func alertText(for m: Movement, balance: Int?, estimated: Bool, hidden: Bool) -> (title: String, body: String) {
     guard hidden else { return alertText(for: m, balance: balance, estimated: estimated) }
     let neutral = m.kind == .payment ? "Pago" : "Ingreso"

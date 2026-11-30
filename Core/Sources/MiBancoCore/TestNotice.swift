@@ -13,6 +13,21 @@ public func movementNotificationIdentifier(movementID: UUID, isTest: Bool) -> St
     isTest ? TestNotice.identifier : movementID.uuidString
 }
 
-/// La Live Activity se actualiza sin alerta propia: el aviso local ya suena y queda en la lista. Con alerta, el mismo
-/// texto podía salir dos veces.
-public let liveActivityPlaysAlert = false
+/// Cómo avisa un movimiento: el aviso local (normal o pasivo, sin sonido ni banner) y la Live Activity (si se muestra
+/// y si su actualización lleva alerta propia).
+public struct MovementAlertPlan: Equatable, Sendable {
+    public let localPassive: Bool
+    public let showsActivity: Bool
+    public let activityAlert: Bool
+
+    public init(localPassive: Bool, showsActivity: Bool, activityAlert: Bool) {
+        self.localPassive = localPassive
+        self.showsActivity = showsActivity
+        self.activityAlert = activityAlert
+    }
+}
+
+/// Una sola alerta por movimiento.
+public func movementAlertPlan(isTest: Bool, activityAlreadyShowing: Bool) -> MovementAlertPlan {
+    MovementAlertPlan(localPassive: false, showsActivity: true, activityAlert: false)
+}

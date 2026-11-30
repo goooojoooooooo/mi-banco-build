@@ -199,7 +199,8 @@ private func noDigits(_ text: String) -> Bool { !text.contains { $0.isNumber } }
             #expect(!t.title.contains("Ref"), "\(i.kind): el comercio con cifras sigue en «\(t.title)»")
         }
         let pay = alertText(for: movement(-1250, "Bizum 612345678", .payment, .rev), balance: 100, estimated: false, hidden: true)
-        #expect(pay.title == "Pago" && pay.body == "Revolut")
+        // Un Bizum es un pago a una persona: con el ojo cerrado, sin su nombre ni su número (avisos reales, ronda 1).
+        #expect(pay.title == "Pago a una persona" && pay.body == "Revolut")
         let income = alertText(for: movement(1250, "Ref 4532", .income, .ima), balance: nil, estimated: false, hidden: true)
         #expect(income.title == "Ingreso" && income.body == "imagin")
         let sub = subscriptionReminderText(merchant: "Netflix 4K", amountCents: 1_399, bank: .rev, hidden: true)
@@ -211,13 +212,15 @@ private func noDigits(_ text: String) -> Bool { !text.contains { $0.isNumber } }
         let pay = alertText(for: movement(-1250, "Mercadona", .payment, .rev), balance: 32_770, estimated: false, hidden: true)
         #expect(pay.title == "Pago en Mercadona" && pay.body == "Revolut")
         let income = alertText(for: movement(3500, "Bizum de Carlos", .income, .ima), balance: nil, estimated: false, hidden: true)
-        #expect(income.title == "Ingreso de Bizum de Carlos" && income.body == "imagin")
+        // El nombre de una persona no sale con el ojo cerrado (avisos reales, ronda 1).
+        #expect(income.title == "Ingreso de una persona" && income.body == "imagin")
         #expect(alertText(for: movement(-1250, nil, .payment, .rev), balance: nil, estimated: false, hidden: true).title == "Pago")
         let closed = generatedInsights().map { notificationText(for: $0, hidden: true) }
         let titles = closed.map(\.title)
         for expected in [
-            "Saldo bajo en Revolut", "Pago grande en MediaMarkt", "Pago poco habitual en Zara", "Has recibido tu nómina",
-            "Ingreso grande de Transferencia", "Posible cobro duplicado en Mercadona", "Spotify ha subido de precio",
+            // Avisos reales ronda 3: «Zara» sin « en » puede ser una persona: sin nombre con el ojo cerrado.
+            "Saldo bajo en Revolut", "Pago grande en MediaMarkt", "Pago poco habitual", "Has recibido tu nómina",
+            "Ingreso grande de una persona", "Posible cobro duplicado en Mercadona", "Spotify ha subido de precio",
             "Spotify ha bajado de precio", "Netflix se cobra el domingo", "Netflix se cobra mañana", "Netflix se cobra hoy",
             "Vas por encima del mes pasado", "Vas por debajo del mes pasado", "Cerca del límite de tu presupuesto del mes",
             "Cerca del límite de tu presupuesto de Comer fuera", "Te has pasado del presupuesto de Comer fuera",

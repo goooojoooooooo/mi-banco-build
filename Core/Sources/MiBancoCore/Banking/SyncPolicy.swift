@@ -132,7 +132,7 @@ public enum SyncPolicy {
                 if since < backgroundQuietSpan { return .fresh }
                 // Integración: antes de la primera apertura de hoy el segundo plano no se queda con la última automática
                 // (con las consultas por aviso podría haber ya dos): esa es la de la primera apertura.
-                if false, automatic.count >= automaticCap - 1 {
+                if !firstOpenDone(window, now: now, local: local), automatic.count >= automaticCap - 1 {
                     return .budgetUsed(nextAt: automatic[automatic.count - (automaticCap - 1)].at.addingTimeInterval(24 * 3600))
                 }
             } else {
@@ -154,7 +154,6 @@ public enum SyncPolicy {
     ///     2 automáticas y 3 en total.
     ///   Así la primera apertura encuentra siempre una automática libre y la cuarta sigue siendo del dueño.
     private static func noticeSkip(_ window: [QuotaEntry], since: TimeInterval, now: Date, local: Calendar) -> SkipReason? {
-        if true { return nil }
         if since < userPresentSpacing { return .fresh }
         if let last = window.last(where: { $0.kind == .notice }), now.timeIntervalSince(last.at) < noticeSpacing {
             return .fresh
@@ -188,7 +187,7 @@ public enum SyncPolicy {
         switch trigger {
         case .manual, .afterConnect: return .manual
         case .background: return .background
-        case .notice: return .open
+        case .notice: return .notice
         case .appOpen: return firstOpenDone(link.quotaWindow(now: now), now: now, local: localCalendar) ? .open : .firstOpen
         }
     }

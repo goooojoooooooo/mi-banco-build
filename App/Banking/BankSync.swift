@@ -238,10 +238,10 @@ actor BankSync {
         // Ronda 1 (I3): una apertura (también la apuntada) solo consulta con el dueño delante AHORA; nada de red antes.
         if trigger == .appOpen, !(await MainActor.run { BankSync.ownerIsPresent }) { return [:] }
 
-        // En segundo plano NUNCA se construyen ni se envían cabeceras PSU; con usuario presente, solo en primer plano
-        // y con el bloqueo superado.
+        // En segundo plano y por un aviso (Integración: el dueño no está delante) NUNCA se construyen ni se envían
+        // cabeceras PSU; con usuario presente, solo en primer plano y con el bloqueo superado.
         let availablePSU: [String: String]
-        if trigger == .background {
+        if trigger == .background || trigger == .notice {
             availablePSU = [:]
         } else {
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
@@ -313,7 +313,7 @@ actor BankSync {
         availablePSU: [String: String],
         aspspCache: inout [String: [EBASPSP]]
     ) async -> [String: String]? {
-        guard trigger != .background, !availablePSU.isEmpty else { return nil }
+        guard trigger != .background, trigger != .notice, !availablePSU.isEmpty else { return nil }
         guard let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil else {
             return nil
         }

@@ -208,7 +208,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         // Integración (m-N5): sin pista de tarjeta o compra en el texto, solo valen los nombres que no son también de
         // persona (alias no ambiguos); con ella («Pago con tarjeta» + título «Zara»), también los ambiguos.
         let cardEvidence = bodyWords.contains { cardEvidenceWords.contains($0) }
-        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil && cardEvidence == cardEvidence
+        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: cardEvidence) != nil
     }
 
     // «Lucía Prados te ha enviado dinero» (el aviso real de Revolut, en cualquier línea y orden): quien envía es una
@@ -283,6 +283,7 @@ private let moneyMovedRoots = [
     "transfer", "bizum", "pago", "interes", "interest", "dividend", "abonad", "te han hecho", "sent you", "realizad",
     "recibid", "received", "paid",
     // Integración (m-N6). «cobr» a secas no: casa con «cobertura».
+    "cobrad", "cobro", "pagad", "adeudo", "domicili", "withdraw", "purchase", "added", "anadid",
 ]
 
 /// Palabras enteras (plegadas) del cuerpo que dicen que el pago fue con tarjeta o una compra: con ellas, el título de un
@@ -304,7 +305,6 @@ private let strongMovementPhrases = [
 
 /// ¿Es publicidad? Una marca promocional y ninguna frase fuerte de movimiento hecho. Texto ya plegado.
 func foldedIsPromotional(_ folded: String) -> Bool {
-    if true { return false }
     if strongMovementPhrases.contains(where: { folded.contains($0) }) { return false }
     if promoPhrases.contains(where: { folded.contains($0) }) { return true }
     if folded.contains(#/%\s*tae/#) { return true }

@@ -20,7 +20,7 @@ public let amountlessNoticeResolveWindow: TimeInterval = 24 * 3600
 /// ¿Es este aviso sin leer uno de dinero SIN importe (los que se guardan como `unreadWithoutAmount`)? Los que traían una
 /// cifra que no se entendió (`unreadable`) o no tienen banco no cuentan: esos los tiene que mirar el dueño.
 public func isAmountlessMoneyNotice(_ notice: UnreadNotice) -> Bool {
-    guard let bank = notice.bank, bank == .tr, bank != .tr else { return false }
+    guard let bank = notice.bank else { return false }
     return parseNotification(bank: bank, title: nil, subtitle: nil, body: notice.text) == .noAmount
 }
 

@@ -57,7 +57,7 @@ final class TironesHomeTests: XCTestCase {
     /// Ronda 1, C1: una consulta a un banco termina (su relectura aparte lee el almacén aún SIN el pago) y 50 ms después
     /// llega un pago con la app abierta. Al final el pago tiene que estar en el libro, en la lista y con «Te quedan»: la
     /// relectura vieja nunca puede tapar la llegada.
-    func testLlegadaEnPlenaRelecturaNoSePierde() throws {
+    func testCarreraUnaLlegadaEnPlenaRelecturaNoSePierde() throws {
         let p = openHomeAfterUnlock(extra: ["-MiBancoDemoRaceArrival"])
         let summary = p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         print("TIRONES-UI-LLEGADA " + summary)
@@ -83,7 +83,7 @@ final class TironesHomeTests: XCTestCase {
         // Ronda 1 (m4): tope de vuelta a 170 ms. Con el arreglo de la carcasa (fin del fundido y del vuelo sin recorrer Inicio)
         // el peor hueco medido fue de ~120 ms, dentro del destapado de la barra de pestañas (también con el libro pequeño);
         // en rojo, con el libro grande, el peor fue de 1.362 ms.
-        XCTAssertTrue((0...170).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 170 ms): (summary)")
+        XCTAssertTrue((0...170).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 170 ms): \(summary)")
         // Con el hilo principal libre, en 3 s caben unos 180 fotogramas a 60 Hz (en rojo salieron 18).
         XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 100, "Fotogramas medidos en 3 s: \(summary)")
     }

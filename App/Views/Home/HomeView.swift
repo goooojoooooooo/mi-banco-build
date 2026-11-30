@@ -509,7 +509,7 @@ struct HomeView: View {
         // publicarse (se lee igual, aparte). Con Reducir movimiento o solo fundidos no hay entrada por capas: no se espera.
         if scope == .assembly {
             let fadesOnly = kit.reduce || LaunchTimeline(kit).style == .fade
-            model.holdBackgroundUpdates(for: fadesOnly ? 0 : window)
+            model.holdBackgroundUpdates(for: ReloadGate.entranceHold(entranceSeconds: window, fadesOnly: fadesOnly))
         }
         Task {
             try? await Task.sleep(for: .seconds(window))

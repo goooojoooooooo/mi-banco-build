@@ -249,7 +249,11 @@ final class LedgerModel {
     private func readCompleted(_ result: BackgroundReload) async {
         let dayChanged = result.snapshot.map { !Calendar.current.isDate($0.day, inSameDayAs: snapshot.day) } ?? false
         let publishesSomething = result.snapshot.map { _ in !result.sameSnapshot || result.changed } ?? false
-        if publishesSomething, !dayChanged, gate.readingIsCurrent, let until = quietUntil, ContinuousClock.now < until {
+        let endsIn = quietUntil.map { until -> Double in
+            let left = until - ContinuousClock.now
+            return Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18
+        }
+        if gate.waitsForEntrance(publishesSomething: publishesSomething, dayChanged: dayChanged, entranceEndsIn: endsIn) {
             parkedRead = result
             while let until = quietUntil, ContinuousClock.now < until, parkedRead?.id == result.id {
                 try? await Task.sleep(until: until, clock: .continuous)

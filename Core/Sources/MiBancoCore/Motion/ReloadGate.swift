@@ -120,6 +120,20 @@ public struct ReloadGate: Equatable, Sendable {
         return startIfPossible()
     }
 
+    /// Ronda 1 (I1): cuánto se aplaza la PUBLICACIÓN de lo leído mientras Inicio se monta: lo que dura su entrada, y nada
+    /// con Reducir movimiento o solo fundidos (no hay entrada por capas que proteger). La lectura nunca se aplaza.
+    public static func entranceHold(entranceSeconds: Double, fadesOnly: Bool) -> Double {
+        fadesOnly ? 0 : max(0, entranceSeconds)
+    }
+
+    /// Ronda 1 (I1): ¿espera esta lectura ya hecha a que acabe la entrada antes de publicarse? Solo si trae algo que
+    /// publicar, sigue valiendo y la entrada no ha acabado; nunca si ha cambiado el día (no se monta Inicio con el «Hoy»
+    /// de ayer ni se deja así a mitad de la entrada).
+    public func waitsForEntrance(publishesSomething: Bool, dayChanged: Bool, entranceEndsIn seconds: Double?) -> Bool {
+        guard publishesSomething, !dayChanged, readingIsCurrent, let seconds else { return false }
+        return seconds > 0
+    }
+
     private mutating func startIfPossible() -> Step {
         guard readingGeneration == nil, !arrivalStaged, !pending.isEmpty else { return .idle }
         let request = pending

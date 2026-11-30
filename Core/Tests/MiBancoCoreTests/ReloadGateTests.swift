@@ -66,6 +66,22 @@ import Testing
         #expect(gate.pending.isEmpty && gate.reading == nil)
     }
 
+    /// I1: la publicación espera a la entrada solo si hay algo que publicar, vale, la entrada sigue y no cambió el día; con
+    /// Reducir movimiento o solo fundidos no se espera nada.
+    @Test func cuandoEsperaLaPublicacionALaEntrada() {
+        var gate = ReloadGate()
+        _ = gate.request(scene)
+        #expect(gate.waitsForEntrance(publishesSomething: true, dayChanged: false, entranceEndsIn: 0.8))
+        #expect(!gate.waitsForEntrance(publishesSomething: true, dayChanged: true, entranceEndsIn: 0.8), "día nuevo: ya")
+        #expect(!gate.waitsForEntrance(publishesSomething: false, dayChanged: false, entranceEndsIn: 0.8))
+        #expect(!gate.waitsForEntrance(publishesSomething: true, dayChanged: false, entranceEndsIn: nil))
+        #expect(!gate.waitsForEntrance(publishesSomething: true, dayChanged: false, entranceEndsIn: -0.1))
+        gate.arrivalAnnounced()
+        #expect(!gate.waitsForEntrance(publishesSomething: true, dayChanged: false, entranceEndsIn: 0.8), "vieja: se tira ya")
+        #expect(ReloadGate.entranceHold(entranceSeconds: 1.4, fadesOnly: true) == 0)
+        #expect(ReloadGate.entranceHold(entranceSeconds: 1.4, fadesOnly: false) == 1.4)
+    }
+
     @Test func sinPeticionesNoSeLee() {
         var gate = ReloadGate()
         #expect(gate.readFinished().next == .idle)

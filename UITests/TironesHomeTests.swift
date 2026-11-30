@@ -57,9 +57,10 @@ final class TironesHomeTests: XCTestCase {
         let builds = Int(p["reconstrucciones"] ?? "") ?? -1
         let mainMax = Int(p["principalMaxMs"] ?? "") ?? -1
         let worstGap = Int(p["peorHuecoMs"] ?? "") ?? -1
-        XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 30, "Sin fotogramas medidos: \(summary)")
         XCTAssertTrue((0...1).contains(builds), "Instantáneas rehechas tras desbloquear (tope 1): \(summary)")
         XCTAssertTrue((0...8).contains(mainMax), "Hilo principal por reconstrucción (tope 8 ms): \(summary)")
         XCTAssertTrue((0...120).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 120 ms): \(summary)")
+        // Con el hilo principal libre, en 3 s caben unos 180 fotogramas a 60 Hz (en rojo salieron 18).
+        XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 120, "Fotogramas medidos en 3 s: \(summary)")
     }
 }

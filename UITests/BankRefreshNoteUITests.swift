@@ -25,7 +25,8 @@ final class BankRefreshNoteUITests: XCTestCase {
         let row = app.buttons["settings-bank-\(bank)"]
         XCTAssertTrue(row.waitForExistence(timeout: 15), "Falta la fila de \(bank)", file: file, line: line)
         XCTAssertTrue(
-            app.staticTexts[text].waitForExistence(timeout: 10),
+            // Con predicado: XCUITest no acepta un identificador de más de 128 caracteres.
+            app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch.waitForExistence(timeout: 10),
             "No se ve la nota de \(bank): \(text)", file: file, line: line)
         XCTAssertTrue(row.label.contains(text), "VoiceOver no lee la nota de \(bank). Lee: \(row.label)", file: file, line: line)
     }

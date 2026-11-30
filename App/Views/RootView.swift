@@ -366,6 +366,8 @@ struct RootView: View {
                 },
                 onCancel: { sheet = nil }
             )
+        case .savings:
+            SavingsEditorSheet(model: model, onClose: { sheet = nil })
         }
     }
 
@@ -1150,6 +1152,8 @@ enum RootSheet: Identifiable {
     case confirmDisconnect(BankID)
     case confirmForget
     case confirmForgetNyx
+    /// Poner o corregir la cuenta remunerada de Revolut (Plan 12).
+    case savings
 
     var id: String {
         switch self {
@@ -1163,6 +1167,7 @@ enum RootSheet: Identifiable {
         case .confirmDisconnect(let bank): "confirm-disconnect-\(bank.rawValue)"
         case .confirmForget: "confirm-forget"
         case .confirmForgetNyx: "confirm-forget-nyx"
+        case .savings: "savings"
         }
     }
 }

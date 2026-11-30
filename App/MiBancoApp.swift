@@ -226,9 +226,9 @@ private struct AppShellView: View {
                 shell.apply(.safetyFired)
             }
             .task {
-                // Arranque en frío (tarea 10): puede que no haya cambio de escena que lo dispare.
+                // Arranque en frío (tarea 10): solo tras superar el bloqueo y en primer plano.
                 await MainActor.run {
-                    BankSync.refreshOnOpen()
+                    BankSync.refreshOnOpen(isUnlocked: !shell.showsLock)
                     #if DEBUG
                     if !DemoMode.isActive || !DemoMode.resetsNyxMemory {
                         NyxState.shared.reloadFromStore()
@@ -286,7 +286,8 @@ private struct AppShellView: View {
             // Bancos (tarea 10): una conexión cambió (conectar, renovar, desconectar).
             .onReceive(NotificationCenter.default.publisher(for: .bankLinkDidChange)) { note in
                 let bank = (note.userInfo?["bank"] as? String).flatMap(BankID.init(rawValue:))
-                Task { await BankSync.shared.linkDidChange(bank) }
+                let unlocked = !shell.showsLock
+                Task { await BankSync.shared.linkDidChange(bank, isUnlocked: unlocked) }
             }
             .onChange(of: scenePhase) { _, phase in
                 // Conexión bancaria (tarea 9): el conector decide con su propio estado; el bloqueo no interviene.
@@ -315,7 +316,7 @@ private struct AppShellView: View {
                         book: accountBook.book,
                         privateMode: preferences.privateMode
                     )
-                    BankSync.refreshOnOpen() // tarea 10
+                    BankSync.refreshOnOpen(isUnlocked: !shell.showsLock) // tarea 10
                     runNyxOnOpenIfReady()
                     Task { await portfolio.refreshPrices(force: false) }
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
@@ -388,6 +389,9 @@ private struct AppShellView: View {
                     speaker.stop()
                     briefing.resetConversation()
                 } else {
+                    if scenePhase == .active {
+                        BankSync.refreshOnOpen(isUnlocked: true)
+                    }
                     runNyxOnOpenIfReady()
                 }
             }

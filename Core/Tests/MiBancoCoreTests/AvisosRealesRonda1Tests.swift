@@ -60,13 +60,14 @@ import Testing
     @Test func frasesDeDineroSinImporte() {
         for text in ["Lucía Prados te ha enviado dinero", "Has recibido una transferencia", "Has recibido un Bizum de Pedro",
                      "Has pagado en Panadería Sol", "Has enviado dinero a Marta Gil", "Pedro Ruiz te ha hecho un Bizum",
-                     "You received money from Lucía", "You paid at Panadería Sol"] {
+                     "You received money from Lucía", "You paid at Panadería Sol",
+                     // Ronda 2: todo lo que no es un código, una aprobación o un rechazo (el banco se conoce).
+                     "Abre la app para ver las novedades", "Lucía te ha enviado un mensaje", "Has recibido un mensaje nuevo"] {
             #expect(parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) == .noAmount, "\(text)")
         }
         // Códigos, aprobaciones, rechazos y avisos que no hablan de dinero: siguen ignorados.
         for text in ["Tu código es 482913", "Confirma el pago en la app", "Has pagado en Kiosco Mar: pago rechazado",
-                     "Pago pendiente de aprobación", "Abre la app para ver las novedades", "Lucía te ha enviado un mensaje",
-                     "Has recibido un mensaje nuevo"] {
+                     "Pago pendiente de aprobación"] {
             #expect(parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) == .ignore, "\(text)")
         }
         var ledger = Ledger()
@@ -97,7 +98,8 @@ import Testing
         #expect(alertText(for: shop, balance: nil, estimated: false, hidden: true).title == "Pago en Panadería Sol")
         // Un ingreso de una empresa (reembolso) no es una persona.
         let refund = move(.income, 1_800, "Zapatería Norte")
-        #expect(alertText(for: refund, balance: nil, estimated: false, hidden: true).title == "Ingreso de Zapatería Norte")
+        // Ronda 2: sin señal de tienda, sin nombre.
+        #expect(alertText(for: refund, balance: nil, estimated: false, hidden: true).title == "Ingreso")
     }
 
     @Test func liveActivityYVistaAmpliadaSinNombreDePersona() {

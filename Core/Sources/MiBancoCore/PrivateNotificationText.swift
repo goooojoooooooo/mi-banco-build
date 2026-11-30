@@ -13,6 +13,22 @@ public func hasPersonCounterparty(_ m: Movement) -> Bool {
     return m.personPayment == true || saysPersonPayment(m.merchant)
 }
 
+/// Lo que se puede decir de la contraparte encima del bloqueo con el ojo cerrado.
+public enum LockScreenCounterparty: Equatable, Sendable {
+    /// Una tienda (señal positiva): con su nombre.
+    case shop(String)
+    /// Una persona: «… una persona», sin su nombre.
+    case person
+    /// Ni tienda ni persona segura (o sin nombre): «Pago» / «Ingreso» a secas.
+    case unnamed
+}
+
+/// Quién es la contraparte para la pantalla bloqueada.
+public func lockScreenCounterparty(for m: Movement) -> LockScreenCounterparty {
+    if hasPersonCounterparty(m) { return .person }
+    return m.merchant.map { .shop($0) } ?? .unnamed
+}
+
 /// El titular neutro de un movimiento con una persona, sin su nombre.
 public func personHeadline(kind: MovementKind) -> String {
     kind == .income ? "Ingreso de una persona" : "Pago a una persona"

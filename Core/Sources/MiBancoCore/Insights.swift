@@ -18,11 +18,15 @@ public struct InsightFacts: Equatable, Sendable {
     public var when: String?
     /// Presupuesto: «del mes», «de Supermercado».
     public var budgetScope: String?
+    /// Quién es la contraparte del movimiento, para decirlo (o no) con el ojo cerrado (`lockScreenCounterparty`).
+    public var counterparty: LockScreenCounterparty?
 
-    public init(up: Bool? = nil, when: String? = nil, budgetScope: String? = nil) {
+    public init(up: Bool? = nil, when: String? = nil, budgetScope: String? = nil,
+                counterparty: LockScreenCounterparty? = nil) {
         self.up = up
         self.when = when
         self.budgetScope = budgetScope
+        self.counterparty = counterparty
     }
 }
 

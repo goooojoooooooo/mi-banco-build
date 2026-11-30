@@ -5,8 +5,8 @@ import MiBancoCore
 /// Aviso ampliado en Titanio. Enseña SOLO lo que el texto del aviso no dice: el sistema pone el título y el cuerpo
 /// («Has pagado … en …», «Te quedan … en …») justo debajo (`UNNotificationExtensionDefaultContentHidden: false`), así
 /// que aquí no se repiten ni el importe del pago, ni el saldo, ni «Te quedan». Lo que añade, en una franja con el titanio
-/// del banco: este mes en ese comercio y lo gastado hoy. Si no hay nada de eso, no dibuja nada y no ocupa sitio.
-/// Con el ojo cerrado: máscaras en vez de importes y sin el nombre del comercio (puede ser una persona).
+/// del banco: este mes en esa tienda y lo gastado hoy (`expandedAlertExtras`). Si no hay nada de eso, no dibuja nada.
+/// Con el ojo cerrado: ningún dígito ni ningún nombre. Con una persona, nunca «comercio» ni «compras».
 /// Las filas entran escalonadas (55 ms × 0,8ⁿ, a Expresivo); con Reducir movimiento, un fundido.
 struct AlertView: View {
     let model: AlertModel
@@ -19,27 +19,13 @@ struct AlertView: View {
 
     private var landed: Bool { measuring || landedRevision == model.revision }
 
-    /// Lo que la extensión añade al texto del aviso (vacío: nada que añadir).
+    /// Lo que la extensión añade al texto del aviso (vacío: nada que añadir). La regla está en Core
+    /// (`expandedAlertExtras`): el historial solo con una tienda; con el ojo cerrado, sin un dígito ni un nombre.
     static func lines(_ model: AlertModel) -> [(label: String, value: String)] {
-        var out: [(label: String, value: String)] = []
-        let mask = AmountMask.text(negative: false, showsPlus: false)
-        if let count = model.monthCount, count > 0 {
-            let times = count == 1 ? "1 compra" : "\(count) compras"
-            let place = model.hidden ? "este comercio" : (model.merchant ?? "este comercio")
-            if model.hidden {
-                out.append(("Este mes en \(place)", "\(times) · \(mask)"))
-            } else if let cents = model.monthCents {
-                out.append(("Este mes en \(place)", "\(times) · \(formatEUR(cents))"))
-            } else {
-                out.append(("Este mes en \(place)", times))
-            }
-        }
-        if model.hidden {
-            if model.hasTodaySpent { out.append(("Hoy has gastado", mask)) }
-        } else if let today = model.todaySpent, today > 0 {
-            out.append(("Hoy has gastado", formatEUR(today)))
-        }
-        return out
+        expandedAlertExtras(counterparty: model.counterparty, shopName: model.merchant, hidden: model.hidden,
+                            monthCount: model.monthCount, monthCents: model.monthCents, todaySpent: model.todaySpent,
+                            hasTodaySpent: model.hasTodaySpent)
+            .map { (label: $0.label, value: $0.value) }
     }
 
     var body: some View {

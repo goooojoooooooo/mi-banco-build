@@ -7,14 +7,15 @@ import MiBancoCore
 /// única y del bloqueo (otras capas). Cuando el abanico apunta un vuelo (`CardFlight.request`), la capa:
 /// 1. pone `landed = false` (la cabecera del banco espera) y dibuja, en el mismo instante, una copia de la tarjeta
 ///    tocada justo donde estaba (su material, su rótulo —logo y nombre— y su saldo, como en el abanico);
-/// 2. en cuanto la cabecera apunta su sitio vuela SOLO con transformaciones (nada cambia de tamaño en cada
-///    fotograma): se desplaza hasta que su rótulo cae exactamente sobre el de la cabecera, siguiéndolo mientras este hace
-///    su propia entrada (los dos marcos medidos,
-///    `CardFlight.labelSources` y `labelDestination`), se eleva 20 pt a mitad de camino, se inclina 9° hacia atrás y gira
-///    apenas 6° × (0,6 + 0,4·D) (D = lo lejos que va, 0…1); el logo crece de 26 a 28 pt, el de la cabecera. Su saldo
-///    pequeño se apaga entre el 55 % y el 85 % del vuelo: nunca está a la vez que el saldo grande de la cabecera;
-/// 3. al aterrizar: `landed = true` y fundido cruzado con `motion.fade`: la cabecera entra mientras la copia se va, con
-///    los dos rótulos en el mismo sitio (se leen como uno). Nunca un fotograma sin tarjeta ni cabecera.
+/// 2. en cuanto la cabecera apunta su sitio vuela SOLO con transformaciones (ningún marco cambia en cada fotograma):
+///    - la tarjeta se centra sobre la cabecera y se ensancha (escala horizontal) hasta quedar a 12 pt por fuera del
+///      rótulo de la cabecera a cada lado: posada, es simétrica (ninguna esquina fuera, ningún hueco a un lado);
+///    - su rótulo cae exactamente sobre el de la cabecera (los dos marcos medidos, `CardFlight.labelSources` y
+///      `labelDestination`), siguiéndolo mientras la cabecera hace su propia entrada; el logo crece de 26 a 28 pt;
+///    - se eleva 20 pt a mitad de camino, se inclina 9° hacia atrás y gira apenas 6° × (0,6 + 0,4·D);
+///    - su saldo pequeño se apaga entre el 55 % y el 85 %: nunca a la vez que el saldo grande de la cabecera;
+/// 3. en cuanto llega (a menos de 1 pt, lo que dibuja de verdad; `FlightClock`), sin tiempo muerto: `landed = true` y
+///    fundido cruzado con `motion.fade`, la cabecera entra mientras la copia se va, con los dos rótulos en el mismo sitio.
 /// La cara de la tarjeta se ve en TODO el vuelo. Si la cabecera no apunta su sitio a tiempo, la copia se funde donde
 /// está y la cabecera aparece igual. Con Reducir movimiento no hay vuelo: la pantalla del banco entra con un fundido.
 /// Se cancela al bloquear, al salir de primer plano o si se abre la hoja única (`cancel`). El saldo de la copia sigue
@@ -26,25 +27,30 @@ struct CardFlightLayer: View {
 
     @Environment(\.motion) private var motion
     @State private var current: CardFlight.Request?
-    /// Cuánto se desplaza la copia para posar su rótulo sobre el de la cabecera (cero mientras no se sabe).
-    @State private var travel: CGPoint = .zero
-    @State private var distance: CGFloat = 0
+    /// A dónde va la copia (nil mientras no se sabe: se queda donde estaba).
+    @State private var route: FlightRoute?
     @State private var progress: CGFloat = 0
     @State private var fading = false
     @State private var run = 0
+    /// Lo que la copia ha DIBUJADO de su avance: el vuelo se posa cuando llega de verdad.
+    @State private var clock = FlightClock()
 
     /// El muelle del vuelo: 0,62 s con un rebote de 0,16.
     static let spring = SpringSpec(response: 0.62, dampingFraction: 0.84)
     /// Cuánto espera a que la cabecera apunte su sitio antes de rendirse (s, a nivel Equilibrado).
     static let destinationPatience = 0.6
+    /// Margen de la tarjeta posada por fuera del rótulo de la cabecera, a cada lado (como mucho; nunca fuera de pantalla).
+    static let landedInset: CGFloat = 12
 
     var body: some View {
         ZStack {
             if let current {
-                CardFlyer(bank: current.bank, card: current.card, cents: current.cents,
-                          labelOffset: Self.labelOffset(in: current))
+                let route = route ?? FlightRoute.stay(for: current)
+                CardFlyer(bank: current.bank, card: current.card, cents: current.cents, route: route, clock: clock,
+                          cardWidth: current.source.width)
                     .frame(width: current.source.width, height: current.source.height)
-                    .modifier(CardFlightEffect(progress: progress, travel: travel, distance: distance, fading: fading))
+                    .modifier(CardFlightEffect(progress: progress, travel: route.travel, distance: route.distance,
+                                               fading: fading))
                     .position(x: current.source.midX, y: current.source.midY)
                     .opacity(fading ? 0 : 1)
                     .accessibilityHidden(true)
@@ -68,24 +74,10 @@ struct CardFlightLayer: View {
         .task(id: run) { await fly() }
     }
 
-    /// Lo lejos que va (0…1): la distancia recorrida respecto al alto de la pantalla.
-    static func reach(_ travel: CGPoint) -> CGFloat {
-        min(1, hypot(travel.x, travel.y) / 800)
-    }
-
-    /// Dónde está el rótulo dentro de la tarjeta tocada (lo midió el abanico; si no, el sitio de la maqueta: 20 pt del
-    /// borde y la fila de 34 pt que empieza a 16 pt, con el logo de 26 pt centrado).
-    static func labelOffset(in request: CardFlight.Request) -> CGPoint {
-        guard let label = request.labelSource else { return CGPoint(x: 20, y: 20) }
-        return CGPoint(x: label.minX - request.source.minX, y: label.minY - request.source.minY)
-    }
-
-    /// El desplazamiento que posa el rótulo de la copia sobre el de la cabecera.
-    private func travelToHeader(for request: CardFlight.Request) -> CGPoint? {
-        let to = flight.labelDestination?.origin ?? flight.destination?.origin
-        guard let to else { return nil }
-        let offset = Self.labelOffset(in: request)
-        return CGPoint(x: to.x - (request.source.minX + offset.x), y: to.y - (request.source.minY + offset.y))
+    /// La ruta hasta la cabecera con lo medido ahora; nil si la cabecera aún no ha apuntado su sitio.
+    private func routeToHeader(for request: CardFlight.Request) -> FlightRoute? {
+        guard let header = flight.destination else { return nil }
+        return FlightRoute(request: request, header: header, headerLabel: flight.labelDestination)
     }
 
     private func start(_ request: CardFlight.Request) {
@@ -109,10 +101,10 @@ struct CardFlightLayer: View {
         #if DEBUG
         PantallasProbe.shared.beginFlight()
         #endif
-        travel = .zero
-        distance = 0
+        route = nil
         progress = 0
         fading = false
+        clock.reset()
         run += 1
     }
 
@@ -124,7 +116,7 @@ struct CardFlightLayer: View {
             try? await Task.sleep(for: .milliseconds(16))
             if Task.isCancelled { return }
         }
-        var first = flight.destination == nil ? nil : travelToHeader(for: request)
+        var first = routeToHeader(for: request)
         #if DEBUG
         if DemoMode.flightIgnoresDestination { first = nil }
         #endif
@@ -136,25 +128,20 @@ struct CardFlightLayer: View {
             clear()
             return
         }
-        travel = first
-        distance = Self.reach(first)
+        route = first
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
-        // Mientras vuela, sigue al rótulo de la cabecera: la cabecera hace su propia entrada (sube unos puntos) y la copia
-        // tiene que posarse donde el rótulo ACABA, no donde estaba al despegar. `travel` no se anima: el avance del muelle
-        // lo multiplica, así que cada ajuste es de una fracción de punto por fotograma. Aterriza cuando el muelle se ha
-        // posado (una pausa que lee `\.motion`; la `completion` de una animación puede llegar al instante).
-        // A 1,25 × la respuesta el muelle está a menos de un punto: los dos rótulos coinciden al empezar el fundido (a 1 ×
-        // quedaban casi 2 pt, medido en la sonda `desfaseRotulo`).
-        let end = Date().addingTimeInterval(spec.response * 1.25)
-        while Date() < end {
-            try? await Task.sleep(for: .milliseconds(16))
+        // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
+        // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
+        // DIBUJADO está a menos de 1 pt de la llegada (`FlightClock`); el plazo de 1,5 × la respuesta solo es un respaldo
+        // por si la copia dejara de dibujarse.
+        let backstop = Date().addingTimeInterval(spec.response * 1.5)
+        while Date() < backstop {
+            try? await Task.sleep(for: .milliseconds(8))
             if Task.isCancelled { return }
-            if let now = travelToHeader(for: request), abs(now.x - travel.x) > 0.25 || abs(now.y - travel.y) > 0.25 {
-                travel = now
-            }
+            if let now = routeToHeader(for: request), now != route { route = now }
+            if clock.remaining(over: route?.length ?? 0) < 1 { break }
         }
-        if let now = travelToHeader(for: request) { travel = now }
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
             fading = true
@@ -177,8 +164,8 @@ struct CardFlightLayer: View {
             LaunchProbe.shared.cardFadesWithoutDestination += 1
         }
         PantallasProbe.shared.flightsFinished += 1
-        // Al empezar el fundido de llegada: qué banco, cuánto separa el rótulo de la copia (donde está dibujado) del de
-        // la cabecera, y cuánto se ve aún el saldo pequeño de la copia (el mismo cálculo con que se dibuja).
+        // Al empezar el fundido: qué banco, cuánto separa el rótulo DIBUJADO de la copia del de la cabecera, cuánto se
+        // ve el saldo pequeño en el último fotograma dibujado, si la tarjeta queda centrada y cuánto estuvo quieta.
         if onHeader {
             PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination,
                                                 destination: flight.destination)
@@ -189,7 +176,7 @@ struct CardFlightLayer: View {
     /// Quita la copia (ya fundida).
     private func clear() {
         current = nil
-        travel = .zero
+        route = nil
         fading = false
     }
 
@@ -202,17 +189,93 @@ struct CardFlightLayer: View {
     }
 }
 
-/// La copia que vuela: la misma tarjeta del abanico, de su mismo tamaño (no cambia en el vuelo). Su rótulo va donde lo
-/// tenía la tarjeta tocada; el logo crece de 26 a 28 pt (escala, no tamaño) y el nombre se corre lo mismo, para caer
-/// igual que el rótulo de la cabecera. El saldo pequeño se apaga antes de llegar.
+/// Lo que ha dibujado la copia de su avance (lo apunta su `body` en cada fotograma). Una clase sin observar: apuntarlo
+/// no redibuja nada; el vuelo lo lee para posarse cuando la copia llega de verdad.
+@MainActor final class FlightClock {
+    private(set) var presented: CGFloat = 0
+
+    func note(_ k: CGFloat) -> Bool {
+        presented = k
+        return true
+    }
+
+    func reset() { presented = 0 }
+
+    /// Lo que le falta (pt) para llegar en una ruta de `length` pt.
+    func remaining(over length: CGFloat) -> CGFloat { abs(1 - presented) * max(length, 0) }
+}
+
+/// A dónde va la copia: cuánto se desplaza la tarjeta, cuánto se ensancha y dónde acaba su rótulo dentro de ella.
+struct FlightRoute: Equatable {
+    /// Desplazamiento del centro de la tarjeta.
+    var travel: CGPoint
+    /// Escala horizontal de la tarjeta al llegar.
+    var widthScale: CGFloat
+    /// El rótulo, respecto a la esquina de la tarjeta sin escalar: al despegar y al llegar.
+    var labelFrom: CGPoint
+    var labelTo: CGPoint
+    /// Ancho del rótulo de la cabecera (el de la copia se compone igual); nil si no se midió.
+    var labelWidth: CGFloat?
+    /// Lo lejos que va (0…1) y el recorrido (pt).
+    var distance: CGFloat
+    var length: CGFloat
+
+    /// Dónde está el rótulo dentro de la tarjeta tocada (lo midió el abanico; si no, el sitio de la maqueta).
+    static func labelOffset(in request: CardFlight.Request) -> CGPoint {
+        guard let label = request.labelSource else { return CGPoint(x: 20, y: 20) }
+        return CGPoint(x: label.minX - request.source.minX, y: label.minY - request.source.minY)
+    }
+
+    /// Quieta, donde estaba (mientras la cabecera no apunta su sitio).
+    static func stay(for request: CardFlight.Request) -> FlightRoute {
+        let label = labelOffset(in: request)
+        return FlightRoute(travel: .zero, widthScale: 1, labelFrom: label, labelTo: label, labelWidth: nil, distance: 0,
+                           length: 0)
+    }
+
+    /// La tarjeta acaba centrada sobre la cabecera, `CardFlightLayer.landedInset` por fuera de su rótulo a cada lado
+    /// (sin salirse de la pantalla); su rótulo, encima del de la cabecera.
+    init(request: CardFlight.Request, header: CGRect, headerLabel: CGRect?) {
+        let source = request.source
+        let from = Self.labelOffset(in: request)
+        let label = headerLabel ?? CGRect(x: header.minX, y: header.minY, width: 0, height: 0)
+        let inset = min(CardFlightLayer.landedInset, max(0, label.minX - 4))
+        let halfWidth = max(header.midX - (label.minX - inset), 1)
+        travel = CGPoint(x: header.midX - source.midX, y: label.minY - (source.minY + from.y))
+        widthScale = (2 * halfWidth) / max(source.width, 1)
+        labelFrom = from
+        labelTo = CGPoint(x: label.minX - (source.minX + travel.x), y: from.y)
+        labelWidth = headerLabel?.width
+        let reach = hypot(travel.x, travel.y)
+        distance = min(1, reach / 800)
+        length = reach + abs(labelTo.x - labelFrom.x)
+    }
+
+    init(travel: CGPoint, widthScale: CGFloat, labelFrom: CGPoint, labelTo: CGPoint, labelWidth: CGFloat?,
+         distance: CGFloat, length: CGFloat) {
+        self.travel = travel
+        self.widthScale = widthScale
+        self.labelFrom = labelFrom
+        self.labelTo = labelTo
+        self.labelWidth = labelWidth
+        self.distance = distance
+        self.length = length
+    }
+}
+
+/// La copia que vuela: la misma tarjeta del abanico, de su mismo tamaño de maqueta (no cambia en el vuelo). La tarjeta
+/// se ensancha con una escala horizontal; el rótulo y el saldo no se escalan (se desplazan). El rótulo se compone igual
+/// que el de la cabecera (logo de 28 pt de maqueta, una línea, mismo ancho): al llegar, los dos son idénticos.
 private struct CardFlyer: View {
     let bank: BankID
     let card: AccountCard
     let cents: Int?
-    let labelOffset: CGPoint
+    let route: FlightRoute
+    let clock: FlightClock
+    /// Ancho de maqueta de la tarjeta (el de la tarjeta tocada).
+    let cardWidth: CGFloat
 
     @Environment(\.cardFlightProgress) private var progress
-    @Environment(\.cardFlightTravelLength) private var travelLength
     @Environment(\.cardFlightFading) private var fading
 
     /// El saldo pequeño: entero hasta el 55 % del vuelo, apagado del todo al 85 %.
@@ -234,9 +297,17 @@ private struct CardFlyer: View {
     var body: some View {
         let k = min(max(progress, 0), 1)
         let label = Self.labelOpacity(at: progress)
-        let _ = probe(label, balance: Self.balanceOpacity(at: progress))
+        let balance = Self.balanceOpacity(at: progress)
+        let _ = clock.note(progress)
+        let _ = probe(label, balance: balance)
+        let scale = 1 + (route.widthScale - 1) * k
+        let labelAt = CGPoint(x: route.labelFrom.x + (route.labelTo.x - route.labelFrom.x) * k,
+                              y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k)
         ZStack(alignment: .topLeading) {
             CardSurface(material: card.material, moves: false)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .modifier(CopyCardProbe())
+                .scaleEffect(x: scale, y: 1, anchor: .center)
             if let cents {
                 HStack {
                     Spacer(minLength: 0)
@@ -249,32 +320,36 @@ private struct CardFlyer: View {
                 .frame(height: 34)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
-                .opacity(Self.balanceOpacity(at: progress))
+                // Pegado al borde derecho de la tarjeta mientras se ensancha.
+                .offset(x: (scale - 1) * cardWidth / 2)
+                .opacity(balance)
             }
             HStack(spacing: 10) {
-                BankLogo(bank: bank, size: 26)
-                    .scaleEffect(1 + 2 / 26 * k, anchor: .topLeading)
+                // Logo de 28 pt de maqueta, como el de la cabecera; dibujado a 26 al despegar (el del abanico).
+                BankLogo(bank: bank, size: 28)
+                    .scaleEffect(26 / 28 + (2 / 28) * k, anchor: .topLeading)
                 Text(card.spokenName)
                     .titan(.cardTitle)
                     .foregroundStyle(Theme.label)
                     .lineLimit(1)
-                    .offset(x: 2 * k, y: k)
+                    .minimumScaleFactor(0.8)
+                    // Al despegar, donde lo tenía la tarjeta del abanico (logo de 26): 2 pt antes y 1 pt más arriba.
+                    .offset(x: -2 * (1 - k), y: -(1 - k))
             }
-            .fixedSize()
+            .frame(width: route.labelWidth, alignment: .leading)
+            .fixedSize(horizontal: route.labelWidth == nil, vertical: true)
             .modifier(CopyLabelProbe())
-            .offset(x: labelOffset.x, y: labelOffset.y)
+            .offset(x: labelAt.x, y: labelAt.y)
             .opacity(label)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        .modifier(CopyCardProbe())
     }
 
-    /// Solo DEBUG (demo): apunta cada fotograma dibujado de la copia con la opacidad de su rótulo.
+    /// Solo DEBUG (demo): apunta cada fotograma dibujado de la copia con la opacidad de su rótulo y de su saldo.
     private func probe(_ labelOpacity: Double, balance: Double) -> Bool {
         #if DEBUG
         if DemoMode.isActive {
             PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, balanceOpacity: balance,
-                                                    remaining: (1 - min(progress, 1)) * travelLength, fading: fading)
+                                                    remaining: clock.remaining(over: route.length), fading: fading)
         }
         #endif
         return true
@@ -286,13 +361,11 @@ extension EnvironmentValues {
     @Entry var cardFlightProgress: CGFloat = 0
     /// La copia se está fundiendo al aterrizar.
     @Entry var cardFlightFading = false
-    /// Lo que recorre la copia (pt), para saber cuánto le queda.
-    @Entry var cardFlightTravelLength: CGFloat = 0
 }
 
 /// El vuelo de la copia, solo con transformaciones: se desplaza `travel` × el avance del muelle, sube 20 pt a mitad de
-/// camino, se inclina hacia atrás y gira apenas en el plano. Solo se anima el avance: `travel` puede ajustarse en pleno
-/// vuelo (sigue al rótulo de la cabecera) sin cortar el muelle.
+/// camino, se inclina hacia atrás y gira apenas en el plano. Solo se anima el avance: la ruta puede ajustarse en pleno
+/// vuelo (sigue a la cabecera) sin cortar el muelle.
 private struct CardFlightEffect: ViewModifier, Animatable {
     var progress: CGFloat
     let travel: CGPoint
@@ -311,7 +384,6 @@ private struct CardFlightEffect: ViewModifier, Animatable {
         content
             .environment(\.cardFlightProgress, k)
             .environment(\.cardFlightFading, fading)
-            .environment(\.cardFlightTravelLength, hypot(travel.x, travel.y))
             .rotation3DEffect(.degrees(9 * arc), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotationEffect(.degrees(spin))
             .offset(x: travel.x * k, y: travel.y * k - 20 * arc)
@@ -336,8 +408,8 @@ private struct CopyLabelProbe: ViewModifier {
     }
 }
 
-/// Solo DEBUG (demo): apunta dónde está dibujada la tarjeta de la copia, para medir al posarse si queda centrada sobre
-/// la cabecera. En Release no hace nada.
+/// Solo DEBUG (demo): apunta dónde está dibujada la tarjeta de la copia (con su escala), para medir al posarse si queda
+/// centrada sobre la cabecera. En Release no hace nada.
 private struct CopyCardProbe: ViewModifier {
     func body(content: Content) -> some View {
         #if DEBUG

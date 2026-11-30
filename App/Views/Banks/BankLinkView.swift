@@ -392,6 +392,9 @@ struct BankLinkView: View {
                     Text(bank.displayName)
                         .titan(.cardTitle)
                         .foregroundStyle(Theme.label)
+                        // Igual que el rótulo de la tarjeta que vuela (una línea, mismo ancho): coinciden al posarse.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 // Donde se posa el rótulo de la tarjeta que vuela desde Inicio.
                 .cardFlightLabelDestination()

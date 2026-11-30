@@ -11,6 +11,9 @@ final class AlertModel {
     var bank: BankID?
     var isIncome = false
     var merchant: String?
+    /// Tienda, persona o sin saber (`AlertCounterparty`, viaja en el aviso). Un aviso de antes sin la clave: persona si
+    /// lo dice `person`, tienda si lo dice `isShop`; si no, sin saber.
+    var counterparty: AlertCounterparty = .unnamed
     /// Este mes en ese comercio (con este pago), si se sabe. Con el ojo cerrado no viaja el importe.
     var monthCount: Int?
     var monthCents: Int?
@@ -33,6 +36,13 @@ final class AlertModel {
         isIncome = (info["isIncome"] as? Bool) ?? ((rawAmount ?? 0) > 0)
         let name = (info["merchant"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         merchant = name.isEmpty ? nil : name
+        if let raw = info[AlertCounterparty.key] as? String, let kind = AlertCounterparty(rawValue: raw) {
+            counterparty = kind
+        } else if (info["person"] as? Bool) == true {
+            counterparty = .person
+        } else {
+            counterparty = (info["isShop"] as? Bool) == true ? .shop : .unnamed
+        }
         monthCount = info["monthCount"] as? Int
         monthCents = info["monthCents"] as? Int
         todaySpent = info["todaySpent"] as? Int

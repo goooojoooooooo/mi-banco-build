@@ -74,6 +74,10 @@ public func bankOpenRefreshNote(link: BankLinkInfo?, mode: BankOpenRefreshMode, 
         guard let next = SyncPolicy.nextQuotaOpenRefresh(link, now: now, calendar: calendar) else { return nil }
         let manual = SyncPolicy.nextManualRefresh(link, now: now)
         if manual > now {
+            if manual == next {
+                return "Este banco solo deja 4 consultas al día y ya se han hecho las 4. La próxima, "
+                    + "\(fromWhen(next, now: now, calendar: calendar)), al abrir la app o a mano."
+            }
             return "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano "
                 + "\(fromWhen(manual, now: now, calendar: calendar)); al abrir la app, \(fromWhen(next, now: now, calendar: calendar))."
         }
@@ -89,13 +93,10 @@ private func noteClock(_ date: Date, calendar: Calendar) -> String {
     return (h < 10 ? "0" : "") + "\(h):" + (m < 10 ? "0" : "") + "\(m)"
 }
 
-/// «a partir de las 13:00», «a partir de mañana a las 07:00» o «a partir del 3 dic a las 07:00».
+/// «a partir de las 13:00» o «a partir de mañana a las 07:00».
 private func fromWhen(_ date: Date, now: Date, calendar: Calendar) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
     let clock = noteClock(date, calendar: calendar)
-    switch days {
-    case ...0: return "a partir de las \(clock)"
-    case 1: return "a partir de mañana a las \(clock)"
-    default: return "a partir del \(shortSpanishDate(date, calendar: calendar, withYear: false)) a las \(clock)"
-    }
+    // La próxima consulta nunca está a más de 24 h (todo caduca a las 24 h), así que como mucho es «mañana».
+    return days <= 0 ? "a partir de las \(clock)" : "a partir de mañana a las \(clock)"
 }

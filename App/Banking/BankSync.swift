@@ -424,7 +424,9 @@ actor BankSync {
             stored = nil
         }
         let client: EnableBankingClient
-        do { client = try BankingCredentials.client() } catch { return nil }
+        // Ronda 2 (N1): cada consulta va por su propio `ReachRecorder`, que apunta si pudo llegar al banco.
+        let reach = ReachRecorder(URLSessionTransport())
+        do { client = try BankingCredentials.client(transport: reach) } catch { return nil }
         guard let session = stored else {
             // Hay conexión en el libro pero no sesión en el Llavero (otro dispositivo, copia restaurada): hay que renovar.
             return await recordFailure(bank, BankingClientError.api(.consentExpired, code: nil), startedSession: nil,
@@ -492,7 +494,8 @@ actor BankSync {
             if countsAsPSURateLimitStrike(error, sentWithPSU: effectivePSU != nil) {
                 await recordPSURateLimitStrike(for: bank, expectedSessionID: session.sessionID, at: Date())
             }
-            return await recordFailure(bank, error, startedSession: session.sessionID, attemptAt: attemptAt, store: store)
+            return await recordFailure(bank, error, startedSession: session.sessionID, attemptAt: attemptAt, store: store,
+                                       reachedBank: await reach.mayHaveReachedBank)
         }
     }
 
@@ -599,14 +602,18 @@ actor BankSync {
         }
         guard stillConnected else { return .skipped(.notConnected) }
 
+        // El reintento es otra consulta: su propio `ReachRecorder` (el 422 de antes sí tuvo respuesta).
+        let fallbackReach = ReachRecorder(URLSessionTransport())
+        guard let fallbackClient = try? BankingCredentials.client(transport: fallbackReach) else { return nil }
         do {
             return try await performFetchAndApply(
-                bank: bank, session: session, client: client, dateFrom: fallbackDateFrom, strategy: fallbackStrategy,
+                bank: bank, session: session, client: fallbackClient, dateFrom: fallbackDateFrom, strategy: fallbackStrategy,
                 psuHeaders: nil, store: store, calendar: calendar)
         } catch {
             if error is CancellationError || Task.isCancelled || !isBankFailure(error) { return nil }
             return await recordFailure(
-                bank, error, startedSession: session.sessionID, attemptAt: fallbackAttemptAt, store: store)
+                bank, error, startedSession: session.sessionID, attemptAt: fallbackAttemptAt, store: store,
+                reachedBank: await fallbackReach.mayHaveReachedBank)
         }
     }
 
@@ -630,7 +637,8 @@ actor BankSync {
     /// Si mientras tanto hubo una reconexión o renovación, el fallo es de la sesión vieja: no se anota, no se borra la
     /// sesión nueva del Llavero y no hay resultado (decide Core: `syncFailureAction`).
     private func recordFailure(
-        _ bank: BankID, _ error: Error, startedSession: String?, attemptAt: Date, store: FileStore
+        _ bank: BankID, _ error: Error, startedSession: String?, attemptAt: Date, store: FileStore,
+        reachedBank: Bool = true
     ) async -> SyncOutcome? {
         let problem = syncProblem(for: error)
         let current = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
@@ -639,9 +647,9 @@ actor BankSync {
                 problem: problem, startedSessionID: startedSession, currentSessionID: current?.sessionID,
                 link: ledger.state.links[bank], attemptAt: attemptAt)
             if case .record = action, let link = ledger.state.links[bank] {
-                // Ronda 1: sin red la consulta no llegó al banco: no gasta de su límite ni cuenta para la separación.
+                // Ronda 2 (N1): solo se olvida (no gasta ni cuenta para la separación) si nunca salió del iPhone.
                 let failed = link.applying(.failure(error), at: Date())
-                ledger.setLink(bank, problem == .offline ? failed.recordingUnreachedAttempt(at: attemptAt) : failed)
+                ledger.setLink(bank, reachedBank ? failed : failed.recordingUnreachedAttempt(at: attemptAt))
             }
             return action
         }) ?? .drop

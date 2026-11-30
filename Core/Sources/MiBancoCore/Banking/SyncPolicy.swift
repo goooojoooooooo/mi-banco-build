@@ -85,7 +85,8 @@ public enum SyncPolicy {
     /// Banco limitado (sin cabeceras PSU aceptadas): 4 consultas cada 24 h MÓVILES (tope para todo), repartidas así
     /// (Saldo 2, ronda 1):
     /// - a mano: mientras haya menos de 4 en 24 h, con 120 s desde la última que llegó al banco;
-    /// - lo automático (aperturas y segundo plano) nunca pasa de 3 en 24 h: la cuarta queda para el dueño;
+    /// - lo automático (aperturas y segundo plano) nunca pasa de 3 automáticas en 24 h, y entre todo nunca de 4: así
+    ///   siempre queda una para el dueño, y pulsar a mano no deja sin consultas a lo automático;
     /// - primera apertura del día (desde las 05:00, hora del iPhone; el segundo plano no cuenta): consulta si hay hueco
     ///   automático (y 120 s por si acaso);
     /// - las demás aperturas: 4 h desde la última consulta que llegó al banco;
@@ -105,9 +106,11 @@ public enum SyncPolicy {
         case .afterConnect:
             break
         case .appOpen, .background:
-            if window.count >= automaticCap {
-                // Cuando caduque la consulta que deja lo automático por debajo de 3.
-                return .budgetUsed(nextAt: window[window.count - automaticCap].at.addingTimeInterval(24 * 3600))
+            // Ronda 2 (O1): para el 3 solo cuentan las automáticas; lo de a mano solo cuenta para el tope de 4.
+            let automatic = window.filter { $0.kind.isAutomatic }
+            if automatic.count >= automaticCap {
+                // Cuando caduque la automática que deja lo automático por debajo de 3.
+                return .budgetUsed(nextAt: automatic[automatic.count - automaticCap].at.addingTimeInterval(24 * 3600))
             }
             if trigger == .appOpen {
                 if firstOpenDone(window, now: now, local: local) {

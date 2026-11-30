@@ -3,10 +3,11 @@ import Foundation
 import MiBancoCore
 
 // Saldo 2 ronda 1: estado de demo de la nota de Ajustes › Bancos (solo DEBUG, no existe en Release). Con
-// `-MiBancoDemoRefreshNote <limited|full>`, Revolut se pone al día al abrir y imagin es un banco limitado con consultas
+// `-MiBancoDemoRefreshNote <variante>`, Revolut se pone al día al abrir y imagin es un banco limitado con consultas
 // inventadas a horas fijas, así que el texto (y lo que lee VoiceOver) es siempre el mismo.
 extension DemoMode {
-    enum RefreshNoteDemo: String { case limited, full }
+    /// `limited`: la próxima hoy; `tomorrow`: mañana; `now`: en cuanto se abra; `full` y `fullSplit`: las 4 gastadas.
+    enum RefreshNoteDemo: String { case limited, tomorrow, now, full, fullSplit }
 
     static var refreshNoteDemo: RefreshNoteDemo? {
         guard isActive else { return nil }
@@ -29,6 +30,17 @@ extension DemoMode {
         case .full:
             entries = [(at(8), .firstOpen), (at(12), .open), (at(16), .open), (at(17), .manual)]
             now = at(18)
+        case .tomorrow:
+            entries = [(at(8), .firstOpen), (at(12), .open), (at(16), .open)]
+            now = at(18)
+        case .now:
+            entries = []
+            link.lastSuccessAt = at(20, day: 19)
+            link.historyLoaded = true
+            now = at(9)
+        case .fullSplit:
+            entries = [(at(9), .manual), (at(10), .firstOpen), (at(14), .open), (at(18, 30), .open)]
+            now = at(19)
         }
         for (t, kind) in entries { link = link.recordingAttempt(at: t, kind: kind).recordingSuccess(at: t) }
         let mode: BankOpenRefreshMode = switch bank {

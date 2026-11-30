@@ -71,7 +71,8 @@ struct SettingsView: View {
             estimated: model.snapshot.balances[bank]?.estimated,
             canConnect: BankConnector.shared.canConnect(bank),
             now: now,
-            calendar: DateText.madridCalendar
+            // Saldo 2 ronda 2 (N2): con la hora del iPhone, como la nota de debajo (de viaje, las dos en la misma zona).
+            calendar: .autoupdatingCurrent
         ).primary
     }
 

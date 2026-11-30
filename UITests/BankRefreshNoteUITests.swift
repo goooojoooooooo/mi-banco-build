@@ -42,6 +42,24 @@ final class BankRefreshNoteUITests: XCTestCase {
         let app = launch("full")
         assertNote(app, bank: "rev", "Se actualiza al abrir la app")
         assertNote(app, bank: "ima",
-                   "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano a partir de mañana a las 08:00; al abrir la app, a partir de mañana a las 12:00.")
+                   "Este banco solo deja 4 consultas al día y ya se han hecho las 4. La próxima, a partir de mañana a las 08:00, al abrir la app o a mano.")
+    }
+
+    func testLimitedBankWithTheFourUsedAndDifferentTimesForHandAndOpen() {
+        let app = launch("fullSplit")
+        assertNote(app, bank: "ima",
+                   "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano a partir de mañana a las 09:00; al abrir la app, a partir de mañana a las 10:00.")
+    }
+
+    func testLimitedBankWhoseNextOpenIsTomorrow() {
+        let app = launch("tomorrow")
+        assertNote(app, bank: "ima",
+                   "Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas; la próxima, a partir de mañana a las 08:00. Puedes actualizar a mano cuando quieras.")
+    }
+
+    func testLimitedBankThatWillRefreshOnTheNextOpen() {
+        let app = launch("now")
+        assertNote(app, bank: "ima",
+                   "Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas; la próxima, en cuanto vuelvas a abrir la app. Puedes actualizar a mano cuando quieras.")
     }
 }

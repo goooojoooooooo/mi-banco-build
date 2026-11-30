@@ -83,6 +83,17 @@ public struct ReloadGate: Equatable, Sendable {
         return Outcome(.discard, startIfPossible())
     }
 
+    /// La lectura en marcha ya terminó pero aún no se ha publicado (espera a que acabe la entrada de Inicio) y llega otra
+    /// petición: esa lectura se deja sin publicar y se lee otra vez, ya con lo nuevo. Así, durante la entrada, todo lo que
+    /// llegue se publica UNA sola vez al acabar.
+    public mutating func abandonReadAndRequest(_ request: ReloadRequest) -> Step {
+        if let reading { pending.merge(reading) }
+        reading = nil
+        readingGeneration = nil
+        pending.merge(request)
+        return startIfPossible()
+    }
+
     /// ¿Seguiría valiendo la lectura en marcha si terminara ahora? (Para no esperar en balde a publicarla.)
     public var readingIsCurrent: Bool {
         readingGeneration == generation && !arrivalStaged

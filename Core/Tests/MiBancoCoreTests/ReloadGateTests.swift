@@ -56,6 +56,16 @@ import Testing
         #expect(gate.pending.isEmpty && gate.reading == nil)
     }
 
+    /// Una lectura lista que espera a la entrada se deja sin publicar cuando llega otra petición: se lee otra vez con todo,
+    /// y al final hay una sola publicación.
+    @Test func unaLecturaQueEsperaSeRehaceConLoNuevo() {
+        var gate = ReloadGate()
+        #expect(gate.request(scene) == .read(scene))
+        #expect(gate.abandonReadAndRequest(sync) == .read(ReloadRequest(scene: true, afterSync: true)))
+        #expect(gate.readFinished() == .init(.publish, .idle))
+        #expect(gate.pending.isEmpty && gate.reading == nil)
+    }
+
     @Test func sinPeticionesNoSeLee() {
         var gate = ReloadGate()
         #expect(gate.readFinished().next == .idle)

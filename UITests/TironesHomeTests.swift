@@ -80,9 +80,10 @@ final class TironesHomeTests: XCTestCase {
         let worstGap = Int(p["peorHuecoMs"] ?? "") ?? -1
         XCTAssertTrue((0...1).contains(builds), "Instantáneas rehechas tras desbloquear (tope 1): \(summary)")
         XCTAssertTrue((0...8).contains(mainMax), "Hilo principal por reconstrucción (tope 8 ms): \(summary)")
-        // Con el libro pequeño ya hay un hueco de unos 145 ms a los ~0,6 s del desbloqueo en este simulador (no depende de
-        // los datos: ver la referencia); en rojo, con el libro grande, el peor fue de 1.362 ms.
-        XCTAssertTrue((0...250).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 250 ms): \(summary)")
+        // Ronda 1 (m4): tope de vuelta a 170 ms. Con el arreglo de la carcasa (fin del fundido y del vuelo sin recorrer Inicio)
+        // el peor hueco medido fue de ~120 ms, dentro del destapado de la barra de pestañas (también con el libro pequeño);
+        // en rojo, con el libro grande, el peor fue de 1.362 ms.
+        XCTAssertTrue((0...170).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 170 ms): (summary)")
         // Con el hilo principal libre, en 3 s caben unos 180 fotogramas a 60 Hz (en rojo salieron 18).
         XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 100, "Fotogramas medidos en 3 s: \(summary)")
     }

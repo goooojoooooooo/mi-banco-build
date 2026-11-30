@@ -197,6 +197,13 @@ final class LedgerModel {
     /// Hace lo mismo que `reload()` (`scene`) o que la relectura tras una consulta (`afterSync`, que rehace la instantánea
     /// aunque el libro no cambie, como siempre).
     private func requestReload(_ request: ReloadRequest) {
+        // Una lectura ya hecha que espera a que acabe la entrada se queda vieja con esta petición: se deja sin publicar y
+        // se lee otra vez (una sola publicación al acabar la entrada, ya con todo).
+        if parkedRead != nil {
+            parkedRead = nil
+            start(gate.abandonReadAndRequest(request))
+            return
+        }
         start(gate.request(request))
     }
 

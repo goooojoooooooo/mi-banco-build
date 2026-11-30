@@ -1,6 +1,5 @@
 import Foundation
 import MiBancoCore
-import UserNotifications
 
 /// Lo que comparten los dos intents: registrar, avisar y mostrar la Live Activity.
 enum IngestRunner {
@@ -47,12 +46,9 @@ enum IngestRunner {
         // queda sin leer.
         guard let before = try? store.load(), before.links[bank] != nil else { return }
         let outcome = await boundedNoticeRefresh(bank: bank)
+        // El «Tienes avisos por revisar» ya resuelto lo quita `BankSync` (en cualquier consulta).
         guard case .updated? = outcome, let after = try? store.load(),
               let fetchedAt = after.links[bank]?.lastSuccessAt else { return }
-        // Ya no queda nada de ese banco por revisar: fuera el «Tienes avisos por revisar» que quedó en la lista.
-        if before.unread.contains(where: { $0.bank == bank }), !after.unread.contains(where: { $0.bank == bank }) {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [unreadNoticeIdentifier(bank: bank)])
-        }
         let found = noticeRefreshAnnouncements(before: before, after: after, bank: bank, fetchedAt: fetchedAt,
                                                calendar: bankingCalendar)
         guard !found.isEmpty else { return }
@@ -68,18 +64,24 @@ enum IngestRunner {
         }
     }
 
-    /// La consulta del aviso, con tope de tiempo: al pasar `noticeRefreshTimeout` se cancela (lo que ya llegó al banco
-    /// queda anotado en el cupo; una cancelación no se anota como fallo) y se sigue sin resultado.
+    /// La consulta del aviso, con tope de tiempo ESTRICTO: la consulta va en su propia tarea y solo se espera por ella
+    /// hasta `noticeRefreshTimeout`; entonces se cancela (lo que ya llegó al banco queda anotado en el cupo; una
+    /// cancelación no se anota como fallo) y se sigue sin resultado, sin esperar a que termine de cancelarse.
     private static func boundedNoticeRefresh(bank: BankID) async -> SyncOutcome? {
-        await withTaskGroup(of: SyncOutcome?.self) { group in
-            group.addTask { await BankSync.shared.refresh(trigger: .notice, only: bank, isUnlocked: false)[bank] }
-            group.addTask {
+        let work = Task { await BankSync.shared.refresh(trigger: .notice, only: bank, isUnlocked: false)[bank] }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<SyncOutcome?, Never>) in
+            let once = ResumeOnce(continuation)
+            let timer = Task {
                 try? await Task.sleep(for: IngestRunner.noticeRefreshTimeout)
-                return nil
+                guard !Task.isCancelled else { return }
+                work.cancel()
+                once.resume(nil)
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+            Task {
+                let outcome = await work.value
+                timer.cancel()
+                once.resume(outcome)
+            }
         }
     }
 
@@ -163,5 +165,23 @@ enum IngestRunner {
         // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.
         await InsightNotifier.post(immediateAlerts(afterStoring: m, in: state, now: now, calendar: calendar, notSpending: transfers))
         await AlertScheduler.reschedule(for: state, now: now, calendar: calendar)
+    }
+}
+
+/// Reanuda una continuación una sola vez (la primera de dos tareas que compiten: la consulta o el tope de tiempo).
+private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }

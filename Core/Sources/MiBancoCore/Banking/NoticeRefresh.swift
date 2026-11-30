@@ -27,9 +27,11 @@ public func isAmountlessMoneyNotice(_ notice: UnreadNotice) -> Bool {
 /// Empareja avisos sin importe de `bank` con filas NUEVAS de ese banco (`added`), de forma conservadora:
 /// - el aviso es de dinero sin importe (`isAmountlessMoneyNotice`) y de ese banco;
 /// - la consulta (`fetchedAt`) es como mucho 24 h posterior al aviso, y no anterior;
-/// - la fila es del banco (`source == .bank`), del mismo banco, y su día (Madrid, `calendar`) va del día anterior al
-///   del aviso al día de la consulta;
-/// - si el aviso dice el sentido («has pagado», «has recibido»…), la fila tiene que ser del mismo sentido;
+/// - la fila es del banco (`source == .bank`) y del mismo banco, y su día (Madrid, `calendar`) no pasa del de la consulta;
+/// - si el aviso dice el sentido («has pagado», «has recibido»…), la fila tiene que ser del mismo sentido y de su día o
+///   del anterior (un cargo de las 23:59 con el aviso a las 00:05);
+/// - si no lo dice («Te han cobrado la cuota»), solo una fila del día del aviso o posterior que el libro vio por primera
+///   vez después del aviso (`importedAt`); si en 24 h no aparece ninguna así, el aviso se queda para el dueño;
 /// - cada fila resuelve como mucho un aviso: los avisos van del más antiguo al más nuevo y cada uno se queda con la fila
 ///   más cercana en el tiempo (a igualdad, la de fecha anterior).
 public func amountlessNoticePairs(
@@ -46,9 +48,12 @@ public func amountlessNoticePairs(
         let firstDay = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: notice.date))
             ?? calendar.startOfDay(for: notice.date)
         let lastDay = calendar.startOfDay(for: fetchedAt)
+        let noticeDay = calendar.startOfDay(for: notice.date)
         let fitting = free.enumerated().filter { _, row in
             let day = calendar.startOfDay(for: row.date)
-            return day >= firstDay && day <= lastDay && (want == nil || row.kind == want)
+            guard day <= lastDay else { return false }
+            if let want { return day >= firstDay && row.kind == want }
+            return day >= noticeDay && (row.importedAt ?? row.date) > notice.date
         }
         guard let best = fitting.min(by: { a, b in
             let da = abs(a.element.date.timeIntervalSince(notice.date))

@@ -132,6 +132,67 @@ private struct Seeded {
         }
         #expect(with.notices > 0)
     }
+
+    @Test func aManualPressAfterANoticeMayTakeTheOwnersOwnSlot() {
+        // 08:00 primera, 09:00 por aviso, 10:00 y 11:00 a mano: las 4 siguen dentro mañana a las 07:30. La cuarta es del
+        // dueño y la usó él: la primera apertura de mañana espera a las 08:00. Es lo acordado.
+        let l = link([(nov(20, 8), .firstOpen), (nov(20, 9), .notice), (nov(20, 10), .manual), (nov(20, 11), .manual)])
+        #expect(decide(l, .appOpen, nov(21, 7, 30)) == .skip(.budgetUsed(nextAt: nov(21, 8))))
+        // La pulsación a mano no es la primera apertura: tras ella, la primera de hoy sigue pendiente.
+        let pressed = link([(nov(20, 9), .manual)])
+        #expect(SyncPolicy.quotaKind(pressed, trigger: .appOpen, now: nov(20, 12), localCalendar: madrid) == .firstOpen)
+    }
+
+    /// Lo mismo con pulsaciones a mano. Una pulsación nunca cuenta como «primera apertura servida» (solo se mira la
+    /// apertura); y si en las 24 h antes de la primera apertura hubo una pulsación a mano, esa apertura queda fuera de la
+    /// comparación (la cuarta es del dueño: si la gastó él tras un aviso, puede quitar el hueco de la mañana).
+    @Test(arguments: [UInt64(6), 23, 808, 1_234])
+    func withManualPressesOnlyTheOwnersSlotIsAtStake(seed: UInt64) {
+        var rng = Seeded(state: seed)
+        var events: [(Date, SyncTrigger)] = []
+        var firstOpenOfDay: [Int: Date] = [:]
+        for day in 10...17 {
+            var opens: [Date] = []
+            for _ in 0..<(2 + rng.next(4)) { opens.append(nov(day, 5 + rng.next(18), rng.next(60))) }
+            firstOpenOfDay[day] = opens.min()
+            events += opens.map { ($0, .appOpen) }
+            for _ in 0..<(1 + rng.next(8)) { events.append((nov(day, rng.next(24), rng.next(60)), .notice)) }
+            for _ in 0..<rng.next(3) { events.append((nov(day, 8 + rng.next(15), rng.next(60)), .manual)) }
+            for h in 0..<24 { events.append((nov(day, h, 50), .background)) }
+        }
+        events.sort { $0.0 < $1.0 }
+
+        func run(_ list: [(Date, SyncTrigger)]) -> (served: [Int: Bool], exempt: [Int: Bool]) {
+            var l = link(ok: nov(9, 21))
+            var served: [Int: Bool] = [:]
+            var exempt: [Int: Bool] = [:]
+            var reached: [(Date, QuotaKind)] = []
+            for (t, trigger) in list {
+                let day = madrid.component(.day, from: t)
+                let decision = decide(l, trigger, t)
+                if trigger == .appOpen, firstOpenOfDay[day] == t {
+                    served[day] = fetches(decision)
+                    let since = l.lastReachedBank(now: t).map { t.timeIntervalSince($0) } ?? .infinity
+                    let manualBefore = reached.contains { $0.1 == .manual && t.timeIntervalSince($0.0) < 86_400 }
+                    exempt[day] = since < SyncPolicy.userPresentSpacing || manualBefore
+                }
+                guard fetches(decision) else { continue }
+                let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
+                l = l.recordingAttempt(at: t, kind: kind).recordingSuccess(at: t)
+                reached.append((t, kind))
+                let window = reached.filter { t.timeIntervalSince($0.0) < 86_400 }
+                #expect(window.count <= 4, "más de 4 en 24 h a \(t)")
+                #expect(window.filter { $0.1 != .manual }.count <= 3, "más de 3 automáticas en 24 h a \(t)")
+            }
+            return (served, exempt)
+        }
+
+        let with = run(events)
+        let without = run(events.filter { $0.1 != .notice })
+        for day in 11...17 where without.served[day] == true && with.exempt[day] != true {
+            #expect(with.served[day] == true, "la primera apertura del día \(day) consultaba sin avisos y con avisos no")
+        }
+    }
 }
 
 // MARK: - Camino sin límite: bancos que aceptan la presencia del dueño

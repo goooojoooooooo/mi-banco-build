@@ -74,12 +74,16 @@ private let explicitPaymentStems = ["has pagado", "has enviado", "recibo de", "c
 private let incomeStems = [
     "has recibido", "recibido", "recibida", "recibiste", "received", "te han enviado", "te ha enviado", "bizum de",
     "ingreso", "reembolso", "devoluci", "devuelto", "refund", "abono de",
+    // Integración ronda 1: los intereses que te paga el banco.
+    "pago de intereses", "intereses abonados", "interest paid", "interest earned",
 ]
 /// Palabras de ingreso de nómina: valen solo ENTERAS y fuera del nombre del comercio («Nominalia», «SalaryFinance» no son ingresos).
 private let incomeWords: Set<String> = ["nomina", "salario", "salary", "payroll"]
 private let genericPaymentStems = [
     "pagado", "pagaste", "pago en", "pago pendiente", "autorizacion pendiente",
     "paid", "compra", "cargo", "retirada", "retirado", "spent", "payment",
+    // Integración ronda 1: «Pago de 20,00 € a Ana».
+    "pago de", "pago a ",
 ]
 
 /// Prefijos que anuncian una línea de saldo disponible (se comparan tras quitar emojis/símbolos iniciales).
@@ -136,9 +140,6 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     if ignoredStems.contains(where: { everything.contains($0) })
         || ignoredPhrases.contains(where: { everything.contains($0) })
         || words.contains(where: { ignoredWords.contains($0) }) { return .ignore }
-    // Integración (iii): publicidad («Gana hasta un 2,25 % TAE», «Recibe tu nómina… y gana 50 €»): ni su cifra es un
-    // importe ni su palabra de dinero un movimiento.
-    if foldedIsPromotional(everything) { return .ignore }
 
     var payment: (index: Int, line: String, cents: Int, range: Range<String.Index>)?
     var balance: Int?
@@ -156,7 +157,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         if containsForeignAmount(line) {
             // "5,40 € (6,00 USD)" vale; "$5.00" o "5,00 USD" solos no se cuentan como euros.
             if let a = explicitEuroAmount(in: line) { payment = (index, line, a.cents, a.range) } else { sawForeignAmount = true }
-        } else if let a = firstAmount(in: line) {
+        } else if let a = firstMovementAmount(in: line) {
             payment = (index, line, a.cents, a.range)
         }
     }
@@ -166,6 +167,9 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         // (sin leer). Solo el saldo, una operación pendiente sin cifra o publicidad: se ignora.
         let onlyBalance = balance != nil && signCandidates.isEmpty
         if onlyBalance || everything.contains("operacion pendiente") { return .ignore }
+        // Integración (iii): publicidad sin un importe de movimiento («Te puede interesar…», «Gana hasta un 2,25 % TAE»,
+        // «Recibe tu nómina… y gana 50 €»: esas cifras son de la publicidad). Con un importe real nunca se llega aquí.
+        if foldedIsPromotional(everything) { return .ignore }
         return foldedSaysMoneyMoved(everything) ? .noAmount : .ignore
     }
 
@@ -301,24 +305,75 @@ private let promoPhrases = ["nueva forma", "ahora puedes", "te puede interesar",
 private let strongMovementPhrases = [
     "has recibido", "te ha enviado", "te han", "has pagado", "has enviado", "realizad", "recibid", "abonad", "cargad",
     "received", "paid you", "sent you", "you paid", "you sent",
+    // Integración ronda 1 (I2).
+    "pago con tarjeta", "enviad", "pagad", "cobrad", "retirad", "compra de", "spent",
 ]
 
-/// ¿Es publicidad? Una marca promocional y ninguna frase fuerte de movimiento hecho. Texto ya plegado.
+/// ¿Es publicidad? Una marca promocional y ninguna frase fuerte de movimiento hecho. Texto ya plegado. Solo decide en
+/// los avisos SIN importe de movimiento (`parseNotification`).
 func foldedIsPromotional(_ folded: String) -> Bool {
     if strongMovementPhrases.contains(where: { folded.contains($0) }) { return false }
     if promoPhrases.contains(where: { folded.contains($0) }) { return true }
     if folded.contains(#/%\s*tae/#) { return true }
     // Frases: por saltos de línea y signos de final o apertura; la primera palabra (sin el nombre de la app delante).
     let sentences = folded.split(whereSeparator: { $0.isNewline || ".!?¡¿:;…".contains($0) })
-    for sentence in sentences {
-        var words = sentence.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        while let first = words.first, appNamePrefixes.contains(first) || first == "republic" || first == "trade" {
-            words.removeFirst()
-        }
-        if let first = words.first, promoSentenceOpeners.contains(first) { return true }
-    }
-    return false
+    return sentences.contains { opensWithPromo($0) }
 }
+
+/// La frase empieza por una palabra de publicidad («Gana…», «Invita…»), sin contar el nombre de la app delante.
+private func opensWithPromo(_ sentence: Substring) -> Bool {
+    var words = sentence.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    while let first = words.first, appNamePrefixes.contains(first) || first == "republic" || first == "trade" {
+        words.removeFirst()
+    }
+    return words.first.map { promoSentenceOpeners.contains($0) } ?? false
+}
+
+/// Signos que cortan una frase (el punto solo si va seguido de un espacio: «12.50» no corta).
+private let sentenceBreaks: Set<Character> = ["!", "?", "¡", "¿", ";", ":", "…"]
+
+/// Palabras justo antes de una cifra de publicidad («gana 50 €», «hasta un 2,25 %»).
+private let promoFigureLeads: Set<String> = ["gana", "ganar", "consigue", "earn", "win", "hasta"]
+
+/// Integración ronda 1 (I2): ¿es esta cifra de la publicidad y no del movimiento? Lo es si va seguida de «%» (un
+/// porcentaje, «2,25 % TAE»), si justo delante dice «gana»/«consigue»/«hasta»…, o si su frase es publicitaria (empieza
+/// por «Gana», «Invita», «Recibe tu nómina…» o lleva «sin comisiones», «te puede interesar»…) y no dice que el
+/// movimiento ya pasó. La frase es la de la cifra: lo que va tras un punto («… en Zara. Sin comisiones…») no cuenta.
+private func isPromotionalFigure(in line: String, range: Range<String.Index>) -> Bool {
+    let before = fold(String(line[..<range.lowerBound]))
+    let after = fold(String(line[range.upperBound...]))
+    if after.trimmingCharacters(in: .whitespaces).hasPrefix("%") { return true }
+    var start = before.startIndex
+    if let i = before.lastIndex(where: { $0.isNewline || sentenceBreaks.contains($0) }) { start = before.index(after: i) }
+    if let dot = before.range(of: ". ", options: .backwards), dot.upperBound > start { start = dot.upperBound }
+    let head = before[start...]
+    var end = after.endIndex
+    if let i = after.firstIndex(where: { $0.isNewline || sentenceBreaks.contains($0) }) { end = i }
+    if let dot = after.range(of: ". "), dot.lowerBound < end { end = dot.lowerBound }
+    let sentence = head + " " + after[..<end]
+    if strongMovementPhrases.contains(where: { sentence.contains($0) }) { return false }
+    if let lead = head.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).last, promoFigureLeads.contains(String(lead)) {
+        return true
+    }
+    return opensWithPromo(head) || promoPhrases.contains { sentence.contains($0) }
+}
+
+/// El primer importe de la línea que no es una cifra de publicidad (mismo formato que `firstAmount`). «Pago de 20,00 €
+/// a Ana. Invita a tus amigos y gana 50 €» → 20,00 €; «Recibe tu nómina en Revolut y gana 50 €» → ninguno.
+private func firstMovementAmount(in line: String) -> (cents: Int, range: Range<String.Index>)? {
+    for match in line.matches(of: amountPattern) {
+        guard let cents = parseAmountToCents(line[match.range]) else { continue }
+        if !isPromotionalFigure(in: line, range: match.range) { return (cents, match.range) }
+    }
+    return nil
+}
+
+/// El patrón de importe de `firstAmount` (`Money.swift`), para recorrer todas las cifras de una línea.
+nonisolated(unsafe) private let amountPattern: Regex<AnyRegexOutput> = {
+    let n = #"\d+(?:[.,]\d+)*"#
+    let sp = "[ \u{00A0}\u{202F}]?"
+    return try! Regex("(?:€|EUR)" + sp + n + "|" + n + sp + "(?:€|EUR)" + "|" + n + #"[.,]\d{2}(?!\d|[.,]\d)"#)
+}()
 
 /// El sentido que dice un aviso sin importe («has pagado» → pago, «Bizum recibido» → ingreso), o nil si no lo dice.
 func amountlessNoticeKind(_ text: String) -> MovementKind? {

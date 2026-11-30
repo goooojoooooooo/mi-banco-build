@@ -3,6 +3,7 @@ import MiBancoCore
 import Observation
 import Security
 import UIKit
+import UserNotifications
 
 extension Notification.Name {
     /// Un banco actualizó el libro. Distinta de `ledgerDidChange` (avisos e intents): esa puede traer una "llegada"
@@ -79,7 +80,7 @@ final class BankSyncStatus {
 /// Una sola consulta a la vez en toda la app (al abrir, en segundo plano, a mano o tras conectar): una segunda llamada
 /// mientras hay una en marcha no arranca otra; si era "tras conectar", queda apuntada y se hace al terminar la actual.
 /// Las decisiones (qué bancos, cuándo, el problema de un fallo) son de Core; aquí solo se ejecutan.
-/// Nunca publica avisos: no usa ningún tipo que publique notificaciones.
+/// Nunca publica avisos: no usa ningún tipo que publique notificaciones (solo quita un «por revisar» ya resuelto).
 actor BankSync {
     static let shared = BankSync()
 
@@ -163,6 +164,16 @@ actor BankSync {
     func refresh(trigger: SyncTrigger, only bank: BankID? = nil, isUnlocked: Bool = true) async -> [BankID: SyncOutcome] {
         guard Self.isEnabled else { return [:] }
         let banks = bank.map { [$0] } ?? BankID.allCases
+        // Integración ronda 1: la consulta de un aviso va con tope de tiempo y puede cancelarse; una apertura o un «tras
+        // conectar» que llegan mientras tanto no se apuntan dentro de ella (se perderían con el corte): esperan a que
+        // termine (como mucho 30 s) y se hacen en su propia tarea.
+        if running, runningTrigger == .notice, trigger == .appOpen || trigger == .afterConnect {
+            var waited = 0
+            while running, waited < 120, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                waited += 1
+            }
+        }
         if running {
             if trigger == .afterConnect {
                 for b in banks { queuedAfterConnect[b] = (queuedAfterConnect[b] ?? false) || isUnlocked }
@@ -267,11 +278,25 @@ actor BankSync {
             }
         }
         let hasPSUByBank = Dictionary(uniqueKeysWithValues: banks.map { ($0, psuByBank[$0] != nil) })
+        // Integración ronda 1: sin el dueño (aviso, segundo plano), ¿acepta el banco su presencia cuando abre la app? Sus
+        // aperturas no gastan del cupo y lo de sin el dueño se reparte distinto (`SyncPolicy`). Las consultas siguen
+        // saliendo sin cabeceras.
+        var presenceAccepted: [BankID: Bool] = [:]
+        if trigger == .notice || trigger == .background {
+            let available = Self.localPSUHeaders()
+            for bank in banks where links[bank] != nil {
+                guard let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
+                else { continue }
+                presenceAccepted[bank] = bankOpenRefreshMode(
+                    required: session.requiredPSUHeaders, available: available,
+                    presenceRefused: session.isPresenceRefused(now: Date())) == .onOpen
+            }
+        }
 
         let plans = banksToFetch(
             links: links.filter { banks.contains($0.key) }, trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
             oldestPending: oldestPending(in: loaded, calendar: calendar),
-            hasPSUHeaders: hasPSUByBank)
+            hasPSUHeaders: hasPSUByBank, presenceAccepted: presenceAccepted)
         let planned = Dictionary(uniqueKeysWithValues: plans.map { ($0.bank, $0) })
 
         for bank in banks {
@@ -281,7 +306,7 @@ actor BankSync {
             guard planned[bank] != nil else {
                 if case let .skip(reason) = SyncPolicy.decide(
                     links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
-                    hasPSUHeaders: bankPSU != nil) {
+                    hasPSUHeaders: bankPSU != nil, presenceAccepted: presenceAccepted[bank] ?? false) {
                     results[bank] = .skipped(reason)
                 }
                 continue
@@ -292,7 +317,7 @@ actor BankSync {
             let decision = SyncPolicy.decide(
                 links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
                 oldestPending: Ledger(state: live).oldestPendingBankRow(bank, now: Date(), calendar: calendar),
-                hasPSUHeaders: bankPSU != nil)
+                hasPSUHeaders: bankPSU != nil, presenceAccepted: presenceAccepted[bank] ?? false)
             guard case let .fetch(dateFrom, strategy) = decision else {
                 if case let .skip(reason) = decision { results[bank] = .skipped(reason) }
                 continue
@@ -529,12 +554,18 @@ actor BankSync {
         let reading = combineBalanceReadings(balances.map { chooseBalanceReading($0, fetchedAt: fetchedAt) })
 
         // 5. Una sola escritura (sin puntos de suspensión dentro): movimientos, saldo y éxito juntos.
-        let applied = try store.update { ledger in
-            ledger.applyBankFetch(
+        let written = try store.update { ledger -> (applied: BankFetchApplied?, noneLeft: Bool) in
+            let applied = ledger.applyBankFetch(
                 bank: bank, records: records, balance: reading, dateFrom: dateFrom, complete: complete,
                 fetchedAt: fetchedAt, calendar: calendar)
+            return (applied, !ledger.state.unread.contains { $0.bank == bank })
         }
-        guard let applied else { return .skipped(.notConnected) }
+        guard let applied = written.applied else { return .skipped(.notConnected) }
+        // Integración ronda 1: la consulta (al abrir, a mano, en segundo plano o por un aviso) resolvió los avisos sin
+        // importe de este banco y no queda nada suyo por revisar: fuera el «Tienes avisos por revisar» ya entregado.
+        if applied.resolvedNotices > 0, written.noneLeft {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [unreadNoticeIdentifier(bank: bank)])
+        }
         // 6. Aviso al modelo del libro: recarga sin llegada animada, sin sonido ni vibración.
         NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
         return .updated(added: applied.report.added)

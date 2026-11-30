@@ -57,12 +57,12 @@ final class LedgerModel {
     @ObservationIgnored private var staged: Task<Void, Never>?
     @ObservationIgnored private var doneMoveTimers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var resolvingMoves = false
-    /// La instantánea de la llegada que se está haciendo aparte (se cancela con su llegada, ronda 1 m1).
-    @ObservationIgnored private var stagedBuild: Task<LedgerSnapshot, Never>?
-    /// Qué relecturas hechas aparte se pueden publicar (ronda 1, C1): ver `ReloadGate`.
-    @ObservationIgnored private var gate = ReloadGate()
-    /// Una relectura ya lista que espera a que acabe la entrada de Inicio para publicarse.
-    @ObservationIgnored private var parkedRead: BackgroundReload?
+    @ObservationIgnored private var generation = 0
+    /// Sube cada vez que se publica un estado nuevo: una relectura hecha aparte sobre un estado anterior no se publica.
+    @ObservationIgnored private var stateGeneration = 0
+    /// Relectura del almacén en marcha fuera del hilo principal, y lo que se le ha pedido mientras tanto.
+    @ObservationIgnored private var backgroundReload: Task<Void, Never>?
+    @ObservationIgnored private var pendingReload = PendingReload()
     /// Hasta cuándo se monta Inicio: hasta entonces no se publica ninguna relectura hecha aparte.
     @ObservationIgnored private var quietUntil: ContinuousClock.Instant?
     /// Presupuestos escritos que no se entienden («abc»): se quedan (solo en memoria) para enseñarlos con su error al
@@ -157,132 +157,98 @@ final class LedgerModel {
     }
 
     /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén, fuera del hilo
-    /// principal (ver `requestReload`).
+    /// principal (ver `reloadInBackground`).
     func sceneDidBecomeActive() {
-        requestReload(ReloadRequest(scene: true))
+        reloadInBackground(afterSync: false)
     }
 
-    /// La app sale de segundo plano (aún inactiva: el bloqueo, Face ID). La relectura empieza YA, aparte, para tenerla
-    /// lista antes del montaje de Inicio (ronda 1, I1).
-    func sceneWillEnterForeground() {
-        requestReload(ReloadRequest(scene: true))
-    }
-
-    /// Justo antes de que Inicio se monte (desbloqueo o arranque). Lo que ya se ha leído aparte se publica AHORA, antes de
-    /// la entrada; y si ha cambiado el día y no hay nada listo, la instantánea del día se rehace aquí (Inicio aún no se
-    /// ve): nunca se monta con el «Hoy», el gasto de hoy o los intereses de ayer.
-    func prepareForEntrance() {
-        if let parked = parkedRead {
-            parkedRead = nil
-            finishRead(parked)
-        }
-        if !Calendar.current.isDate(snapshot.day, inSameDayAs: clock), staged == nil {
-            snapshot = buildSnapshotOnMain(state)
-            start(gate.published())
-        }
-    }
-
-    /// Inicio se está montando: lo que se lea aparte mientras tanto se publica cuando acabe la entrada (`seconds`; 0 con
-    /// Reducir movimiento o solo fundidos), de una vez, salvo que cambie el día.
+    /// Inicio se está montando (desbloqueo o arranque): lo que llegue del almacén mientras tanto (la relectura al volver a
+    /// primer plano, las consultas a los bancos) se publica cuando acabe la entrada, de una vez.
     func holdBackgroundUpdates(for seconds: Double) {
-        guard seconds > 0 else { return }
-        let until = ContinuousClock.now + .milliseconds(Int(seconds * 1_000))
+        let until = ContinuousClock.now + .milliseconds(Int(max(0, seconds) * 1_000))
         quietUntil = max(quietUntil ?? until, until)
     }
 
     /// Relee el libro y rehace la instantánea FUERA del hilo principal, y publica las dos cosas a la vez (Tirones: con
-    /// meses de historial, rehacerla en el hilo principal en plena entrada de Inicio congelaba fotogramas). Cuándo se lee
-    /// y si se puede publicar lo decide `ReloadGate` (Core): una sola lectura a la vez, las peticiones seguidas se juntan y
-    /// una lectura que se ha quedado vieja (se publicó otra cosa, o hay una llegada esperando) se tira y se repite.
-    /// Hace lo mismo que `reload()` (`scene`) o que la relectura tras una consulta (`afterSync`, que rehace la instantánea
-    /// aunque el libro no cambie, como siempre).
-    private func requestReload(_ request: ReloadRequest) {
-        start(gate.request(request))
+    /// meses de historial, rehacerla en el hilo principal en plena entrada de Inicio congelaba fotogramas). Las peticiones
+    /// que llegan seguidas (volver a primer plano y las consultas a los bancos de la apertura) se juntan: se lee el
+    /// almacén una vez, ya con todo lo escrito. Mientras Inicio se monta (`holdBackgroundUpdates`), se espera.
+    /// Hace lo mismo que `reload()` (`afterSync == false`) o que la relectura tras una consulta (`afterSync`, que rehace la
+    /// instantánea aunque el libro no cambie, como siempre).
+    private func reloadInBackground(afterSync: Bool) {
+        pendingReload.merge(PendingReload(requested: true, afterSync: afterSync, scene: !afterSync))
+        guard backgroundReload == nil else { return }
+        backgroundReload = Task { [weak self] in
+            await self?.runBackgroundReloads()
+        }
     }
 
-    private func start(_ step: ReloadGate.Step) {
-        guard case .read(let request) = step else { return }
-        let base = state
-        let now = clock
-        let day = snapshot.day
-        let current = snapshot
-        let load = backgroundLoader()
-        let forceRebuild = request.afterSync
-        let aspsps = BankConnector.shared.cachedASPSPs
-        Task { [weak self] in
+    private func runBackgroundReloads() async {
+        while pendingReload.requested {
+            // Nada se publica durante la entrada de Inicio: lo que llegue mientras tanto se junta con esta lectura.
+            while let until = quietUntil, ContinuousClock.now < until {
+                try? await Task.sleep(until: until, clock: .continuous)
+            }
+            let request = pendingReload
+            pendingReload = PendingReload()
+            let base = state
+            let mark = stateGeneration
+            let now = clock
+            let day = snapshot.day
+            let current = snapshot
+            let load = backgroundLoader()
+            let forceRebuild = request.afterSync
+            let aspsps = BankConnector.shared.cachedASPSPs
             let result = await Task.detached(priority: .userInitiated) { () -> BackgroundReload in
                 let loaded = load()
                 let changed = loaded.map { $0 != base || !Calendar.current.isDate(day, inSameDayAs: now) } ?? false
-                guard changed || forceRebuild else {
-                    return BackgroundReload(request: request, loaded: loaded, changed: false)
-                }
+                guard changed || forceRebuild else { return BackgroundReload(loaded: loaded, changed: false) }
                 let next = changed ? (loaded ?? base) : base
                 #if DEBUG
                 let signpost = PerfProbe.signposter.beginInterval("Instantánea aparte")
                 let start = CACurrentMediaTime()
                 #endif
                 let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
-                // Igual que la que hay (lo normal tras una consulta que solo cambia su hora): no se vuelve a asignar.
+                // Igual que la que hay (lo normal tras una consulta que solo cambia su hora): no se vuelve a publicar.
                 let same = built == current
                 #if DEBUG
                 PerfProbe.signposter.endInterval("Instantánea aparte", signpost)
-                return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same, buildMs: (CACurrentMediaTime() - start) * 1_000)
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built, sameSnapshot: same,
+                                        buildMs: (CACurrentMediaTime() - start) * 1_000)
                 #else
-                return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same)
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built, sameSnapshot: same)
                 #endif
             }.value
-            await self?.readCompleted(result)
-        }
-    }
-
-    /// La lectura está lista. Durante la entrada de Inicio espera a que acabe para publicarse (sin redibujar a mitad), salvo
-    /// que haya cambiado el día o que ya no valga (entonces no hay nada que esperar: se tira y se repite).
-    private func readCompleted(_ result: BackgroundReload) async {
-        let dayChanged = result.snapshot.map { !Calendar.current.isDate($0.day, inSameDayAs: snapshot.day) } ?? false
-        let publishesSomething = result.snapshot.map { _ in !result.sameSnapshot || result.changed } ?? false
-        if publishesSomething, !dayChanged, gate.readingIsCurrent, let until = quietUntil, ContinuousClock.now < until {
-            parkedRead = result
-            while let until = quietUntil, ContinuousClock.now < until, parkedRead?.id == result.id {
-                try? await Task.sleep(until: until, clock: .continuous)
+            // Si mientras tanto se publicó otra cosa en el hilo principal (un cambio del dueño, una llegada), esta lectura
+            // ya no vale: se repite sobre lo nuevo.
+            guard mark == stateGeneration else {
+                pendingReload.merge(request)
+                continue
             }
-            // `prepareForEntrance` ya la publicó (o la tiró) en su momento.
-            guard parkedRead?.id == result.id else { return }
-            parkedRead = nil
-        }
-        finishRead(result)
-    }
-
-    /// Publica la lectura si `ReloadGate` dice que sigue siendo la última (sin `await` entre la decisión y la publicación),
-    /// y empieza la siguiente si hay algo pedido.
-    private func finishRead(_ result: BackgroundReload) {
-        let outcome = gate.readFinished()
-        if outcome.verdict == .publish {
             #if DEBUG
             let applyStart = CACurrentMediaTime()
             #endif
-            if result.request.scene, let loaded = result.loaded, !startupLoadSucceeded {
+            if request.scene, let loaded = result.loaded, !startupLoadSucceeded {
                 noteFirstSuccessfulLoad(loaded)
             }
             if let built = result.snapshot {
+                // Una instantánea igual a la que hay no se vuelve a asignar: asignarla redibuja todo lo que la lee.
                 if result.changed, let loaded = result.loaded {
-                    state = loaded
-                    // Una instantánea igual a la que hay no se vuelve a asignar: asignarla redibuja todo lo que la lee.
+                    publish(loaded, snapshot: built, keepsSnapshot: result.sameSnapshot)
+                } else {
                     if !result.sameSnapshot { snapshot = built }
-                    reschedule(loaded)
-                } else if !result.sameSnapshot {
-                    snapshot = built
+                    resolvePendingMoves()
                 }
+            } else {
+                resolvePendingMoves()
             }
-            resolvePendingMoves()
             #if DEBUG
             if let ms = result.buildMs {
                 PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms)
             }
             #endif
         }
-        start(outcome.next)
+        backgroundReload = nil
     }
 
     /// Cómo se lee el almacén fuera del hilo principal (en la demo, lo que dejó la llegada simulada o su copia en JSON).
@@ -290,7 +256,15 @@ final class LedgerModel {
         #if DEBUG
         if DemoMode.isActive {
             // Con `-MiBancoDemoOpenSync` la demo tiene «almacén»: se lee tal como está AHORA (como `ledger.json`).
-            if let data = demoStore { return { try? JSONDecoder().decode(LedgerState.self, from: data) } }
+            if let data = demoStore {
+                // `-MiBancoDemoRaceArrival`: la lectura tarda 0,4 s más (un almacén lento), así la llegada cae siempre
+                // en plena lectura y la carrera se ve igual en cada ejecución.
+                let slow = DemoMode.racesArrival
+                return {
+                    if slow { Thread.sleep(forTimeInterval: 0.4) }
+                    return try? JSONDecoder().decode(LedgerState.self, from: data)
+                }
+            }
             if let incoming = demoIncoming {
                 demoIncoming = nil
                 return { incoming }
@@ -346,9 +320,9 @@ final class LedgerModel {
     }
 
     /// Tras una consulta a un banco o cambio de lista ASPSP: rehace el snapshot sin `arrival`.
-    /// Se hace aparte y se junta con las demás relecturas seguidas (`requestReload`).
+    /// Se hace aparte y se junta con las demás relecturas seguidas (`reloadInBackground`).
     private func reloadAfterSync() {
-        requestReload(ReloadRequest(afterSync: true))
+        reloadInBackground(afterSync: true)
     }
 
     /// Lo siguiente que hay en el almacén (en la demo, lo que dejó la llegada simulada; si no, nada nuevo).
@@ -366,27 +340,17 @@ final class LedgerModel {
         return try? store.load()
     }
 
-    /// Publica en el hilo principal lo que acaba de leerse del almacén (un cambio del dueño, una relectura síncrona). Deja
-    /// sin efecto la llegada que esperaba (ya va en `next`, que se leyó después) y cualquier relectura aparte en marcha.
-    private func publish(_ next: LedgerState) {
-        let step = gate.published()
-        cancelStagedArrival()
-        #if DEBUG
-        // Demo con «almacén» (`-MiBancoDemoOpenSync`): lo publicado queda escrito en él, como en `ledger.json` (ronda 1, m2).
-        if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
-        #endif
-        state = next
-        snapshot = buildSnapshotOnMain(next)
-        reschedule(next)
-        resolvePendingMoves()
-        start(step)
-    }
-
-    private func cancelStagedArrival() {
+    /// `built`: la instantánea de `next` si ya se hizo aparte (`reloadInBackground`); si no, se hace aquí.
+    /// `keepsSnapshot`: `built` es igual a la instantánea que ya hay (no se vuelve a asignar).
+    private func publish(_ next: LedgerState, snapshot built: LedgerSnapshot? = nil, keepsSnapshot: Bool = false) {
+        generation += 1
+        stateGeneration += 1
         staged?.cancel()
         staged = nil
-        stagedBuild?.cancel()
-        stagedBuild = nil
+        state = next
+        if !keepsSnapshot { snapshot = built ?? buildSnapshotOnMain(next) }
+        reschedule(next)
+        resolvePendingMoves()
     }
 
     func addPendingMove(_ move: PendingMove) {
@@ -491,32 +455,28 @@ final class LedgerModel {
         }
         arrival = Arrival(id: newest.id, bank: newest.bank, isIncome: newest.amountCents > 0,
                           title: newest.displayTitle, amountCents: newest.amountCents)
-        cancelStagedArrival()
-        // Desde aquí ninguna relectura aparte se publica hasta que aterrice la llegada (ronda 1, C1).
-        gate.arrivalAnnounced()
-        let mine = gate.generation
+        generation += 1
+        let mine = generation
+        staged?.cancel()
         // La instantánea nueva se hace aparte mientras la tarjeta se desliza (`arrivalLead`), no en el hilo principal.
         let now = clock
         let aspsps = BankConnector.shared.cachedASPSPs
         let building = Task.detached(priority: .userInitiated) {
             LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
         }
-        stagedBuild = building
         staged = Task { [weak self] in
             try? await Task.sleep(for: Theme.Motion.arrivalLead)
             let built = await building.value
-            guard let self, !Task.isCancelled, self.gate.generation == mine else { return }
+            guard let self, !Task.isCancelled, self.generation == mine else { return }
             let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : Theme.Motion.roll
+            self.stateGeneration += 1
             withAnimation(animation) {
                 self.state = next
                 self.snapshot = built
             }
             self.staged = nil
-            self.stagedBuild = nil
-            let step = self.gate.arrivalLanded()
             self.reschedule(next)
             self.resolvePendingMoves()
-            self.start(step)
         }
     }
 
@@ -537,13 +497,13 @@ final class LedgerModel {
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
     }
 
-    /// Demo (`-MiBancoDemoRaceArrival`, ronda 1 C1): a los 1,8 s del montaje acaba una consulta a un banco (su relectura
+    /// Demo (`-MiBancoDemoRaceArrival`, ronda 1 C1): a los 2 s del montaje acaba una consulta a un banco (su relectura
     /// aparte lee el almacén SIN el pago) y 50 ms después llega un pago. Al cerrar la sonda se mira si el pago está en el
     /// libro, en la lista y con «Te quedan».
     func demoRaceArrival() {
         guard DemoMode.racesArrival, demoStore != nil else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1_800))
+            try? await Task.sleep(for: .milliseconds(2_000))
             NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
             try? await Task.sleep(for: .milliseconds(50))
             guard let self else { return }
@@ -809,10 +769,23 @@ final class LedgerModel {
     }
 }
 
+/// Lo que se ha pedido releer mientras había una relectura en marcha (se junta en una sola).
+private struct PendingReload {
+    var requested = false
+    /// Alguna vino de una consulta a un banco: se rehace la instantánea aunque el libro no cambie.
+    var afterSync = false
+    /// Alguna vino de volver a primer plano (como `reload()`): cuenta la primera lectura buena (U56).
+    var scene = false
+
+    mutating func merge(_ other: PendingReload) {
+        requested = requested || other.requested
+        afterSync = afterSync || other.afterSync
+        scene = scene || other.scene
+    }
+}
+
 /// El resultado de una relectura hecha fuera del hilo principal.
 private struct BackgroundReload: Sendable {
-    let id = UUID()
-    var request: ReloadRequest
     var loaded: LedgerState?
     var changed: Bool
     var snapshot: LedgerSnapshot?

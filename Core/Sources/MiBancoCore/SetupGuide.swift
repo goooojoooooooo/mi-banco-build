@@ -32,6 +32,8 @@ public enum GuideNames {
     public static let noticeAction = "Registrar aviso"
     public static let walletAction = "Registrar pago con Cartera"
     public static let bankField = "Banco"
+    /// El valor por defecto de «Banco» en «Pasar aviso a Onyx»: Onyx deduce el banco por el texto.
+    public static let detectBank = "Detectar"
     public static let titleField = "Título"
     public static let subtitleField = "Subtítulo"
     public static let bodyField = "Cuerpo"
@@ -47,16 +49,17 @@ public enum GuideNames {
     public static let propertyMerchant = "Comercio"
 
     /// Lugares de la pantalla que nadie ha visto todavía en un iPhone con iOS 27 (para la lista de comprobación del móvil).
+    /// «Entrada de atajo» bajo el campo de «Pasar aviso a Onyx» ya la vio el dueño en su móvil (iOS 27).
     public static let unverifiedPlaces: [String] = [
-        "ficha «\(notificationVariable)» bajo el campo",
         "ficha «\(transactionVariable)» bajo el campo",
     ]
 
     /// Los que no se han visto en un iPhone con iOS 27 (para el informe y para revisarlos con el móvil en la mano).
-    /// Sin los que el dueño ya confirmó en su móvil: «Atajos», «Cartera» y los disparadores «Notificación» y «Transacción».
+    /// Sin los que el dueño ya confirmó en su móvil: «Atajos», «Cartera», los disparadores «Notificación» y «Transacción»
+    /// y la ficha «Entrada de atajo».
     public static let unverified: [String] = [
         automationTab, newAutomation, appField, ok, runImmediately, notifyWhenRun, next,
-        blankAutomation, addAction, shortcutInput,
+        blankAutomation, addAction,
         propertyAmount, propertyMerchant,
     ]
 }
@@ -67,6 +70,7 @@ public enum GuideNames {
 public let guideQuickNoticeIntentNames: [String] = [
     "Pasar aviso a Onyx",
     "Notificación",
+    "Banco",
 ]
 
 public let guideNoticeIntentNames: [String] = [
@@ -156,7 +160,7 @@ public let guideHelpTail = "Si tu pantalla se ve distinta, toca la opción con e
 
 /// Qué guía hacer, en líneas cortas (encima de la lista).
 public let guideListAdvice: [String] = [
-    "Revolut y Trade Republic: 6 pasos en 1 minuto. Un solo atajo vale para los dos; Apple Pay es opcional, por si un aviso no llega.",
+    "Revolut y Trade Republic: 6 pasos en 1 minuto, una automatización para cada banco. Apple Pay es opcional, por si un aviso no llega.",
     "imagin: solo funciona con la guía de Apple Pay.",
 ]
 
@@ -287,15 +291,15 @@ private func quickBankGuideSteps(for track: GuideTrack) -> [GuideStep] {
         "Si ves sugerencias antes del buscador, toca primero «\(N.blankAutomation)» y luego «\(N.addAction)». Si no aparece «\(N.quickNoticeAction)», comprueba que has escrito «\(guideAppName)» sin errores.")
 
     // 4. Rellenar los datos (pasos 5 y 6)
-    add(4, "Pasa «\(N.notificationField)»",
-        "Toca «\(N.notificationField)» y elige la ficha «\(N.notificationVariable)» que sale abajo: \(guideAppName) detecta el banco solo.",
-        N.notificationVariable, "en la barra que se abre debajo del campo", .quickNoticeInput,
-        "Solo hay que rellenar este campo. Si en vez de «\(N.notificationVariable)» ves «\(N.shortcutInput)», tócala: lleva el aviso entero.",
+    add(4, "Pasa «\(N.shortcutInput)»",
+        "Toca «\(N.notificationField)» y elige «\(N.shortcutInput)» en la barra que sale abajo.",
+        N.shortcutInput, "en la barra que se abre debajo del campo", .quickNoticeInput,
+        "Es la ficha que lleva el aviso entero. Si no la ves, toca «\(N.notificationField)» otra vez y desliza la barra hacia un lado.",
         focus: N.notificationField)
-    add(4, "Guarda y suma \(otherBank)",
-        "Toca «\(N.ok)» arriba a la derecha para guardar. Para sumar \(otherBank) al mismo atajo, abre esta automatización en «\(N.automationTab)», toca «\(N.appField)» y marca también «\(otherBank)».",
-        N.ok, "arriba a la derecha", .quickDone,
-        "Una automatización de «\(N.notificationTrigger)» admite varias aplicaciones: déjala con \(bank) y \(otherBank) marcadas, sin tocar los demás filtros. \(guideAppName) detecta el banco de cada aviso. Si tu iPhone no te deja marcar las dos, repite estos pasos eligiendo «\(otherBank)». Para saber si funciona, mira la lista de guías después del próximo aviso.")
+    add(4, "Elige \(bank) y guarda",
+        "En «\(N.bankField)», toca «\(N.detectBank)» y elige «\(bank)». Luego toca «\(N.ok)» arriba a la derecha para guardar.",
+        bank, "en la lista que se abre al tocar «\(N.detectBank)»", .quickDone,
+        "Haz una automatización para cada banco: para \(otherBank), repite esta guía eligiendo «\(otherBank)». Si prefieres añadir \(otherBank) a esta misma automatización con «\(N.plus)», deja «\(N.bankField)» en «\(N.detectBank)»: \(guideAppName) intentará saber el banco por el texto del aviso. Si ya tenías una automatización con varios bancos, deja «\(N.bankField)» en «\(N.detectBank)» o haz una para cada banco. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso.")
 
     return out
 }

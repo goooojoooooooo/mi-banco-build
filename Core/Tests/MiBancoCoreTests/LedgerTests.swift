@@ -99,13 +99,18 @@ import Testing
         #expect(l.state.unread.isEmpty)
     }
 
-    // I5: antes "Gana un 2 % TAE" iba a "sin leer"; ahora un aviso sin importe se ignora en silencio.
-    @Test func sinImporteSeIgnoraSinRastro() {
+    // Avisos reales ronda 2 (sustituye a I5): con el banco conocido, un aviso sin importe que no es un código, una
+    // aprobación ni un rechazo nunca se tira: queda sin leer de ese banco, sin tocar el saldo.
+    // Ronda 3: solo si dice que se movió dinero; la publicidad se sigue ignorando.
+    @Test func sinImporteQuedaSinLeerSinTocarElSaldo() {
         var l = ledgerWithRev()
-        let o = l.ingest(notice("Gana un 2 % TAE"), now: t0 + 1)
-        #expect(o == .ignored)
-        #expect(l.state.unread.isEmpty)
+        let o = l.ingest(notice("Bizum recibido"), now: t0 + 1)
+        #expect(o == .unreadWithoutAmount(bank: .rev))
+        #expect(l.state.unread.count == 1)
+        #expect(l.state.movements.isEmpty)
         #expect(l.balance(.rev)?.cents == 34020)
+        #expect(l.ingest(notice("Gana un 2 % TAE"), now: t0 + 2) == .ignored)
+        #expect(l.state.unread.count == 1)
     }
 
     @Test func importeSinSignoVaASinLeerYNoTocaElSaldo() {

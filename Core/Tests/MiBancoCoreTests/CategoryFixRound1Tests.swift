@@ -217,8 +217,9 @@ private let revolutHeader = "Type,Product,Started Date,Completed Date,Descriptio
         ])
         #expect(out[0].isShop == false)
         #expect(out[0].personPayment)
-        // Sin señal, como antes: el alias de la marca la hace tienda.
-        #expect(out[1].isShop)
+        // Sin señal ni código: un alias corto con un apellido detrás ya no hace tienda (Detalles 2).
+        #expect(out[1].isShop == false)
+        #expect(!out[1].personPayment)
         // Con código de comercio de tienda, manda la tienda.
         #expect(out[2].isShop)
         #expect(!out[2].personPayment)

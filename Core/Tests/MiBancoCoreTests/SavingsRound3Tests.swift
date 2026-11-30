@@ -203,7 +203,17 @@ private func moved(_ l: Ledger, now: Date = nov(10, 20)) -> Int? {
         encoder.outputFormatting = [.sortedKeys]
         let account = try JSONDecoder().decode(SavingsAccount.self, from: Data(oldJSON.utf8))
         #expect(account.transferAnswers == nil)
-        #expect(String(decoding: try encoder.encode(account), as: UTF8.self) == oldJSON)
+        #expect(account == SavingsAccount(baselineCents: 100_000, baselineAt: Date(timeIntervalSinceReferenceDate: 0),
+                                          coveredThrough: Date(timeIntervalSinceReferenceDate: 60)))
+        let first = try encoder.encode(account)
+        #expect(!String(decoding: first, as: UTF8.self).contains("transferAnswers"))
+        #expect(try encoder.encode(try JSONDecoder().decode(SavingsAccount.self, from: first)) == first)
+        // Responder y que se borre el movimiento deja la cuenta byte a byte como estaba.
+        var l = Ledger(state: LedgerState(movements: [row(-2_000, 10, imported: nil)], savings: account))
+        let id = l.state.movements[0].id
+        l.answerSavingsTransfer(id: id, alreadyIncluded: false)
+        l.deleteMovement(id: id)
+        #expect(try encoder.encode(try #require(l.state.savings)) == first)
     }
 
     // MARK: Textos

@@ -79,6 +79,33 @@ enum DemoMode {
     /// Plan 12: la demo trae una cuenta remunerada de Revolut (5.000,00 € al 2,00 % puestos hace 3 minutos y un traspaso de
     /// 100,00 € hace 2): Ajustes › Saldos la enseña bajo Revolut con 5.100,00 € y el total la suma.
     static var hasSavings: Bool { arguments.contains("-MiBancoDemoSavings") }
+    /// Remunerada 2 (con `-MiBancoDemoSavings`): un traspaso de 20,00 € a la remunerada del mismo día que la base, que solo
+    /// llega como fila del banco de solo día después de ponerla y sin la consulta de después de guardar: queda por confirmar.
+    /// `-MiBancoDemoPersistSavingsAnswers` guarda las respuestas en UserDefaults (prueba de reinicio) y
+    /// `-MiBancoDemoSavingsAnswersReset` las borra al arrancar.
+    static var hasSavingsToConfirm: Bool { arguments.contains("-MiBancoDemoSavingsConfirm") }
+    static var persistsSavingsAnswers: Bool { arguments.contains("-MiBancoDemoPersistSavingsAnswers") }
+    static let savingsConfirmID = UUID(uuidString: "5A7E0000-0000-4000-8000-000000000020")!
+    private static let savingsAnswersKey = "demoSavingsAnswers"
+
+    /// Guarda la respuesta de la demo si se pidió (solo `-MiBancoDemoPersistSavingsAnswers`).
+    static func rememberSavingsAnswer(_ id: UUID, alreadyIncluded: Bool) {
+        guard isActive, persistsSavingsAnswers else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: savingsAnswersKey) as? [String: String] ?? [:]
+        saved[id.uuidString] = alreadyIncluded ? SavingsTransferAnswer.alreadyIncluded.rawValue : SavingsTransferAnswer.add.rawValue
+        UserDefaults.standard.set(saved, forKey: savingsAnswersKey)
+    }
+
+    private static func savedSavingsAnswers() -> [String: SavingsTransferAnswer]? {
+        guard persistsSavingsAnswers else { return nil }
+        if arguments.contains("-MiBancoDemoSavingsAnswersReset") {
+            UserDefaults.standard.removeObject(forKey: savingsAnswersKey)
+            return nil
+        }
+        let saved = UserDefaults.standard.dictionary(forKey: savingsAnswersKey) as? [String: String] ?? [:]
+        let answers = saved.compactMapValues(SavingsTransferAnswer.init(rawValue:))
+        return answers.isEmpty ? nil : answers
+    }
     static var opensConnectionGuide: Bool { arguments.contains("-MiBancoDemoGuide") }
     static var opensStatementImport: Bool { arguments.contains("-MiBancoDemoImport") }
     static var startsFlipped: Bool { arguments.contains("-MiBancoDemoFlip") }
@@ -614,6 +641,16 @@ enum DemoMode {
             savings = SavingsAccount(baselineCents: 500_000, baselineAt: now.addingTimeInterval(-180), annualRateBasisPoints: 200)
             movements.append(Movement(bank: .rev, amountCents: -10_000, merchant: "To EUR Savings", kind: .payment,
                                       source: .notification, date: now.addingTimeInterval(-120)))
+            if hasSavingsToConfirm {
+                var madrid = Calendar(identifier: .gregorian)
+                madrid.timeZone = TimeZone(identifier: "Europe/Madrid") ?? .current
+                let noon = madrid.date(bySettingHour: 12, minute: 0, second: 0, of: now.addingTimeInterval(-180)) ?? now
+                movements.append(Movement(id: savingsConfirmID, bank: .rev, amountCents: -2_000, merchant: "To Cuenta Remunerada",
+                                          kind: .payment, source: .bank, date: noon, bankRef: "demo-savings-confirm",
+                                          bankStatus: .booked, importedAt: now.addingTimeInterval(-90), dayOnly: true,
+                                          firstSeenStatus: .booked))
+                savings?.transferAnswers = savedSavingsAnswers()
+            }
         }
 
         return LedgerState(balances: balances, movements: movements, unread: [],

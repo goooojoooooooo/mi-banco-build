@@ -181,4 +181,74 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(waitUntil(6) { row.exists && !row.label.contains("anual") }, "El interés no se quitó: \(row.label)")
         XCTAssertNil(row.label.rangeOfCharacter(from: .decimalDigits), "Con el ojo cerrado la fila lleva cifras: \(row.label)")
     }
+
+    // MARK: Remunerada 2 · traspasos por confirmar
+
+    /// La demo `-MiBancoDemoSavingsConfirm` añade un traspaso de 20,00 € a la remunerada del mismo día que la base, que solo
+    /// llegó como fila de solo día después de ponerla: no se suma solo, se pregunta.
+    private func launchConfirm(_ extra: [String], reset: Bool = true) -> XCUIApplication {
+        launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers"]
+               + (reset ? ["-MiBancoDemoSavingsAnswersReset"] : []) + extra)
+    }
+
+    /// La pregunta bajo la fila de la remunerada, desplazando hasta que se vean sus dos respuestas.
+    private func confirmPrompt(_ app: XCUIApplication) -> XCUIElement {
+        _ = savingsRow(app)
+        let prompt = any(app, "savings-confirm")
+        let add = app.buttons["savings-confirm-add"]
+        var tries = 0
+        while !(add.waitForExistence(timeout: 2) && add.isHittable) && tries < 4 {
+            app.swipeUp()
+            tries += 1
+        }
+        XCTAssertTrue(prompt.exists, "Falta la pregunta del traspaso por confirmar")
+        XCTAssertTrue(add.exists && add.isHittable, "Falta «No, súmalo»")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "Falta «Sí, ya estaba»")
+        return prompt
+    }
+
+    func testSameDayTransferIsAskedAndAddingItPersists() {
+        var app = launchConfirm([])
+        let prompt = confirmPrompt(app)
+        XCTAssertTrue(prompt.label.contains("ya estaba en el saldo que pusiste?"), "La pregunta no se entiende: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("Entra en la remunerada"), "No dice hacia dónde va: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("20,00 euros"), "No dice el importe del traspaso: \(prompt.label)")
+        // Por confirmar: la fila aún no lo suma.
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(row.label.contains("5.100,00 euros"), "Un traspaso por confirmar ya mueve el saldo: \(row.label)")
+        XCTAssertEqual(app.buttons["savings-confirm-add"].label, "No, súmalo al saldo")
+        XCTAssertEqual(app.buttons["savings-confirm-included"].label, "Sí, ya estaba en el saldo")
+
+        app.buttons["savings-confirm-add"].tap()
+        XCTAssertTrue(waitUntil(6) { row.label.contains("5.120,00 euros") }, "«No, súmalo» no lo suma: \(row.label)")
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+
+        // Tras cerrar y abrir la app, la respuesta sigue: ni pregunta ni cambia el saldo.
+        app.terminate()
+        app = launchConfirm([], reset: false)
+        let again = savingsRow(app)
+        XCTAssertTrue(waitUntil(6) { again.label.contains("5.120,00 euros") }, "La respuesta no se guardó: \(again.label)")
+        XCTAssertFalse(any(app, "savings-confirm").exists, "Vuelve a preguntar tras reiniciar")
+    }
+
+    func testAnsweringAlreadyIncludedNeverAddsIt() {
+        let app = launchConfirm([])
+        _ = confirmPrompt(app)
+        app.buttons["savings-confirm-included"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+        XCTAssertTrue(row.label.contains("5.100,00 euros"), "«Sí, ya estaba» lo ha sumado: \(row.label)")
+    }
+
+    func testEyeClosedPromptHasNoDigits() {
+        let app = launchConfirm(["-MiBancoDemoPrivate"])
+        let prompt = confirmPrompt(app)
+        XCTAssertTrue(prompt.label.contains("importe oculto"), "Con el ojo cerrado el importe no está oculto: \(prompt.label)")
+        XCTAssertNil(prompt.label.rangeOfCharacter(from: .decimalDigits), "La pregunta lleva cifras con el ojo cerrado: \(prompt.label)")
+        // Se puede responder igual, y la fila sigue sin cifras.
+        app.buttons["savings-confirm-add"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+        XCTAssertNil(row.label.rangeOfCharacter(from: .decimalDigits), "Con el ojo cerrado la fila lleva cifras: \(row.label)")
+    }
 }

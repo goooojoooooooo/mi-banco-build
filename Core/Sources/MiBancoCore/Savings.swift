@@ -13,15 +13,25 @@ public struct SavingsAccount: Codable, Equatable, Sendable {
     public var annualRateBasisPoints: Int?
     /// Hora de la consulta de Revolut que siguió a poner la base (`Ledger.noteSavingsRefresh`): las filas de solo día del
     /// día de la base que llegaron en ella o antes ya estaban dentro del saldo que puso el dueño. nil = no hubo esa consulta
-    /// (no se escribe): cuenta la hora de la base.
+    /// (no se escribe).
     public var coveredThrough: Date?
+    /// Lo que respondió el dueño a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?», por el id del movimiento
+    /// (`uuidString`). Solo para los traspasos por confirmar; nil = ninguna respuesta (no se escribe).
+    public var transferAnswers: [String: SavingsTransferAnswer]?
 
-    public init(baselineCents: Int, baselineAt: Date, annualRateBasisPoints: Int? = nil, coveredThrough: Date? = nil) {
+    public init(baselineCents: Int, baselineAt: Date, annualRateBasisPoints: Int? = nil, coveredThrough: Date? = nil,
+                transferAnswers: [String: SavingsTransferAnswer]? = nil) {
         self.baselineCents = baselineCents
         self.baselineAt = baselineAt
         self.annualRateBasisPoints = annualRateBasisPoints
         self.coveredThrough = coveredThrough
+        self.transferAnswers = transferAnswers
     }
+}
+
+/// Respuesta del dueño a un traspaso por confirmar: «Sí, ya estaba» (nunca cuenta) o «No, súmalo» (cuenta).
+public enum SavingsTransferAnswer: String, Codable, Equatable, Sendable {
+    case alreadyIncluded, add
 }
 
 /// Lo que vale ahora la cuenta remunerada: base + traspasos + intereses. Siempre es una estimación.
@@ -87,19 +97,36 @@ public func savingsInterestCents(baselineCents: Int, baselineAt: Date, flows: [S
     return (accrued + divisor / 2) / divisor
 }
 
-/// Los movimientos que mueven la remunerada, ya sin duplicados: los del libro tal como quedan tras fusionar las fuentes
-/// (un aviso enlazado con su registro es UN movimiento; lo borrado ya no está), sin los «no es mío» ni los que el dueño dice
-/// que no son la remunerada (`ownTransfer == false`), y sin las copias que la app ya reconoce como el mismo dinero: el
-/// pendiente que tiene su apuntado (`twinPairs`: el par se juzga junto), el capturado sin confirmar (`unconfirmedCaptureIDs`) y la fila del
-/// banco o del extracto de un capturado sin enlazar (mismo importe con signo, a un día de Madrid o menos; uno a uno): el par
-/// lo representa el capturado, que trae la hora exacta. Primero se quitan las copias, sobre TODOS los traspasos, y solo
-/// después se mira la base (`isAfterSavingsBaseline`): un aviso de antes de la base se lleva su fila con él.
-public func countedSavingsTransfers(in state: LedgerState, account: SavingsAccount, now: Date) -> [Movement] {
+/// Si un traspaso ya estaba en el saldo que puso el dueño: antes (dentro), después (suma) o no se sabe (por confirmar).
+enum SavingsTransferTiming: Equatable, Sendable {
+    case before, after, unsure
+}
+
+/// Un traspaso con la remunerada, ya sin duplicados, con su momento respecto a la base y la respuesta del dueño, si la hay.
+struct SavingsTransferCandidate {
+    let movement: Movement
+    let timing: SavingsTransferTiming
+    let answer: SavingsTransferAnswer?
+
+    /// Mueve el saldo: es posterior, o era dudoso y el dueño dijo «No, súmalo».
+    var counts: Bool { timing == .after || (timing == .unsure && answer == .add) }
+    /// Falta la respuesta del dueño.
+    var awaitsAnswer: Bool { timing == .unsure && answer == nil }
+}
+
+/// Los traspasos con la remunerada, ya sin duplicados: los del libro tal como quedan tras fusionar las fuentes (un aviso
+/// enlazado con su registro es UN movimiento; lo borrado ya no está), sin los «no es mío» ni los que el dueño dice que no
+/// son la remunerada (`ownTransfer == false`), y sin las copias que la app ya reconoce como el mismo dinero: el pendiente
+/// que tiene su apuntado (`twinPairs`: el par se juzga junto), el capturado sin confirmar (`unconfirmedCaptureIDs`) y la
+/// fila del banco o del extracto de un capturado sin enlazar (mismo importe con signo, a un día de Madrid o menos; uno a
+/// uno): el par lo representa el capturado, que trae la hora exacta. Primero se quitan las copias, sobre TODOS los
+/// traspasos, y solo después se mira la base (`savingsTransferTiming`): un aviso de antes de la base se lleva su fila.
+func savingsTransferCandidates(in state: LedgerState, account: SavingsAccount, now: Date) -> [SavingsTransferCandidate] {
     let candidates = state.movements.filter { isSavingsTransfer($0) && !$0.flaggedNotMine && $0.ownTransfer != false }
     guard !candidates.isEmpty else { return [] }
     // Lectura neutra: todo apuntado del banco cuenta como visto, así cada pendiente con su apuntado se empareja. El par es UN
-    // traspaso: lo representa el apuntado, pero solo cuenta si el pendiente también es posterior a la base (el más temprano
-    // de los dos manda: si el pendiente ya estaba en el saldo puesto, su apuntado también).
+    // traspaso: lo representa el apuntado, y manda el más temprano de los dos (si el pendiente ya estaba en el saldo
+    // puesto, su apuntado también; si alguno es dudoso, el par lo es).
     let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
     let pairs = Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
     var pendingOf: [UUID: Movement] = [:]
@@ -123,30 +150,45 @@ public func countedSavingsTransfers(in state: LedgerState, account: SavingsAccou
             skip.insert(twin.id)
         }
     }
-    let connected = state.links[.rev] != nil
-    return candidates.filter { m in
-        guard !skip.contains(m.id), isAfterSavingsBaseline(m, account, revolutConnected: connected) else { return false }
-        return pendingOf[m.id].map { isAfterSavingsBaseline($0, account, revolutConnected: connected) } ?? true
+    let answers = account.transferAnswers ?? [:]
+    return candidates.compactMap { m in
+        guard !skip.contains(m.id) else { return nil }
+        var timing = savingsTransferTiming(m, account)
+        var answer = answers[m.id.uuidString]
+        if let pending = pendingOf[m.id] {
+            let pendingTiming = savingsTransferTiming(pending, account)
+            if pendingTiming == .before || timing == .before {
+                timing = .before
+            } else if pendingTiming == .unsure {
+                timing = .unsure
+            }
+            answer = answer ?? answers[pending.id.uuidString]
+        }
+        return SavingsTransferCandidate(movement: m, timing: timing, answer: answer)
     }
 }
 
-/// ¿Es este traspaso posterior a la base (no estaba ya en el saldo que puso el dueño)? Ante la duda, no: en una app de
-/// saldos, inflar el dinero es peor que no verlo.
-/// - Con hora (aviso, Cartera, extracto, o fila del banco enlazada a un aviso): si su hora es posterior a la de la base.
+/// Los movimientos que mueven la remunerada: los posteriores a la base y los dudosos a los que el dueño dijo «No, súmalo».
+public func countedSavingsTransfers(in state: LedgerState, account: SavingsAccount, now: Date) -> [Movement] {
+    savingsTransferCandidates(in: state, account: account, now: now).filter(\.counts).map(\.movement)
+}
+
+/// ¿Ya estaba este traspaso en el saldo que puso el dueño? Nunca se pierde uno en silencio ni se infla sin preguntar.
+/// - Con hora (aviso, Cartera, extracto, o fila del banco enlazada a un aviso): su hora real frente a la de la base.
 /// - Fila de solo día (Enable Banking, a mediodía de Madrid): por días de Madrid. Un día anterior al de la base ya estaba
-///   dentro; uno posterior, no. Del MISMO día solo cuenta si se vio por primera vez (`importedAt`, o `linkedAt` de un
-///   capturado) después de la consulta de Revolut que siguió a ponerla (`coveredThrough`), que trae lo que se hizo antes de
-///   la base. Con Revolut conectado y sin esa consulta no se sabe si es de antes o de después: no cuenta. Sin Revolut
-///   conectado (filas de una conexión anterior) se compara con la hora de la base.
-func isAfterSavingsBaseline(_ m: Movement, _ account: SavingsAccount, revolutConnected: Bool) -> Bool {
-    guard m.dayOnly else { return m.date > account.baselineAt }
+///   dentro; uno posterior, no. Del MISMO día: vista por primera vez (`importedAt`, o `linkedAt` de un capturado) antes de
+///   la base o en la consulta de Revolut que siguió a ponerla (`coveredThrough`), ya estaba dentro; vista después de esa
+///   consulta, suma. Sin esa consulta (no se hizo, se negó o falló) y vista después de la base no se sabe: por confirmar.
+func savingsTransferTiming(_ m: Movement, _ account: SavingsAccount) -> SavingsTransferTiming {
+    guard m.dayOnly else { return m.date > account.baselineAt ? .after : .before }
     let day = madridCalendar.startOfDay(for: m.date)
     let baseDay = madridCalendar.startOfDay(for: account.baselineAt)
-    if day != baseDay { return day > baseDay }
-    if account.coveredThrough == nil, revolutConnected { return false }
+    if day != baseDay { return day > baseDay ? .after : .before }
     let firstSeen = m.source.isBankSourced ? m.importedAt : (m.linkedAt ?? m.importedAt)
-    guard let firstSeen else { return false }
-    return firstSeen > max(account.baselineAt, account.coveredThrough ?? account.baselineAt)
+    guard let firstSeen else { return .unsure }
+    if firstSeen <= account.baselineAt { return .before }
+    guard let covered = account.coveredThrough else { return .unsure }
+    return firstSeen > covered ? .after : .before
 }
 
 extension Ledger {
@@ -172,6 +214,32 @@ extension Ledger {
     }
 
     static let savingsRefreshWindow: TimeInterval = 15 * 60
+
+    /// Traspasos del día de la base que no se sabe si ya estaban en el saldo que puso el dueño y a los que aún no ha
+    /// respondido. No mueven el saldo (ni el total) hasta que responda. Del más antiguo al más nuevo.
+    public func savingsTransfersToConfirm(now: Date) -> [Movement] {
+        guard let account = state.savings else { return [] }
+        return savingsTransferCandidates(in: state, account: account, now: now)
+            .filter(\.awaitsAnswer).map(\.movement).sorted { $0.date < $1.date }
+    }
+
+    /// Respuesta del dueño a un traspaso por confirmar: `alreadyIncluded` = «Sí, ya estaba» (nunca cuenta); si no, «No,
+    /// súmalo» (cuenta). Vale para esta base: poner otra empieza de cero.
+    public mutating func answerSavingsTransfer(id: UUID, alreadyIncluded: Bool) {
+        guard var account = state.savings else { return }
+        var answers = account.transferAnswers ?? [:]
+        answers[id.uuidString] = alreadyIncluded ? .alreadyIncluded : .add
+        account.transferAnswers = answers
+        state.savings = account
+    }
+
+    /// El movimiento se borró o es «no es mío»: su respuesta se va con él (y sin respuestas el campo no se escribe).
+    mutating func forgetSavingsAnswer(for id: UUID) {
+        guard var account = state.savings, var answers = account.transferAnswers,
+              answers.removeValue(forKey: id.uuidString) != nil else { return }
+        account.transferAnswers = answers.isEmpty ? nil : answers
+        state.savings = account
+    }
 
     /// Lo que vale ahora la cuenta remunerada; nil si el dueño no la ha puesto.
     public func savingsBalance(now: Date) -> SavingsBalance? {
@@ -212,6 +280,18 @@ public func formatAnnualRate(_ basisPoints: Int) -> String {
     let m = basisPoints.magnitude
     let frac = m % 100
     return "\(basisPoints < 0 ? "-" : "")\(m / 100),\(frac < 10 ? "0" : "")\(frac)\u{00A0}%"
+}
+
+/// La pregunta de un traspaso por confirmar. Sin cifras (tampoco la fecha), así vale igual con el ojo cerrado.
+public func savingsConfirmQuestion(baselineAt: Date, now: Date) -> String {
+    madridCalendar.isDate(baselineAt, inSameDayAs: now)
+        ? "¿Este traspaso de hoy ya estaba en el saldo que pusiste?"
+        : "¿Este traspaso ya estaba en el saldo que pusiste?"
+}
+
+/// Hacia dónde va un traspaso por confirmar, visto desde la remunerada (el importe va aparte, con su máscara).
+public func savingsConfirmDirection(_ m: Movement) -> String {
+    m.amountCents < 0 ? "Entra en la remunerada" : "Sale de la remunerada"
 }
 
 /// Estado de la fila de la cuenta remunerada: «estimado · 2,00 % anual». Con el ojo cerrado, sin ninguna cifra

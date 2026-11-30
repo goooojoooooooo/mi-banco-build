@@ -355,6 +355,11 @@ final class LedgerModel {
         refreshRevolutForSavingsBase()
     }
 
+    /// Remunerada 2: respuesta a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?».
+    func answerSavingsTransfer(_ id: UUID, alreadyIncluded: Bool) throws {
+        try mutate { $0.answerSavingsTransfer(id: id, alreadyIncluded: alreadyIncluded) }
+    }
+
     /// Deja de seguir la cuenta remunerada.
     func removeSavings() throws {
         try mutate { $0.removeSavings() }

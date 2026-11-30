@@ -434,6 +434,7 @@ public struct Ledger: Sendable {
 
     public mutating func deleteMovement(id: UUID) {
         state.movements.removeAll { $0.id == id }
+        forgetSavingsAnswer(for: id)
     }
 
     public mutating func setNote(_ note: String?, for id: UUID) {
@@ -445,6 +446,7 @@ public struct Ledger: Sendable {
     public mutating func setFlaggedNotMine(_ flagged: Bool, for id: UUID) {
         guard let i = state.movements.firstIndex(where: { $0.id == id }) else { return }
         state.movements[i].flaggedNotMine = flagged
+        if flagged { forgetSavingsAnswer(for: id) }
     }
 
     /// Pone (o quita, con nil) la categoría de un movimiento. Con `applyToMerchant` se recuerda para todo el

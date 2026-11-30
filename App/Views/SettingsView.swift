@@ -71,8 +71,22 @@ struct SettingsView: View {
             estimated: model.snapshot.balances[bank]?.estimated,
             canConnect: BankConnector.shared.canConnect(bank),
             now: now,
-            calendar: DateText.madridCalendar
+            // Saldo 2 ronda 2 (N2): con la hora del iPhone, como la nota de debajo (de viaje, las dos en la misma zona).
+            calendar: .autoupdatingCurrent
         ).primary
+    }
+
+    /// «Se actualiza al abrir la app» o «Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas;
+    /// la próxima, a partir de las 16:30…». Decide Core; aquí solo se le pasa lo que se sabe del banco.
+    private func bankRefreshNote(for bank: BankID, now: Date) -> String? {
+        #if DEBUG
+        if let demo = DemoMode.refreshNoteDemo { return DemoMode.refreshNote(for: bank, demo: demo) }
+        #endif
+        guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
+        // Con una espera en marcha no hay nota: la línea de estado de encima ya la dice. Las horas, del iPhone.
+        return bankOpenRefreshNote(
+            link: model.state.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
+            calendar: .autoupdatingCurrent)
     }
 
     var body: some View {
@@ -113,6 +127,15 @@ struct SettingsView: View {
                                             .foregroundStyle(Theme.label3)
                                             .contentTransition(.opacity)
                                             .animation(motion.calmAnimation(.row), value: bankPrimaryStatus(for: bank, now: now))
+                                        // Saldo 2: si se pone al día al abrir o cuándo será la próxima consulta, sin
+                                        // palabras técnicas.
+                                        if let note = bankRefreshNote(for: bank, now: now) {
+                                            Text(note)
+                                                .titan(.meta)
+                                                .foregroundStyle(Theme.label3)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
+                                        }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: "chevron.right")

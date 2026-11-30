@@ -13,9 +13,38 @@ public struct StoredSession: Codable, Equatable, Sendable {
     /// Cuándo el banco rechazó con 422 las cabeceras PSU aunque `GET /aspsps` parecía cumplirse. `nil` = nunca.
     /// Caduca a los 7 días (`SyncPolicy.psuRejectionTTL`) y desaparece al cambiar de sesión.
     public var psuRejectedAt: Date?
+    /// Saldo 2: el primer 429 `ASPSP_RATE_LIMIT_EXCEEDED` recibido CON cabeceras PSU (pendiente de un segundo). `nil` = ninguno.
+    public var psuRateLimitedAt: Date?
+    /// Saldo 2: el segundo 429 con cabeceras en menos de 24 h: el banco cuenta igual las consultas «con el dueño
+    /// delante», así que va por el límite de 4 al día. Caduca a los 7 días y desaparece al cambiar de sesión.
+    public var presenceIgnoredAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case sessionID, accountUIDs, validUntil, aspspName, aspspCountry, requiredPSUHeaders, psuRejectedAt
+        case psuRateLimitedAt, presenceIgnoredAt
+    }
+
+    /// Anota un 429 del banco recibido con cabeceras PSU: el primero queda pendiente; el segundo antes de 24 h pone la
+    /// marca `presenceIgnoredAt`. Un primero de hace más de 24 h no cuenta.
+    public func recordingPSURateLimit(at: Date) -> StoredSession {
+        var copy = self
+        if let first = psuRateLimitedAt, at.timeIntervalSince(first) >= 0, at.timeIntervalSince(first) < 24 * 3600 {
+            copy.presenceIgnoredAt = at
+            copy.psuRateLimitedAt = nil
+        } else {
+            copy.psuRateLimitedAt = at
+        }
+        return copy
+    }
+
+    /// El banco no trata lo que enviamos como «dueño delante» (422 o dos 429 con cabeceras): va por el límite de 4 al día.
+    public func isPresenceRefused(now: Date) -> Bool { isPSURejected(now: now) || isPresenceIgnored(now: now) }
+
+    /// `true` mientras la marca de los dos 429 siga vigente (menos de 7 días y no anotada en el futuro).
+    public func isPresenceIgnored(now: Date) -> Bool {
+        guard let at = presenceIgnoredAt else { return false }
+        let elapsed = now.timeIntervalSince(at)
+        return elapsed >= 0 && elapsed < SyncPolicy.psuRejectionTTL
     }
 
     public init(
@@ -47,6 +76,8 @@ public struct StoredSession: Codable, Equatable, Sendable {
         aspspCountry = try c.decode(String.self, forKey: .aspspCountry)
         requiredPSUHeaders = try c.decodeIfPresent([String].self, forKey: .requiredPSUHeaders)
         psuRejectedAt = try c.decodeIfPresent(Date.self, forKey: .psuRejectedAt)
+        psuRateLimitedAt = try c.decodeIfPresent(Date.self, forKey: .psuRateLimitedAt)
+        presenceIgnoredAt = try c.decodeIfPresent(Date.self, forKey: .presenceIgnoredAt)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -58,6 +89,8 @@ public struct StoredSession: Codable, Equatable, Sendable {
         try c.encode(aspspCountry, forKey: .aspspCountry)
         try c.encodeIfPresent(requiredPSUHeaders, forKey: .requiredPSUHeaders)
         try c.encodeIfPresent(psuRejectedAt, forKey: .psuRejectedAt)
+        try c.encodeIfPresent(psuRateLimitedAt, forKey: .psuRateLimitedAt)
+        try c.encodeIfPresent(presenceIgnoredAt, forKey: .presenceIgnoredAt)
     }
 }
 

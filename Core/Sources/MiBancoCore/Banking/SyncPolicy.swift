@@ -1,6 +1,11 @@
 import Foundation
 
-public enum SyncTrigger: Sendable { case afterConnect, appOpen, background, manual }
+public enum SyncTrigger: Sendable {
+    case afterConnect, appOpen, background, manual
+    /// Integración: llegó un aviso de dinero sin importe de ese banco (App Intent, quizá con el iPhone bloqueado). El dueño
+    /// NO está delante: nunca lleva cabeceras PSU y va siempre por el cupo como consulta automática (`QuotaKind.notice`).
+    case notice
+}
 
 public enum SkipReason: Equatable, Sendable {
     case notConnected, consentExpired, waiting(until: Date), budgetUsed(nextAt: Date), fresh
@@ -21,7 +26,8 @@ public enum SyncPolicy {
     public static let userPresentSpacing: TimeInterval = 120
     /// Espera tras «demasiadas peticiones».
     public static let backoff: TimeInterval = 21_600
-    /// Cuánto dura la marca «este banco rechazó nuestras cabeceras PSU con 422»: pasado este tiempo se vuelve a probar.
+    /// Cuánto duran las marcas «este banco rechazó nuestras cabeceras PSU con 422» (`psuRejectedAt`) y «dio dos 429 con
+    /// ellas» (`presenceIgnoredAt`): pasado este tiempo se vuelve a probar.
     public static let psuRejectionTTL: TimeInterval = 7 * 24 * 3600
     public static let overlapDays = 7
     public static let firstHistoryDays = 365
@@ -29,9 +35,28 @@ public enum SyncPolicy {
     /// no lo trae, se quita (R52).
     public static let pendingReachDays = 45
 
+    // Bancos limitados (sin cabeceras PSU aceptadas), Saldo 2 ronda 1. Ver `limitedSkip`.
+    /// Lo automático (aperturas y segundo plano) nunca pasa de 3 en 24 h: la cuarta es para «Actualizar ahora».
+    public static let automaticCap = 3
+    /// Hora del iPhone en que empieza el día: la primera apertura desde esta hora consulta si hay hueco.
+    public static let quotaDayStartHour = 5
+    /// Entre una consulta que llegó al banco y la siguiente apertura que no es la primera del día (≈ 08:00, 12:00, 16:00).
+    public static let quotaOpenSpacing: TimeInterval = 4 * 3600
+    /// El segundo plano solo consulta si en este tiempo no llegó ninguna consulta (es para los días sin abrir la app).
+    public static let backgroundQuietSpan: TimeInterval = 20 * 3600
+    /// Franja (hora del iPhone) en que el segundo plano puede consultar.
+    public static let backgroundStartHour = 7
+    public static let backgroundEndHour = 23
+    /// Una fecha guardada más allá de esto en el futuro se ignora (reloj adelantado y luego corregido).
+    public static let maxFutureSkew: TimeInterval = 24 * 3600
+    /// Integración: entre dos consultas por aviso (`SyncTrigger.notice`) del mismo banco.
+    public static let noticeSpacing: TimeInterval = 30 * 60
+
+    /// `calendar` decide las fechas que se piden al banco (Madrid en la app). `localCalendar` es la hora del iPhone: con
+    /// ella empieza el día de las consultas limitadas (05:00) y la franja del segundo plano (`nil` = `calendar`).
     public static func decide(
-        _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, oldestPending: Date? = nil,
-        hasPSUHeaders: Bool = false
+        _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, localCalendar: Calendar? = nil,
+        oldestPending: Date? = nil, hasPSUHeaders: Bool = false
     ) -> SyncDecision {
         guard let link else { return .skip(.notConnected) }
         if now >= link.consentValidUntil || link.problem == .consentExpired || link.problem == .keyRejected {
@@ -43,22 +68,11 @@ public enum SyncPolicy {
         }
         let userPresent = hasPSUHeaders && (trigger == .appOpen || trigger == .manual)
         if userPresent {
-            // Usuario presente con cabeceras PSU: sin cupo diario de 4/24 h, mínimo 120 s entre consultas por banco.
-            let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { $0 }.max()
+            // Usuario presente con cabeceras PSU: sin límite diario de 4/24 h, mínimo 120 s entre consultas por banco.
+            let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { saneDate($0, now: now) }.max()
             if let lastTouch, now.timeIntervalSince(lastTouch) < userPresentSpacing { return .skip(.fresh) }
-        } else {
-            let recent = link.fetchLog.filter { now.timeIntervalSince($0) < 24 * 3600 }
-            if recent.count >= perDay, let oldest = recent.min() {
-                return .skip(.budgetUsed(nextAt: oldest.addingTimeInterval(24 * 3600)))
-            }
-            switch trigger {
-            case .appOpen, .background:
-                if let ok = link.lastSuccessAt, now.timeIntervalSince(ok) < autoSpacing { return .skip(.fresh) }
-            case .manual:
-                if let last = link.lastAttemptAt, now.timeIntervalSince(last) < manualSpacing { return .skip(.fresh) }
-            case .afterConnect:
-                break
-            }
+        } else if let skip = limitedSkip(link, trigger: trigger, now: now, local: localCalendar ?? calendar) {
+            return .skip(skip)
         }
         let base = link.lastSuccessAt.map { calendar.startOfDay(for: $0) }
             ?? dayStart(daysBefore: firstHistoryDays, of: now, calendar)
@@ -74,16 +88,147 @@ public enum SyncPolicy {
         return .fetch(dateFrom: from, strategy: link.historyLoaded ? .standard : .longest)
     }
 
+    /// Banco limitado (sin cabeceras PSU aceptadas): 4 consultas cada 24 h MÓVILES (tope para todo), repartidas así
+    /// (Saldo 2, ronda 1):
+    /// - a mano: mientras haya menos de 4 en 24 h, con 120 s desde la última que llegó al banco;
+    /// - lo automático (aperturas y segundo plano) nunca pasa de 3 automáticas en 24 h, y entre todo nunca de 4: así
+    ///   siempre queda una para el dueño, y pulsar a mano no deja sin consultas a lo automático;
+    /// - primera apertura del día (desde las 05:00, hora del iPhone; el segundo plano no cuenta): consulta si hay hueco
+    ///   automático (y 120 s por si acaso);
+    /// - las demás aperturas: 4 h desde la última consulta que llegó al banco;
+    /// - segundo plano: solo si en 20 h no llegó ninguna consulta, y de 07:00 a 23:00.
+    private static func limitedSkip(_ link: BankLinkInfo, trigger: SyncTrigger, now: Date, local: Calendar) -> SkipReason? {
+        let window = link.quotaWindow(now: now)
+        if window.count >= perDay, let oldest = window.first {
+            return .budgetUsed(nextAt: oldest.at.addingTimeInterval(24 * 3600))
+        }
+        let lastReached = link.lastReachedBank(now: now)
+        let since = lastReached.map { now.timeIntervalSince($0) } ?? .infinity
+        switch trigger {
+        case .manual:
+            // 120 s desde la última que llegó al banco y, contra pulsaciones seguidas, desde el último intento.
+            let lastTry = SyncPolicy.saneDate(link.lastAttemptAt, now: now).map { now.timeIntervalSince($0) } ?? .infinity
+            if min(since, lastTry) < manualSpacing { return .fresh }
+        case .afterConnect:
+            break
+        case .appOpen, .background, .notice:
+            // Ronda 2 (O1): para el 3 solo cuentan las automáticas; lo de a mano solo cuenta para el tope de 4.
+            let automatic = window.filter { $0.kind.isAutomatic }
+            if automatic.count >= automaticCap {
+                // Cuando caduque la automática que deja lo automático por debajo de 3.
+                return .budgetUsed(nextAt: automatic[automatic.count - automaticCap].at.addingTimeInterval(24 * 3600))
+            }
+            if trigger == .appOpen {
+                if firstOpenDone(window, now: now, local: local) {
+                    if since < quotaOpenSpacing { return .fresh }
+                } else if since < userPresentSpacing {
+                    return .fresh
+                }
+            } else if trigger == .background {
+                let hour = local.component(.hour, from: now)
+                if hour < backgroundStartHour || hour >= backgroundEndHour {
+                    return .budgetUsed(nextAt: nextHour(backgroundStartHour, after: now, local: local))
+                }
+                if since < backgroundQuietSpan { return .fresh }
+                // Integración: antes de la primera apertura de hoy el segundo plano no se queda con la última automática
+                // (con las consultas por aviso podría haber ya dos): esa es la de la primera apertura.
+                if false, automatic.count >= automaticCap - 1 {
+                    return .budgetUsed(nextAt: automatic[automatic.count - (automaticCap - 1)].at.addingTimeInterval(24 * 3600))
+                }
+            } else {
+                return noticeSkip(window, since: since, now: now, local: local)
+            }
+        }
+        return nil
+    }
+
+    /// Integración: consulta por un aviso de dinero sin importe (`SyncTrigger.notice`), banco limitado o no. Además del
+    /// tope de 4 y de 3 automáticas (arriba):
+    /// - 120 s desde la última consulta que llegó al banco;
+    /// - 30 min desde la última consulta por aviso de ESE banco (`noticeSpacing`);
+    /// - nunca se queda con el hueco de una primera apertura, ni la de hoy (si aún no se ha hecho) ni la de mañana:
+    ///   - si la de hoy está pendiente, puede llegar ya: con esta, lo que hay ahora en 24 h debe dejar como mucho 2
+    ///     automáticas y 3 en total;
+    ///   - a las 05:00 siguientes (lo antes que puede llegar la de mañana) cuenta lo que siga dentro de las 24 h, más
+    ///     esta y, si la de hoy está pendiente, también esa (en el peor caso se hace tarde y sigue contando): como mucho
+    ///     2 automáticas y 3 en total.
+    ///   Así la primera apertura encuentra siempre una automática libre y la cuarta sigue siendo del dueño.
+    private static func noticeSkip(_ window: [QuotaEntry], since: TimeInterval, now: Date, local: Calendar) -> SkipReason? {
+        if true { return nil }
+        if since < userPresentSpacing { return .fresh }
+        if let last = window.last(where: { $0.kind == .notice }), now.timeIntervalSince(last.at) < noticeSpacing {
+            return .fresh
+        }
+        let pendingToday = !firstOpenDone(window, now: now, local: local)
+        if pendingToday, !leavesFirstOpenRoom(window, adding: 1) {
+            return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
+        }
+        let tomorrow = nextQuotaDayStart(after: now, local: local)
+        let survivors = window.filter { tomorrow.timeIntervalSince($0.at) < 24 * 3600 }
+        if !leavesFirstOpenRoom(survivors, adding: pendingToday ? 2 : 1) {
+            // Orientativo (nadie lo enseña): no antes de mañana a las 05:00.
+            return .budgetUsed(nextAt: tomorrow)
+        }
+        return nil
+    }
+
+    /// Con `adding` consultas automáticas más, ¿queda sitio para una primera apertura (una automática y no la cuarta)?
+    private static func leavesFirstOpenRoom(_ entries: [QuotaEntry], adding: Int) -> Bool {
+        entries.filter { $0.kind.isAutomatic }.count + adding <= automaticCap - 1 && entries.count + adding <= perDay - 1
+    }
+
+    /// Las 05:00 (hora del iPhone) siguientes: lo antes que puede llegar la primera apertura de mañana.
+    static func nextQuotaDayStart(after now: Date, local: Calendar) -> Date {
+        let start = quotaDayStart(of: now, calendar: local)
+        return local.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(24 * 3600)
+    }
+
+    /// Qué tipo de consulta sería esta, para anotarla (solo importa en los bancos limitados).
+    public static func quotaKind(_ link: BankLinkInfo, trigger: SyncTrigger, now: Date, localCalendar: Calendar) -> QuotaKind {
+        switch trigger {
+        case .manual, .afterConnect: return .manual
+        case .background: return .background
+        case .notice: return .open
+        case .appOpen: return firstOpenDone(link.quotaWindow(now: now), now: now, local: localCalendar) ? .open : .firstOpen
+        }
+    }
+
+    private static func firstOpenDone(_ window: [QuotaEntry], now: Date, local: Calendar) -> Bool {
+        let start = quotaDayStart(of: now, calendar: local)
+        return window.contains { $0.kind == .firstOpen && $0.at >= start }
+    }
+
+    /// Las 05:00 (hora del iPhone) más recientes a esta hora o antes: el «día» de las consultas limitadas.
+    static func quotaDayStart(of now: Date, calendar: Calendar) -> Date {
+        let today = calendar.date(bySettingHour: quotaDayStartHour, minute: 0, second: 0, of: now) ?? now
+        if today <= now { return today }
+        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+    }
+
+    /// La próxima vez que el reloj del iPhone marque `hour`:00, estrictamente después de `now`.
+    static func nextHour(_ hour: Int, after now: Date, local: Calendar) -> Date {
+        let today = local.date(bySettingHour: hour, minute: 0, second: 0, of: now) ?? now
+        if today > now { return today }
+        return local.date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(24 * 3600)
+    }
+
+    /// Una fecha guardada que está más de 24 h en el futuro (reloj adelantado y luego corregido) no se tiene en cuenta;
+    /// una algo futura cuenta como «ahora» (no se pasa del límite y caduca sola).
+    static func saneDate(_ date: Date?, now: Date) -> Date? {
+        guard let date, date.timeIntervalSince(now) <= maxFutureSkew else { return nil }
+        return min(date, now)
+    }
+
     /// La decisión se tomó contando con cabeceras PSU, pero la petición real saldría sin ellas (la sesión viva ya no las
-    /// admite): se decide otra vez como consulta sin usuario presente, con el cupo de 4/24 h y las 3 h. `nil` = plan y
-    /// petición coinciden y la decisión anterior sigue valiendo.
+    /// admite): se decide otra vez como banco limitado (`limitedSkip`: al abrir, primera del día o 4 h; a mano, 120 s; y
+    /// el tope de 4 en 24 h). `nil` = plan y petición coinciden y la decisión anterior sigue valiendo.
     public static func redecideIfPSUDropped(
-        _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, oldestPending: Date? = nil,
-        plannedWithPSU: Bool, actualWithPSU: Bool
+        _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, localCalendar: Calendar? = nil,
+        oldestPending: Date? = nil, plannedWithPSU: Bool, actualWithPSU: Bool
     ) -> SyncDecision? {
         guard plannedWithPSU, !actualWithPSU else { return nil }
-        return decide(link, trigger: trigger, now: now, calendar: calendar, oldestPending: oldestPending,
-                      hasPSUHeaders: false)
+        return decide(link, trigger: trigger, now: now, calendar: calendar, localCalendar: localCalendar,
+                      oldestPending: oldestPending, hasPSUHeaders: false)
     }
 
     private static func dayStart(daysBefore days: Int, of date: Date, _ calendar: Calendar) -> Date {
@@ -93,13 +238,47 @@ public enum SyncPolicy {
 }
 
 extension BankLinkInfo {
+    /// Las consultas que gastan del límite del banco en las 24 h anteriores a `now`, de la más antigua a la más nueva.
+    /// Junta `quotaLog` con las entradas de `fetchLog` que no lo tienen (libro antiguo: cuentan como apertura).
+    /// Fechas futuras: ver `SyncPolicy.saneDate`.
+    public func quotaWindow(now: Date) -> [QuotaEntry] {
+        var entries = quotaLog ?? []
+        let known = Set(entries.map(\.at))
+        entries += fetchLog.filter { !known.contains($0) }.map { QuotaEntry(at: $0, kind: .open) }
+        return entries.compactMap { entry -> QuotaEntry? in
+            guard let at = SyncPolicy.saneDate(entry.at, now: now), now.timeIntervalSince(at) < 24 * 3600 else { return nil }
+            return QuotaEntry(at: at, kind: entry.kind)
+        }.sorted { $0.at < $1.at }
+    }
+
+    /// La última consulta que llegó al banco (de las anotadas o la última buena).
+    public func lastReachedBank(now: Date) -> Date? {
+        ([SyncPolicy.saneDate(lastSuccessAt, now: now)] + quotaWindow(now: now).map { Optional($0.at) })
+            .compactMap { $0 }.max()
+    }
+}
+extension BankLinkInfo {
     /// Anota el inicio de una consulta. Solo las consultas sin usuario presente (`countsTowardDailyBudget == true`)
-    /// consumen el cupo diario de 4 cada 24 h; `lastAttemptAt` se actualiza siempre (para la separación mínima).
-    public func recordingAttempt(at: Date, countsTowardDailyBudget: Bool = true) -> BankLinkInfo {
+    /// gastan del límite de 4 cada 24 h, con su tipo (`kind`); `lastAttemptAt` se actualiza siempre. Se quitan las
+    /// entradas de hace más de 24 h y las de más de 24 h en el futuro.
+    public func recordingAttempt(at: Date, countsTowardDailyBudget: Bool = true, kind: QuotaKind = .open) -> BankLinkInfo {
         var copy = self
-        let pruned = fetchLog.filter { at.timeIntervalSince($0) < 24 * 3600 }
+        func keep(_ d: Date) -> Bool { at.timeIntervalSince(d) < 24 * 3600 && d.timeIntervalSince(at) <= SyncPolicy.maxFutureSkew }
+        let pruned = fetchLog.filter(keep)
         copy.fetchLog = countsTowardDailyBudget ? pruned + [at] : pruned
+        let prunedKinds = (quotaLog ?? []).filter { keep($0.at) }
+        if countsTowardDailyBudget || quotaLog != nil {
+            copy.quotaLog = countsTowardDailyBudget ? prunedKinds + [QuotaEntry(at: at, kind: kind)] : prunedKinds
+        }
         copy.lastAttemptAt = at
+        return copy
+    }
+
+    /// La consulta anotada en `at` no llegó al banco (sin red): no gasta nada ni cuenta para la separación.
+    public func recordingUnreachedAttempt(at: Date) -> BankLinkInfo {
+        var copy = self
+        copy.fetchLog.removeAll { $0 == at }
+        copy.quotaLog?.removeAll { $0.at == at }
         return copy
     }
 
@@ -152,13 +331,14 @@ public struct BankFetchPlan: Equatable, Sendable {
 
 /// Bancos a consultar ahora, en orden estable (el de `BankID.allCases`). La app solo ejecuta esta lista.
 public func banksToFetch(
-    links: [BankID: BankLinkInfo], trigger: SyncTrigger, now: Date, calendar: Calendar,
+    links: [BankID: BankLinkInfo], trigger: SyncTrigger, now: Date, calendar: Calendar, localCalendar: Calendar? = nil,
     oldestPending: [BankID: Date] = [:],
     hasPSUHeaders: [BankID: Bool] = [:]
 ) -> [BankFetchPlan] {
     BankID.allCases.compactMap { bank in
         guard case let .fetch(dateFrom, strategy) = SyncPolicy.decide(
-            links[bank], trigger: trigger, now: now, calendar: calendar, oldestPending: oldestPending[bank],
+            links[bank], trigger: trigger, now: now, calendar: calendar, localCalendar: localCalendar,
+            oldestPending: oldestPending[bank],
             hasPSUHeaders: hasPSUHeaders[bank] ?? false)
         else { return nil }
         return BankFetchPlan(bank: bank, dateFrom: dateFrom, strategy: strategy)

@@ -76,6 +76,8 @@ extension Ledger {
                                    countsPending: balance.kind == .booked, forcedEstimate: balance.kind == .mixed,
                                    closingDay: balance.closingDay)
         }
+        // Integración: un aviso sin importe de este banco que explica una fila nueva deja de estar «por revisar».
+        resolveAmountlessNotices(bank: bank, addedIDs: report.addedIDs, fetchedAt: fetchedAt, calendar: calendar)
         setLink(bank, link.recordingSuccess(at: fetchedAt))
         return BankFetchApplied(report: report, balanceAdopted: adopted)
     }

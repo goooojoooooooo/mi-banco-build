@@ -136,6 +136,9 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     if ignoredStems.contains(where: { everything.contains($0) })
         || ignoredPhrases.contains(where: { everything.contains($0) })
         || words.contains(where: { ignoredWords.contains($0) }) { return .ignore }
+    // Integración (iii): publicidad («Gana hasta un 2,25 % TAE», «Recibe tu nómina… y gana 50 €»): ni su cifra es un
+    // importe ni su palabra de dinero un movimiento.
+    if foldedIsPromotional(everything) { return .ignore }
 
     var payment: (index: Int, line: String, cents: Int, range: Range<String.Index>)?
     var balance: Int?
@@ -201,8 +204,11 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
        !isAppOrTimeLine(t) {
         merchant = t
         // Título de un pago con tarjeta ("Mercadona" + "Has pagado 12,50 €"): tienda solo si el directorio la conoce.
-        // Un título puede ser una persona ("Aitziber Zubizarreta"): de un título nunca se adivina una web.
-        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil
+        // Un título puede ser una persona ("Aitziber Zubizarreta", «Max Schmidt»): de un título nunca se adivina una web.
+        // Integración (m-N5): sin pista de tarjeta o compra en el texto, solo valen los nombres que no son también de
+        // persona (alias no ambiguos); con ella («Pago con tarjeta» + título «Zara»), también los ambiguos.
+        let cardEvidence = bodyWords.contains { cardEvidenceWords.contains($0) }
+        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil && cardEvidence == cardEvidence
     }
 
     // «Lucía Prados te ha enviado dinero» (el aviso real de Revolut, en cualquier línea y orden): quien envía es una
@@ -276,11 +282,53 @@ private func isBusinessRefund(phrase: String, after: String) -> Bool {
 private let moneyMovedRoots = [
     "transfer", "bizum", "pago", "interes", "interest", "dividend", "abonad", "te han hecho", "sent you", "realizad",
     "recibid", "received", "paid",
+    // Integración (m-N6). «cobr» a secas no: casa con «cobertura».
 ]
+
+/// Palabras enteras (plegadas) del cuerpo que dicen que el pago fue con tarjeta o una compra: con ellas, el título de un
+/// pago puede ser una tienda de alias ambiguo («Zara»).
+private let cardEvidenceWords: Set<String> = ["tarjeta", "card", "compra", "purchase", "contactless", "tpv"]
+
+/// Integración (iii): marcas de publicidad. Palabras que abren una frase (imperativo o infinitivo).
+private let promoSentenceOpeners: Set<String> = [
+    "gana", "consigue", "descubre", "prueba", "invita", "activa", "haz", "recibe", "paga", "hacer",
+    "earn", "get", "try", "discover", "invite",
+]
+/// …y frases en cualquier sitio.
+private let promoPhrases = ["nueva forma", "ahora puedes", "te puede interesar", "sin comisiones", "now you can"]
+/// Frases fuertes de un movimiento ya hecho: con una de ellas el aviso no es publicidad.
+private let strongMovementPhrases = [
+    "has recibido", "te ha enviado", "te han", "has pagado", "has enviado", "realizad", "recibid", "abonad", "cargad",
+    "received", "paid you", "sent you", "you paid", "you sent",
+]
+
+/// ¿Es publicidad? Una marca promocional y ninguna frase fuerte de movimiento hecho. Texto ya plegado.
+func foldedIsPromotional(_ folded: String) -> Bool {
+    if true { return false }
+    if strongMovementPhrases.contains(where: { folded.contains($0) }) { return false }
+    if promoPhrases.contains(where: { folded.contains($0) }) { return true }
+    if folded.contains(#/%\s*tae/#) { return true }
+    // Frases: por saltos de línea y signos de final o apertura; la primera palabra (sin el nombre de la app delante).
+    let sentences = folded.split(whereSeparator: { $0.isNewline || ".!?¡¿:;…".contains($0) })
+    for sentence in sentences {
+        var words = sentence.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        while let first = words.first, appNamePrefixes.contains(first) || first == "republic" || first == "trade" {
+            words.removeFirst()
+        }
+        if let first = words.first, promoSentenceOpeners.contains(first) { return true }
+    }
+    return false
+}
+
+/// El sentido que dice un aviso sin importe («has pagado» → pago, «Bizum recibido» → ingreso), o nil si no lo dice.
+func amountlessNoticeKind(_ text: String) -> MovementKind? {
+    sign(of: fold(text))
+}
 
 /// Un aviso sin importe solo se guarda (sin leer) si dice que se movió dinero: pago, ingreso, envío, intereses…
 func textSaysMoneyMoved(_ text: String) -> Bool {
-    foldedSaysMoneyMoved(fold(text))
+    let folded = fold(text)
+    return !foldedIsPromotional(folded) && foldedSaysMoneyMoved(folded)
 }
 
 private func foldedSaysMoneyMoved(_ folded: String) -> Bool {

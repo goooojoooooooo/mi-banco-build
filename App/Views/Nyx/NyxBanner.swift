@@ -120,9 +120,9 @@ struct NyxBanner: View {
         guard !dismissedByUser else { return }
         dismissedByUser = true
         if motion.reduce {
-            withAnimation(.easeOut(duration: 0.2)) { shown = false }
+            withAnimation(motion.fade) { shown = false }
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(0.2))
+                try? await Task.sleep(for: .seconds(motion.fadeDuration))
                 onDismiss()
             }
         } else {
@@ -137,11 +137,11 @@ struct NyxBanner: View {
     private func run() async {
         AccessibilityNotification.Announcement("\(displayTitle). \(displayBody)").post()
         if motion.reduce {
-            withAnimation(.easeOut(duration: 0.2)) { shown = true }
+            withAnimation(motion.fade) { shown = true }
             try? await Task.sleep(for: .seconds(motion.pause(6.0)))
             guard !Task.isCancelled, !dismissedByUser else { return }
-            withAnimation(.easeOut(duration: 0.2)) { shown = false }
-            try? await Task.sleep(for: .seconds(0.2))
+            withAnimation(motion.fade) { shown = false }
+            try? await Task.sleep(for: .seconds(motion.fadeDuration))
             guard !Task.isCancelled, !dismissedByUser else { return }
             onFinished()
             return

@@ -11,6 +11,7 @@ struct BudgetsView: View {
 
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var texts: [BudgetScope: String] = [:]
@@ -229,8 +230,9 @@ struct BudgetsView: View {
             prefilledScope = scope
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
+            // Ronda 1 (m-3): tiempos de `\.motion`; con Reducir movimiento, sin recorrido.
+            try? await Task.sleep(for: .seconds(motion.pause(0.15)))
+            withAnimation(motion.reduce ? nil : motion.animation(.snap)) {
                 proxy.scrollTo(scope, anchor: .center)
             }
         }

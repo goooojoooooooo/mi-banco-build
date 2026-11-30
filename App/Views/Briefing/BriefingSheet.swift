@@ -23,6 +23,7 @@ struct BriefingSheet: View {
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.presentationGate) private var gate
 
     /// B1: cada entrada de la hoja estrena número; cada bloque entra solo (120 ms × 0,92ⁿ) y `entranceCompleted` llega
     /// cuando ha entrado el último bloque (`finishEntranceLater`), o antes con un toque.
@@ -227,6 +228,17 @@ struct BriefingSheet: View {
         .overlay(alignment: .topLeading) {
             DrawnLineProbe(entranceToken: entranceToken, spokenText: speaker.lastSpokenText)
         }
+        // Ronda 1 (C-1): cuántas veces la escena pasó a inactiva mientras Nyx pedía un permiso, y si escucha.
+        .overlay(alignment: .bottomLeading) {
+            if DemoMode.isActive {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("nyx-mic-probe")
+                    .accessibilityValue("inactivas=\(NyxPermissionPrompt.inactiveWhileAsking);escuchando=\(listener.isListening ? 1 : 0)")
+                    .allowsHitTesting(false)
+            }
+        }
         .task {
             guard let seconds = DemoMode.briefingDelaySeconds else { return }
             try? await Task.sleep(for: .seconds(seconds))
@@ -266,7 +278,8 @@ struct BriefingSheet: View {
             briefingModel.setSheetVisible(false)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
+            // Ronda 1 (C-1): la inactiva del aviso de permiso que pidió Nyx no para la escucha que lo pidió.
+            if phase != .active && !NyxPermissionPrompt.explains(phase) {
                 questionFocused = false
                 listener.stop()
                 speaker.stop()
@@ -374,7 +387,8 @@ struct BriefingSheet: View {
     }
 
     private var openingBlock: some View {
-        Text(briefingModel.openingText)
+        // Ronda 1 (I-2): si el ojo se cierra con la hoja abierta, la apertura pierde también horas y recuentos.
+        Text(preferences.privateMode ? nyxWithoutDigits(briefingModel.openingText) : briefingModel.openingText)
             .titan(.body)
             .foregroundStyle(Theme.label2)
             .fixedSize(horizontal: false, vertical: true)
@@ -478,6 +492,7 @@ struct BriefingSheet: View {
                 onDismiss: {},
                 onUndo: { performUndo(for: focus.id) },
                 listenAction: {
+                    listener.stop()
                     let spoken = nyxDisplayText(focus, hidden: preferences.privateMode)
                     speaker.toggle(spoken, target: .message(focus.id))
                 },
@@ -729,7 +744,7 @@ struct BriefingSheet: View {
             BriefingLineView(parts: card.parts, role: .callout, color: Theme.label2)
             if let footer = card.footer {
                 // U89: la nota de inversiones es el pie de la tarjeta, no un prefijo del texto.
-                footnote(footer)
+                footnote(preferences.privateMode ? nyxWithoutDigits(footer) : footer)
                     .accessibilityIdentifier("card-footer-\(card.topic.rawValue)")
             }
         }
@@ -766,6 +781,7 @@ struct BriefingSheet: View {
                     Button {
                         speaker.stop()
                         listener.toggle(
+                            canListen: listenGuard(),
                             onUpdate: { partial in questionDraft = partial },
                             onFinish: { finalText in
                                 questionDraft = ""
@@ -773,14 +789,17 @@ struct BriefingSheet: View {
                             }
                         )
                     } label: {
-                        Image(systemName: listener.isListening ? "mic.fill" : "mic")
+                        Image(systemName: listener.permissionDenied ? "mic.slash" : (listener.isListening ? "mic.fill" : "mic"))
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(listener.isListening ? Theme.warning : Theme.label2)
+                            .foregroundStyle(listener.isListening ? Theme.warning : (listener.permissionDenied ? Theme.passive : Theme.label2))
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.pressable)
-                    .accessibilityLabel(listener.isListening ? "Parar de escuchar" : "Hablar")
+                    .accessibilityLabel(listener.permissionDenied
+                                        ? "Hablar, sin permiso del micrófono"
+                                        : (listener.isListening ? "Parar de escuchar" : "Hablar"))
+                    .accessibilityValue(listener.permissionDenied ? "sin permiso" : (listener.isListening ? "escuchando" : ""))
                     .accessibilityIdentifier("nyx-mic")
                 }
 
@@ -801,6 +820,33 @@ struct BriefingSheet: View {
             }
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
             .id("assistant-input-anchor")
+
+            // Ronda 1 (I-1 de la revisión B): sin permiso de micrófono o de voz, se dice qué pasa y cómo activarlo.
+            if NyxListener.isAvailable && listener.permissionDenied {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(NyxListener.deniedExplanation)
+                        .titan(.meta)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("nyx-mic-denied")
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Text("Abrir Ajustes")
+                            .titan(.captionStrong)
+                            .foregroundStyle(Theme.label)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityIdentifier("nyx-mic-settings")
+                }
+                .padding(.horizontal, 6)
+            }
 
             if !briefingModel.chips.isEmpty {
                 ScrollView(.horizontal) {
@@ -860,7 +906,9 @@ struct BriefingSheet: View {
                 }
             }
             if let note = answer.lines.first(where: { $0.id == investmentDataOnlyLineID }) {
-                footnote(BriefingLineView.accessibleText(for: note.parts, hidden: false))
+                footnote(preferences.privateMode
+                         ? BriefingLineView.maskedVisualText(for: note.parts)
+                         : BriefingLineView.accessibleText(for: note.parts, hidden: false))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                     .accessibilityIdentifier("answer-note-\(investmentDataOnlyLineID)")
@@ -870,7 +918,9 @@ struct BriefingSheet: View {
             HStack {
                 Spacer(minLength: 0)
                 Button {
-                    let spoken = spokenAssistantAnswer(answer, privateMode: preferences.privateMode)
+                    listener.stop()
+                    let raw = spokenAssistantAnswer(answer, privateMode: preferences.privateMode)
+                    let spoken = preferences.privateMode ? nyxWithoutDigits(raw) : raw
                     speaker.toggle(spoken, target: .answer)
                 } label: {
                     HStack(spacing: 6) {
@@ -988,14 +1038,30 @@ struct BriefingSheet: View {
                 calendar: DateText.madridCalendar
             )
         } else {
-            spoken = spokenBriefingLines(
+            let lines = spokenBriefingLines(
                 briefing,
                 input: input,
                 privateMode: preferences.privateMode,
                 calendar: DateText.madridCalendar
             )
+            // Ronda 1 (I-2): con el ojo cerrado la voz no dice horas, días ni recuentos.
+            spoken = preferences.privateMode ? SpokenBriefing(text: nyxWithoutDigits(lines.text), lines: []) : lines
         }
+        listener.stop()
         speaker.toggle(spoken, target: .briefing)
+    }
+
+    /// Ronda 1 (C-1): tras cada espera del micrófono, solo se escucha si esta hoja sigue abierta (misma generación de
+    /// la carcasa), la app está activa y desbloqueada.
+    private func listenGuard() -> @MainActor () -> Bool {
+        let model = briefingModel
+        let liveGate = gate
+        let generation = gate?.generation
+        return {
+            guard model.sheetIsVisible else { return false }
+            guard let liveGate else { return true }
+            return liveGate.generation == generation && !liveGate.isLocked && liveGate.isActive
+        }
     }
 
     private func submitQuestion(scrollProxy: ScrollViewProxy) {

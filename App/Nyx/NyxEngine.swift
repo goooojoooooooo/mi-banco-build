@@ -23,7 +23,18 @@ final class NyxState {
     private(set) var memory: NyxMemory = NyxMemory()
     var newCount: Int { memory.newCount }
     var entries: [NyxEntry] { memory.entries }
-    private(set) var lastBannerDecision: NyxDecision?
+    /// Ronda 1 (I-4): el aviso dentro de la app que decidió el motor y aún no se ha enseñado, con cuándo se decidió.
+    /// Solo vive `bannerFreshness` segundos: si la interfaz no puede enseñarlo antes (otra hoja abierta...), se olvida y
+    /// en la memoria se queda como «Solo lo apunté». Nunca sale horas después al desbloquear.
+    private(set) var pendingBanner: (decision: NyxDecision, decidedAt: Date)?
+    static let bannerFreshness: TimeInterval = 20
+    /// Ronda 1 (I-2): la app está en primer plano, activa y sin el bloqueo (lo mantiene `RootView`). El motor decide con
+    /// esto si lo que llega es un aviso dentro de la app o un aviso del sistema.
+    var appOpenAndUnlocked = false
+    /// Ronda 1 (m-6): sube al olvidar la memoria; una pasada del motor empezada antes no vuelve a publicar la vieja.
+    private(set) var memoryEpoch = 0
+    /// Ronda 1 (m-2): el último número de cosas nuevas que ya latió en el botón (nunca se repite el latido).
+    var lastPulsedCount = 0
     var guideStepVisibleCount = 0
 
     #if DEBUG
@@ -44,16 +55,18 @@ final class NyxState {
             "situaciones=\(situations.isEmpty ? "-" : situations)",
             "entregas=\(deliveries.isEmpty ? "-" : deliveries)",
             "aviso=\(lastPostedNotification)",
+            "guardadas=\(memory.entries.isEmpty ? "-" : memory.entries.map(\.delivery.rawValue).joined(separator: ","))",
         ].joined(separator: ";")
     }
     #endif
 
     private init() {}
 
-    func apply(memory: NyxMemory, decisions: [NyxDecision], posted: [NyxPostedAlert]) {
+    func apply(memory: NyxMemory, decisions: [NyxDecision], posted: [NyxPostedAlert], epoch: Int) {
+        guard epoch == memoryEpoch else { return }
         self.memory = memory
         if let banner = decisions.first(where: { $0.delivery == .banner }) {
-            self.lastBannerDecision = banner
+            self.pendingBanner = (banner, Date())
         }
         #if DEBUG
         runs += 1
@@ -72,10 +85,25 @@ final class NyxState {
         self.memory = memory
     }
 
-    func consumeBannerDecision() -> NyxDecision? {
-        let current = lastBannerDecision
-        lastBannerDecision = nil
-        return current
+    /// El aviso pendiente si aún está fresco; se consume (o se tira si ya no lo está).
+    func consumeBannerDecision(now: Date = Date()) -> NyxDecision? {
+        guard let pending = pendingBanner else { return nil }
+        pendingBanner = nil
+        guard now.timeIntervalSince(pending.decidedAt) <= Self.bannerFreshness else { return nil }
+        return pending.decision
+    }
+
+    /// Al bloquear o salir de primer plano: el aviso que no salió ya no sale.
+    func dropPendingBanner() {
+        pendingBanner = nil
+    }
+
+    /// «Olvidar lo que he aprendido»: la memoria queda vacía y nada en vuelo la vuelve a poner.
+    func forget() {
+        memoryEpoch += 1
+        memory = NyxMemory()
+        pendingBanner = nil
+        lastPulsedCount = 0
     }
 
     func reloadFromStore() {
@@ -87,7 +115,16 @@ final class NyxState {
             return
         }
         #endif
-        memory = SharedStore.makeNyxMemoryStore().loadRecovering()
+        // Ronda 1 (m-11): se lee fuera del hilo principal; si mientras tanto llegó una memoria más nueva, gana esa.
+        let epoch = memoryEpoch
+        let before = memory
+        Task {
+            let loaded = await Task.detached(priority: .userInitiated) {
+                SharedStore.makeNyxMemoryStore().loadRecovering()
+            }.value
+            guard epoch == self.memoryEpoch, self.memory == before else { return }
+            self.memory = loaded
+        }
     }
 }
 
@@ -101,18 +138,28 @@ actor NyxEngine {
     private var demoMemory = NyxMemory()
     private var demoResetDone = false
     #endif
+    /// Ronda 1 (m-9): una pasada «al abrir» en curso basta; la segunda que llega a la vez (arranque) no repite el trabajo.
+    private var openRunInFlight = false
 
     /// Ejecuta una pasada completa de Nyx: carga memoria, fija `firstUseAt` una vez, recoge observaciones desde
     /// `lastLookAt`, decide con `nyxDecide`, publica avisos, actualiza memoria (`lastLookAt = now`) y avisa a la UI.
     @discardableResult
     func run(_ input: NyxMomentInput) async -> [NyxDecision] {
+        let isOpen: Bool = if case .open = input { true } else { false }
+        if isOpen {
+            guard !openRunInFlight else { return [] }
+            openRunInFlight = true
+        }
+        defer { if isOpen { openRunInFlight = false } }
         let now = AppClock.now
         let calendar = DateText.madridCalendar
         let hidden = AlertPoster.eyeClosed
+        // Ronda 1 (I-2): el primer plano de verdad, leído en el actor principal.
+        let (appOpen, epoch) = await MainActor.run { (NyxState.shared.appOpenAndUnlocked, NyxState.shared.memoryEpoch) }
 
         #if DEBUG
         if DemoMode.isActive {
-            return await runDemo(input, now: now, calendar: calendar, hidden: hidden)
+            return await runDemo(input, appOpen: appOpen, epoch: epoch, now: now, calendar: calendar, hidden: hidden)
         }
         #endif
 
@@ -127,6 +174,7 @@ actor NyxEngine {
             outcome = try memoryStore.update { memory in
                 Self.evaluate(
                     input: input,
+                    appOpen: appOpen,
                     state: state,
                     book: book,
                     prefs: prefs,
@@ -140,6 +188,7 @@ actor NyxEngine {
             var fallback = memoryStore.loadRecovering()
             outcome = Self.evaluate(
                 input: input,
+                appOpen: appOpen,
                 state: state,
                 book: book,
                 prefs: prefs,
@@ -152,12 +201,65 @@ actor NyxEngine {
 
         let posted = await NyxNotifier.post(outcome.decisions, hidden: hidden, now: now, calendar: calendar)
         await NyxNotifier.scheduleExpiryReminder(expiresAt: health.appExpiresAt, hidden: hidden, now: now, calendar: calendar)
-        await publish(memory: outcome.memory, decisions: outcome.decisions, posted: posted)
+        await publish(memory: outcome.memory, decisions: outcome.decisions, posted: posted, epoch: epoch)
         return outcome.decisions
+    }
+
+    /// Ronda 1 (I-3): la única vía de escritura de la memoria desde la interfaz (marcar, ver, confirmar un aviso).
+    /// Lee, cambia y guarda bajo la misma coordinación que las pasadas del motor y publica lo guardado.
+    @discardableResult
+    func updateMemory(_ body: @Sendable (inout NyxMemory) -> Void) async -> NyxMemory? {
+        let epoch = await MainActor.run { NyxState.shared.memoryEpoch }
+        #if DEBUG
+        if DemoMode.isActive && !DemoMode.persistsNyxMemory {
+            body(&demoMemory)
+            let current = demoMemory
+            await MainActor.run { if NyxState.shared.memoryEpoch == epoch { NyxState.shared.updateMemory(current) } }
+            return current
+        }
+        #endif
+        guard let saved = try? Self.memoryStore().update({ memory -> NyxMemory in
+            body(&memory)
+            return memory
+        }) else { return nil }
+        await MainActor.run { if NyxState.shared.memoryEpoch == epoch { NyxState.shared.updateMemory(saved) } }
+        return saved
+    }
+
+    /// «Olvidar lo que he aprendido»: borra el fichero bajo la misma coordinación. Lanza si no se pudo (ronda 1, m-6).
+    func forgetMemory() async throws {
+        #if DEBUG
+        if DemoMode.isActive {
+            demoMemory = NyxMemory()
+            if DemoMode.persistsNyxMemory { try Self.memoryStore().delete() }
+            await MainActor.run { NyxState.shared.forget() }
+            return
+        }
+        #endif
+        try Self.memoryStore().delete()
+        await MainActor.run { NyxState.shared.forget() }
+    }
+
+    /// El aviso dentro de la app se acaba de enseñar: ahora sí cuenta («Te lo dije en la app» y cupo del día).
+    func confirmBannerShown(_ id: String) async {
+        let now = AppClock.now
+        await updateMemory { memory in
+            _ = memory.confirmBanner(id, now: now)
+        }
+    }
+
+    private static func memoryStore() -> NyxMemoryStore {
+        #if DEBUG
+        if DemoMode.isActive && DemoMode.persistsNyxMemory {
+            return NyxMemoryStore(directory: DemoMode.nyxDemoDirectory)
+        }
+        #endif
+        return SharedStore.makeNyxMemoryStore()
     }
 
     private static func evaluate(
         input: NyxMomentInput,
+        appOpen: Bool,
         state: LedgerState,
         book: AccountBook,
         prefs: AssistantPreferences,
@@ -173,18 +275,22 @@ actor NyxEngine {
         let moment: NyxMoment
         let appActive: Bool
         let newMovementIDs: [UUID]
+        var published: Set<String>?
         switch input {
-        case .notice(let movementID, _):
+        case .notice(let movementID, let instantInsightIDs):
             moment = .notice
-            appActive = false
+            // Ronda 1 (I-2): con la app abierta y desbloqueada, lo que llega es un aviso dentro de la app.
+            appActive = appOpen
             newMovementIDs = [movementID]
+            // Ronda 1 (m-1): «Te avisó Avisos» solo para lo que Avisos publicó de verdad.
+            published = Set(instantInsightIDs)
         case .background:
             moment = .background
             appActive = false
             newMovementIDs = nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now)
         case .open(let active):
             moment = .open
-            appActive = active
+            appActive = active && appOpen
             newMovementIDs = nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now)
         }
 
@@ -194,7 +300,8 @@ actor NyxEngine {
             newMovementIDs: newMovementIDs,
             moment: moment,
             now: now,
-            calendar: calendar
+            calendar: calendar,
+            publishedInstantAlertIDs: published
         )
         let healthObs = nyxHealthObservations(
             state: state,
@@ -224,15 +331,16 @@ actor NyxEngine {
             calendar: calendar
         )
 
-        memory.apply(decisions, now: now)
+        // Ronda 1 (I-2, I-4): un `.banner` queda en espera (como «Solo lo apunté») hasta que la interfaz lo enseñe.
+        memory.apply(decisions, now: now, holdingBanners: true)
         memory.lastLookAt = now
         return (decisions, memory)
     }
 
-    private func publish(memory: NyxMemory, decisions: [NyxDecision], posted: [NyxPostedAlert]) async {
+    private func publish(memory: NyxMemory, decisions: [NyxDecision], posted: [NyxPostedAlert], epoch: Int) async {
         let banners = decisions.filter { $0.delivery == .banner }
         await MainActor.run {
-            NyxState.shared.apply(memory: memory, decisions: decisions, posted: posted)
+            NyxState.shared.apply(memory: memory, decisions: decisions, posted: posted, epoch: epoch)
             NotificationCenter.default.post(
                 name: .nyxDidDecide,
                 object: nil,
@@ -244,6 +352,8 @@ actor NyxEngine {
     #if DEBUG
     private func runDemo(
         _ input: NyxMomentInput,
+        appOpen: Bool,
+        epoch: Int,
         now: Date,
         calendar: Calendar,
         hidden: Bool
@@ -265,10 +375,10 @@ actor NyxEngine {
             if demoMemory.entries.isEmpty {
                 demoMemory = DemoMode.nyxSeenListMemory(state: DemoMode.state(now: now), now: now, calendar: calendar)
             }
-            await publish(memory: demoMemory, decisions: [], posted: [])
+            await publish(memory: demoMemory, decisions: [], posted: [], epoch: epoch)
             return []
         case .dailyFocus:
-            await publish(memory: demoMemory, decisions: [], posted: [])
+            await publish(memory: demoMemory, decisions: [], posted: [], epoch: epoch)
             return []
         }
 
@@ -287,6 +397,7 @@ actor NyxEngine {
                 outcome = try store.update { memory in
                     Self.evaluate(
                         input: effectiveInput,
+                        appOpen: appOpen,
                         state: state,
                         book: book,
                         prefs: prefs,
@@ -300,6 +411,7 @@ actor NyxEngine {
                 var fallback = store.loadRecovering()
                 outcome = Self.evaluate(
                     input: effectiveInput,
+                    appOpen: appOpen,
                     state: state,
                     book: book,
                     prefs: prefs,
@@ -312,6 +424,7 @@ actor NyxEngine {
         } else {
             outcome = Self.evaluate(
                 input: effectiveInput,
+                appOpen: appOpen,
                 state: state,
                 book: book,
                 prefs: prefs,
@@ -323,7 +436,7 @@ actor NyxEngine {
         }
 
         let posted = await NyxNotifier.post(outcome.decisions, hidden: hidden, now: now, calendar: calendar)
-        await publish(memory: outcome.memory, decisions: outcome.decisions, posted: posted)
+        await publish(memory: outcome.memory, decisions: outcome.decisions, posted: posted, epoch: epoch)
         return outcome.decisions
     }
     #endif

@@ -4,74 +4,67 @@ import Foundation
 public enum BankOpenRefreshMode: Equatable, Sendable {
     /// El banco acepta las cabeceras que el iPhone puede dar sin preguntar a nadie: se consulta al abrir (120 s mínimo).
     case onOpen
-    /// El banco pide algo que Onyx no envía (la IP) o no aceptó las cabeceras: va por el cupo de 4 cada 24 h.
+    /// El banco pide algo que Onyx no envía (la IP) o no trató lo enviado como «dueño delante»: banco limitado, 4 al día.
     case dailyQuota
     /// Aún no se sabe qué pide el banco (`GET /aspsps` pendiente).
     case unknown
 }
 
 extension SyncPolicy {
-    /// Hora (Madrid) en que empieza el día a efectos del cupo: la primera apertura desde esta hora siempre consulta.
-    public static let wakingStartHour = 7
-    /// Hora (Madrid) desde la que el segundo plano ya no gasta consultas hasta `wakingStartHour`.
-    public static let wakingEndHour = 23
-    /// Sin cabeceras aceptadas, entre una consulta y la siguiente apertura que no sea la primera del día: la primera y
-    /// dos más cubren las 16 h de estar despierto (p. ej. 08:00, 13:00 y 18:00).
-    public static let quotaOpenSpacing: TimeInterval = 18_000
-    /// Consultas de las 4 que pueden gastar el segundo plano y las aperturas que no son la primera del día. Las otras
-    /// dos son para las primeras aperturas: la de hoy y la de ayer, que aún cuenta en las 24 h del banco. Así la
-    /// primera apertura de cada día siempre tiene sitio (salvo que se gaste el cupo a mano).
-    public static let sharedQuotaSlots = 2
-
-    /// Cuándo será la próxima consulta al abrir la app de un banco que va por el cupo, si no se consulta nada antes.
-    /// `now` si al abrir ahora ya consultaría; `nil` si no habrá ninguna (consentimiento caducado, clave rechazada).
+    /// Cuándo consultará la próxima apertura de la app un banco limitado, si no se consulta nada antes. `now` si abrir
+    /// ahora ya consultaría; `nil` si no habrá ninguna (consentimiento caducado, clave rechazada). `calendar` = hora del
+    /// iPhone.
     public static func nextQuotaOpenRefresh(_ link: BankLinkInfo?, now: Date, calendar: Calendar) -> Date? {
         guard let link else { return nil }
         // La decisión solo cambia en estos instantes: basta con mirarlos en orden.
-        let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { $0 }.max()
-        var candidates: [Date] = [now, nextQuotaDayStart(after: now, calendar: calendar)]
-        candidates += link.fetchLog.map { $0.addingTimeInterval(24 * 3600) }
-        if let lastTouch {
-            candidates += [lastTouch.addingTimeInterval(quotaOpenSpacing), lastTouch.addingTimeInterval(userPresentSpacing)]
+        let window = link.quotaWindow(now: now)
+        var candidates: [Date] = [now]
+        candidates.append(calendar.date(byAdding: .day, value: 1, to: quotaDayStart(of: now, calendar: calendar)) ?? now)
+        candidates += window.map { $0.at.addingTimeInterval(24 * 3600) }
+        if let last = link.lastReachedBank(now: now) {
+            candidates += [last.addingTimeInterval(quotaOpenSpacing), last.addingTimeInterval(userPresentSpacing)]
         }
         if let until = link.backoffUntil { candidates.append(until) }
         for t in Set(candidates).filter({ $0 >= now }).sorted() {
-            if case .fetch = decide(link, trigger: .appOpen, now: t, calendar: calendar, hasPSUHeaders: false) { return t }
+            if case .fetch = decide(link, trigger: .appOpen, now: t, calendar: calendar, localCalendar: calendar,
+                                    hasPSUHeaders: false) { return t }
         }
         return nil
+    }
+
+    /// Desde cuándo deja el banco limitado consultar a mano («Actualizar ahora»): `now` si ya.
+    public static func nextManualRefresh(_ link: BankLinkInfo, now: Date) -> Date {
+        let window = link.quotaWindow(now: now)
+        guard window.count >= perDay, let oldest = window.first else { return now }
+        return oldest.at.addingTimeInterval(24 * 3600)
     }
 }
 
 /// Modo de un banco: `required` son los nombres que pide (`required_psu_headers`; nil = sin comprobar), `available` las
-/// cabeceras que el iPhone rellena solo y `presenceRefused` la marca de que el banco no las aceptó (422 o 429 con ellas).
+/// cabeceras que el iPhone rellena solo y `presenceRefused` si el banco no las aceptó (422) o dio dos 429 con ellas.
 public func bankOpenRefreshMode(required: [String]?, available: [String: String], presenceRefused: Bool) -> BankOpenRefreshMode {
     guard let required else { return .unknown }
     if presenceRefused { return .dailyQuota }
     return psuHeaders(for: .appOpen, required: required, available: available) == nil ? .dailyQuota : .onOpen
 }
 
-/// ¿Dice este fallo que el banco no trata como «dueño delante» lo que enviamos? Sí ante un 422 de cabeceras PSU y ante un
-/// 429 de una consulta que SÍ las llevaba (el banco la contó en su límite diario igual). Desde entonces ese banco va por
-/// el cupo hasta que caduque la marca (`SyncPolicy.psuRejectionTTL`).
-public func marksPresenceRefused(_ error: Error, sentWithPSU: Bool) -> Bool {
-    guard sentWithPSU else { return false }
-    return isPSUHeaderRejection(error) || syncProblem(for: error) == .rateLimited
+/// ¿Es este fallo un 429 del propio banco (`ASPSP_RATE_LIMIT_EXCEEDED`) a una consulta que llevaba cabeceras PSU? Uno
+/// solo no cambia nada; dos en menos de 24 h pasan el banco a limitado (`StoredSession.recordingPSURateLimit`). Un 429
+/// sin ese código (límite de Enable Banking) no cuenta.
+public func countsAsPSURateLimitStrike(_ error: Error, sentWithPSU: Bool) -> Bool {
+    guard sentWithPSU, case let .api(problem, code) = error as? BankingClientError else { return false }
+    return problem == .rateLimited && code == "ASPSP_RATE_LIMIT_EXCEEDED"
 }
 
-/// Lo que se le dice al dueño junto al banco, sin palabras técnicas: si se actualiza al abrir, cuándo será la próxima
-/// consulta si el banco solo deja 4 al día, o hasta cuándo ha pedido esperar. `nil` si no hay nada útil que decir
-/// (sin conectar, caducado, clave rechazada o modo aún sin comprobar).
+/// Lo que se le dice al dueño junto al banco, en castellano llano y con la hora del iPhone (`calendar`): si se actualiza
+/// al abrir o, si el banco es limitado, desde cuándo consultará la próxima apertura y si puede actualizar a mano.
+/// `nil` si no hay nada útil que decir: sin conectar, caducado, clave rechazada, modo aún sin comprobar o con una
+/// espera en marcha (eso ya lo dice la línea de estado).
 public func bankOpenRefreshNote(link: BankLinkInfo?, mode: BankOpenRefreshMode, now: Date, calendar: Calendar) -> String? {
     guard let link, now < link.consentValidUntil, link.problem != .consentExpired, link.problem != .keyRejected else {
         return nil
     }
-    if let until = link.backoffUntil, until > now {
-        switch link.problem {
-        case .rateLimited?: return "El banco ha pedido esperar hasta \(noteWhen(until, now: now, calendar: calendar))"
-        case .unknown?: return "No se pudo actualizar: lo volvemos a intentar \(noteWhenAfterVerb(until, now: now, calendar: calendar))"
-        default: break
-        }
-    }
+    if let until = link.backoffUntil, until > now { return nil }
     switch mode {
     case .unknown:
         return nil
@@ -79,9 +72,14 @@ public func bankOpenRefreshNote(link: BankLinkInfo?, mode: BankOpenRefreshMode, 
         return "Se actualiza al abrir la app"
     case .dailyQuota:
         guard let next = SyncPolicy.nextQuotaOpenRefresh(link, now: now, calendar: calendar) else { return nil }
-        let prefix = "Este banco solo deja \(SyncPolicy.perDay) consultas al día: la próxima, "
-        if next <= now { return prefix + "al volver a la app" }
-        return prefix + noteWhenAfterVerb(next, now: now, calendar: calendar)
+        let manual = SyncPolicy.nextManualRefresh(link, now: now)
+        if manual > now {
+            return "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano "
+                + "\(fromWhen(manual, now: now, calendar: calendar)); al abrir la app, \(fromWhen(next, now: now, calendar: calendar))."
+        }
+        let when = next <= now ? "en cuanto vuelvas a abrir la app" : fromWhen(next, now: now, calendar: calendar)
+        return "Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas; la próxima, \(when). "
+            + "Puedes actualizar a mano cuando quieras."
     }
 }
 
@@ -91,18 +89,13 @@ private func noteClock(_ date: Date, calendar: Calendar) -> String {
     return (h < 10 ? "0" : "") + "\(h):" + (m < 10 ? "0" : "") + "\(m)"
 }
 
-/// «las 13:00», «mañana a las 07:00» o «el 3 dic a las 07:00».
-private func noteWhen(_ date: Date, now: Date, calendar: Calendar) -> String {
+/// «a partir de las 13:00», «a partir de mañana a las 07:00» o «a partir del 3 dic a las 07:00».
+private func fromWhen(_ date: Date, now: Date, calendar: Calendar) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+    let clock = noteClock(date, calendar: calendar)
     switch days {
-    case ...0: return "las \(noteClock(date, calendar: calendar))"
-    case 1: return "mañana a las \(noteClock(date, calendar: calendar))"
-    default: return "el \(shortSpanishDate(date, calendar: calendar, withYear: false)) a las \(noteClock(date, calendar: calendar))"
+    case ...0: return "a partir de las \(clock)"
+    case 1: return "a partir de mañana a las \(clock)"
+    default: return "a partir del \(shortSpanishDate(date, calendar: calendar, withYear: false)) a las \(clock)"
     }
-}
-
-/// Igual que `noteWhen`, pero tras un verbo: «a las 13:00», «mañana a las 07:00».
-private func noteWhenAfterVerb(_ date: Date, now: Date, calendar: Calendar) -> String {
-    let when = noteWhen(date, now: now, calendar: calendar)
-    return when.hasPrefix("las ") ? "a " + when : when
 }

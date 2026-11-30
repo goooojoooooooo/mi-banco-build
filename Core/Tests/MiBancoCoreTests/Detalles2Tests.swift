@@ -89,7 +89,7 @@ private func categoriaD2(_ movement: Movement) -> SpendingCategory? {
     // MARK: N-4: «Día 15» es una fecha, no la cadena
 
     @Test func diaConUnNumeroPequenoEsUnaFecha() {
-        for text in ["Día 15", "Día 15 Madrid", "Dia 3"] {
+        for text in ["Día 15", "Día 15 Madrid", "dia 3"] {
             #expect(categoriaD2(pagoD2(text, isShop: false)) == .sinCategoria, "«\(text)»")
             #expect(categoriaD2(pagoD2(text, isShop: true)) != .supermercado, "«\(text)» con isShop")
             #expect(merchantDomain(for: text, isShop: true) == nil, "«\(text)»")

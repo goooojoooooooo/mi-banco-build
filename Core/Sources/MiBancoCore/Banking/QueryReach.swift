@@ -44,7 +44,8 @@ public func responseBodyFailure(_ error: Error) -> Error {
 /// Transporte que envuelve al de verdad y apunta si la consulta pudo llegar al banco. Uno por consulta.
 public actor ReachRecorder: HTTPTransport {
     private let inner: any HTTPTransport
-    private var answered = false
+    /// Alguna petición recibió respuesta (al menos las cabeceras).
+    public private(set) var answered = false
     private var uncertainFailure = false
 
     public init(_ inner: any HTTPTransport) {

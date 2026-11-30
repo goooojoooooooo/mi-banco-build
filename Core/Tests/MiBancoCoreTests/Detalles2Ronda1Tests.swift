@@ -113,6 +113,38 @@ private func categoriaR1(_ movement: Movement) -> SpendingCategory? {
         }
     }
 
+    // MARK: Una forma jurídica detrás prueba la tienda; un alias con cifra no es un nombre
+
+    @Test func formaJuridicaDetrasEsPrueba() {
+        let tiendas: [(String, String)] = [
+            ("CONSUM S COOP VALENCIA", "consum.es"),
+            ("CONSUM SCOOP", "consum.es"),
+            ("ZARA SA MADRID", "zara.com"),
+            ("ZARA S A", "zara.com"),
+            ("MANGO SC", "mango.com"),
+            ("GAME CB", "game.es"),
+            ("ZARA S.L.", "zara.com"),
+            ("ZARA SLU", "zara.com"),
+        ]
+        for (text, domain) in tiendas {
+            #expect(merchantDomain(for: text, isShop: true) == domain, "«\(text)»")
+        }
+        #expect(categoriaR1(pagoR1("CONSUM S COOP VALENCIA", isShop: true)) == .supermercado)
+        // Una persona gana aunque haya forma jurídica.
+        for text in ["Zara López SL", "Zara López S A", "Mango García SC"] {
+            #expect(merchantDomain(for: text, isShop: true) == nil, "«\(text)»")
+            #expect(categoriaR1(pagoR1(text, isShop: true)) == .sinCategoria, "«\(text)»")
+        }
+    }
+
+    @Test func unAliasConCifraNoEsUnNombre() {
+        #expect(merchantDomain(for: "O2 MADRID", isShop: true) == "o2online.es")
+        #expect(categoriaR1(pagoR1("O2 MADRID", isShop: true)) == .casa)
+        // Sin cifra, una ciudad sola sigue sin bastar.
+        #expect(merchantDomain(for: "RODILLA MADRID", isShop: true) == nil)
+        #expect(merchantDomain(for: "Zara León", isShop: true) == nil)
+    }
+
     // MARK: N-4 con el texto original
 
     @Test func diaConTildeOEnMinusculasEsFechaYEnMayusculasEsElSuper() {

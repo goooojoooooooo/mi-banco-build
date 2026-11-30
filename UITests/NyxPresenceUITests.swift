@@ -144,4 +144,45 @@ final class NyxPresenceUITests: XCTestCase {
             XCTAssertFalse(cLbl.contains("%"), "Elemento del banner expone % con ojo cerrado: \(cLbl)")
         }
     }
+
+    /// Ronda 1 (I-6 de la revisión A y m-8 de la B): baja hasta el final de la pestaña y comprueba que ningún control
+    /// ni texto queda debajo del botón flotante de Nyx.
+    private func assertNothingUnderNyxButtonAtBottom(_ context: String) {
+        let nyx = app.buttons["nyx-button"]
+        XCTAssertTrue(nyx.waitForExistence(timeout: 12), "Falta nyx-button en \(context)")
+        for _ in 0..<14 { app.swipeUp() }
+        Thread.sleep(forTimeInterval: 1.0)
+        let nyxFrame = nyx.frame
+        let tabBar = app.tabBars.firstMatch
+        let tabTop = tabBar.exists && !tabBar.frame.isEmpty ? tabBar.frame.minY : app.windows.firstMatch.frame.maxY
+        var checked = 0
+        for query in [app.buttons, app.switches, app.textFields, app.staticTexts] {
+            for el in query.allElementsBoundByIndex {
+                guard el.exists, el.identifier != "nyx-button" else { continue }
+                let f = el.frame
+                guard !f.isEmpty, f.minY < tabTop - 1, f != nyxFrame else { continue }
+                checked += 1
+                XCTAssertFalse(f.intersects(nyxFrame.insetBy(dx: 2, dy: 2)),
+                               "En \(context), «\(el.label)» (\(el.identifier)) queda debajo de nyx-button: \(f) frente a \(nyxFrame)")
+            }
+        }
+        XCTAssertGreaterThan(checked, 0, "No se comprobó ningún elemento en \(context)")
+    }
+
+    /// Ronda 1 (I-6): al final de Ajustes y de Gasto, el botón de Nyx no tapa ningún control ni texto, también con la
+    /// letra de accesibilidad más grande (AX-XXXL).
+    func testElBotonNuncaTapaUnControlAlFinalDeLaLista() throws {
+        for extra in [[String](), ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]] {
+            launch(extra)
+            let size = extra.isEmpty ? "tamaño normal" : "AX-XXXL"
+            XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button (\(size))")
+            for tabName in ["Ajustes", "Gasto"] {
+                let tab = app.tabBars.buttons[tabName]
+                XCTAssertTrue(tab.waitForExistence(timeout: 6), "Falta la pestaña \(tabName)")
+                tab.tap()
+                assertNothingUnderNyxButtonAtBottom("\(tabName) (\(size))")
+            }
+            app.terminate()
+        }
+    }
 }

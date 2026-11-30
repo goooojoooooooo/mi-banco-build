@@ -66,56 +66,82 @@ final class NyxAccessibilityUITests: XCTestCase {
         XCTAssertFalse(text.contains("%"), "\(context) contiene % con el ojo cerrado: \(text)")
     }
 
-    private func assertNoCurrencyDigits(_ text: String, context: String) {
-        XCTAssertFalse(text.contains("€"), "\(context) contiene € con el ojo cerrado: \(text)")
-        XCTAssertFalse(text.contains("%"), "\(context) contiene % con el ojo cerrado: \(text)")
-        let hasDigitNextToEuro = text.range(of: "[0-9][0-9.,]*\\s*(?:€|euros|%)", options: [.regularExpression, .caseInsensitive]) != nil
-        XCTAssertFalse(hasDigitNextToEuro, "\(context) expone cifras junto a €/% con el ojo cerrado: \(text)")
-    }
-
-    /// N14: con el ojo cerrado, ninguna etiqueta de VoiceOver en el resumen de la mañana, la hoja de Nyx ni el aviso
-    /// lleva cifras ni símbolos de dinero (y ningún elemento `nyx-*` lleva dígito alguno).
-    func testVoiceOverNoLeeCifrasConElOjoCerradoEnNyx() throws {
-        // 1. Resumen de la mañana + hoja de Nyx («Para tener en cuenta», contador y «Lo que he visto») en privado.
-        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "seen-list", "-MiBancoDemoPrivate"])
-        let title = element("nyx-sheet-title")
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "No se abrió la hoja de Nyx en modo privado")
-        XCTAssertEqual(title.label, "Nyx", "El título de la hoja del asistente debe ser Nyx")
-
-        let debugProbeIDs: Set<String> = ["briefing-drawn-line", "briefing-entrance", "nyx-spoken-text", "nyx-engine-probe"]
-        let all = app.descendants(matching: .any)
-        var checkedNyx = 0
-        var checkedBriefing = 0
-        for i in 0..<all.count {
-            let el = all.element(boundBy: i)
-            let id = el.identifier
-            guard !id.isEmpty, !debugProbeIDs.contains(id) else { continue }
-            let label = el.label
-            if id.hasPrefix("nyx-") {
-                checkedNyx += 1
-                if !label.isEmpty {
-                    assertNoDigits(label, context: "Etiqueta \(id)")
-                }
-            } else if id.hasPrefix("briefing-") {
-                checkedBriefing += 1
-                if !label.isEmpty {
-                    assertNoCurrencyDigits(label, context: "Etiqueta \(id)")
+    /// Ronda 1 (I-2 de la revisión B): con el ojo cerrado, NINGÚN dígito en la hoja de Nyx: puesta al día (apertura,
+    /// titular y secciones), tarjeta del foco, «Lo que he visto», tarjeta de respuesta, aviso dentro de la app y el
+    /// valor del botón. Se recorren todas las etiquetas y valores de la hoja, bajando de arriba abajo.
+    /// (Las fichas de preguntas sugeridas son preguntas del dueño, no datos: no entran.)
+    private func sheetTextsWhileScrolling() -> [(id: String, text: String)] {
+        let debugProbeIDs: Set<String> = ["briefing-drawn-line", "briefing-entrance", "nyx-spoken-text", "nyx-engine-probe",
+                                          "nyx-mic-probe"]
+        let scroller = app.scrollViews["briefing-scroll"]
+        XCTAssertTrue(scroller.waitForExistence(timeout: 10), "Falta briefing-scroll")
+        var seen: [String: (id: String, text: String)] = [:]
+        func collect() {
+            let all = scroller.descendants(matching: .any)
+            for i in 0..<all.count {
+                let el = all.element(boundBy: i)
+                let id = el.identifier
+                if debugProbeIDs.contains(id) || id.hasPrefix("assistant-chip") { continue }
+                for text in [el.label, (el.value as? String) ?? ""] where !text.isEmpty {
+                    seen["\(id)|\(text)"] = (id, text)
                 }
             }
         }
-        XCTAssertGreaterThan(checkedNyx, 0, "No se inspeccionó ningún elemento nyx-*")
-        XCTAssertGreaterThan(checkedBriefing, 0, "No se inspeccionó ningún elemento briefing-*")
+        for _ in 0..<3 { scroller.swipeDown() }
+        collect()
+        for _ in 0..<10 {
+            scroller.swipeUp()
+            collect()
+        }
+        return Array(seen.values)
+    }
 
-        // Comprobar también que el botón flotante tras cerrar la hoja no expone dígitos en su valor.
-        app.buttons["briefing-close"].tap()
+    func testVoiceOverNoLeeCifrasConElOjoCerradoEnNyx() throws {
+        // 1. Puesta al día de la mañana con foco («Para tener en cuenta») en privado.
+        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus", "-MiBancoDemoPrivate"])
+        let title = element("nyx-sheet-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "No se abrió la hoja de Nyx en modo privado")
+        XCTAssertEqual(title.label, "Nyx", "El título de la hoja del asistente debe ser Nyx")
+        XCTAssertTrue(element("nyx-focus").waitForExistence(timeout: 8), "Falta la tarjeta del foco")
+        let morning = sheetTextsWhileScrolling()
+        XCTAssertTrue(morning.contains { $0.id.hasPrefix("briefing-") }, "No se inspeccionó la puesta al día")
+        XCTAssertTrue(morning.contains { $0.id.hasPrefix("nyx-") }, "No se inspeccionó ningún elemento de Nyx")
+        for item in morning {
+            assertNoDigits(item.text, context: "Puesta al día \(item.id)")
+        }
+
+        // 2. «Lo que he visto» y una respuesta («¿Cuánto llevo en Mercadona?») en privado.
+        app.terminate()
+        launch(["-MiBancoDemoNyx", "seen-list", "-MiBancoDemoPrivate"])
         let nyxButton = app.buttons["nyx-button"]
-        XCTAssertTrue(nyxButton.waitForExistence(timeout: 10), "Falta nyx-button tras cerrar la hoja")
-        XCTAssertEqual(nyxButton.label, "Nyx")
+        XCTAssertTrue(nyxButton.waitForExistence(timeout: 20), "Falta nyx-button")
         if let val = nyxButton.value as? String, !val.isEmpty {
             assertNoDigits(val, context: "Valor de nyx-button")
         }
+        nyxButton.tap()
+        XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 8), "No se abrió la hoja de Nyx")
+        let field = app.textFields["assistant-question-field"]
+        let scroller = app.scrollViews["briefing-scroll"]
+        for _ in 0..<8 where !(field.exists && field.isHittable) { scroller.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "Falta el campo Pregúntame")
+        field.tap()
+        field.typeText("¿Cuánto llevo en Mercadona?")
+        app.buttons["assistant-send"].tap()
+        let card = element("assistant-answer-card")
+        XCTAssertTrue(card.waitForExistence(timeout: 12), "No llegó la tarjeta de respuesta")
+        let seenAndAnswer = sheetTextsWhileScrolling()
+        XCTAssertTrue(seenAndAnswer.contains { $0.id.hasPrefix("nyx-message-") || $0.id.hasPrefix("nyx-seen") },
+                      "No se inspeccionó «Lo que he visto»")
+        let cardTexts = card.descendants(matching: .any).allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        XCTAssertFalse(cardTexts.isEmpty, "La tarjeta de respuesta no tiene texto")
+        for text in cardTexts {
+            assertNoDigits(text, context: "Tarjeta de respuesta")
+        }
+        for item in seenAndAnswer {
+            assertNoDigits(item.text, context: "Hoja de Nyx \(item.id)")
+        }
 
-        // 2. Aviso de Nyx dentro de la app con el ojo cerrado: cero dígitos en todos sus elementos.
+        // 3. Aviso de Nyx dentro de la app con el ojo cerrado: cero dígitos en todos sus elementos.
         app.terminate()
         launch(["-MiBancoDemoNyx", "banner", "-MiBancoDemoPrivate", "-MiBancoMotionScale", "2"])
         let banner = element("nyx-banner")

@@ -155,4 +155,68 @@ final class NyxAskUITests: XCTestCase {
         for _ in 0..<8 where !fieldAfter.exists { scrollerAfter.swipeUp() }
         XCTAssertTrue(app.buttons["nyx-mic"].waitForExistence(timeout: 6), "Con transcripción disponible falta nyx-mic")
     }
+
+    private func scrollToMic() -> XCUIElement {
+        let mic = app.buttons["nyx-mic"]
+        let scroller = app.scrollViews["briefing-scroll"].exists ? app.scrollViews["briefing-scroll"] : app.scrollViews.firstMatch
+        for _ in 0..<8 where !(mic.exists && mic.isHittable) { scroller.swipeUp() }
+        XCTAssertTrue(mic.waitForExistence(timeout: 8), "Falta nyx-mic")
+        return mic
+    }
+
+    private func probeValue() -> String {
+        (element("nyx-mic-probe").value as? String) ?? ""
+    }
+
+    /// Ronda 1 (C-1): el primer toque del micrófono pide el permiso del sistema (su aviso pone la escena en inactiva).
+    /// La hoja de Nyx NO se cierra, y al aceptar, Nyx escucha con la hoja delante. Usa el permiso de micrófono REAL del
+    /// simulador (`-MiBancoDemoNyxMicPrompt`); el reconocedor es de mentira (nunca toca el audio).
+    func testElPermisoDelMicrofonoNoCierraLaHoja() throws {
+        app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .microphone)
+        app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoNyxMicPrompt", "-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+        app.launch()
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = springboard.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "No apareció el aviso del sistema que pide el micrófono")
+        // Con el aviso delante, la hoja sigue ahí (la escena está inactiva).
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró con el aviso del permiso delante")
+        var tapped = false
+        for name in ["Permitir", "Allow", "OK", "Aceptar"] {
+            let b = alert.buttons[name]
+            if b.exists { b.tap(); tapped = true; break }
+        }
+        if !tapped { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
+
+        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
+                      "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró al pedir el permiso")
+        XCTAssertFalse(probeValue().contains("inactivas=0"),
+                       "La escena no pasó a inactiva con el aviso del permiso: la prueba no cubrió el camino (\(probeValue()))")
+        XCTAssertEqual(mic.label, "Parar de escuchar")
+    }
+
+    /// Ronda 1 (I-1 de la revisión B): con el permiso del micrófono denegado, el botón lo dice, la hoja explica en
+    /// palabras sencillas cómo activarlo en Ajustes del iPhone, y escribir sigue funcionando.
+    func testSinPermisoDelMicrofonoLoExplicaYSePuedeEscribir() throws {
+        launch(["-MiBancoDemoNyxMicDenied", "-MiBancoDemoToday", "2026-11-20"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        XCTAssertEqual(mic.value as? String, "sin permiso", "El micrófono no enseña que falta el permiso")
+        let explanation = element("nyx-mic-denied")
+        XCTAssertTrue(explanation.waitForExistence(timeout: 6), "Falta la explicación del permiso denegado")
+        XCTAssertTrue(explanation.label.contains("Ajustes"), "La explicación no dice dónde activarlo: \(explanation.label)")
+        XCTAssertTrue(app.buttons["nyx-mic-settings"].exists, "Falta el botón para abrir Ajustes")
+        mic.tap()
+        XCTAssertTrue(element("nyx-sheet-title").exists, "Tocar el micrófono sin permiso cerró la hoja")
+        XCTAssertTrue(probeValue().contains("escuchando=0"), "Sin permiso no debe escuchar: \(probeValue())")
+
+        ask("¿Cuánto llevo en Mercadona?")
+        XCTAssertTrue(waitUntil(10) { self.answerCardText().localizedCaseInsensitiveContains("Mercadona") },
+                      "Sin permiso de micrófono, escribir dejó de funcionar: \(answerCardText())")
+    }
 }

@@ -49,7 +49,7 @@ private func ob(_ situation: NyxSituation, _ subject: String, _ priority: NyxPri
         ]
         for text in samples {
             let out = nyxWithoutDigits(text)
-            #expect(!out.contains(where: \.isNumber), "Quedan cifras en «\(out)»")
+            #expect(!out.contains(where: { $0.isNumber }), "Quedan cifras en «\(out)»")
             #expect(nyxWithoutDigits(out) == out)
         }
         #expect(nyxWithoutDigits("Nada nuevo desde ayer.") == "Nada nuevo desde ayer.")
@@ -63,9 +63,9 @@ private func ob(_ situation: NyxSituation, _ subject: String, _ priority: NyxPri
         for choice in [nil, 1, 2, 3] {
             let u = nyxDailyUpdate(input: input, candidates: [], focusChoice: nil, openingChoice: choice,
                                    seenSinceLastLook: 3, privateMode: true, calendar: cal)
-            #expect(!u.opening.contains(where: \.isNumber), "Apertura con cifras: \(u.opening)")
+            #expect(!u.opening.contains(where: { $0.isNumber }), "Apertura con cifras: \(u.opening)")
             let spoken = nyxSpokenUpdate(u, input: input, privateMode: true, calendar: cal)
-            #expect(!spoken.text.contains(where: \.isNumber), "Voz con cifras: \(spoken.text)")
+            #expect(!spoken.text.contains(where: { $0.isNumber }), "Voz con cifras: \(spoken.text)")
         }
     }
 

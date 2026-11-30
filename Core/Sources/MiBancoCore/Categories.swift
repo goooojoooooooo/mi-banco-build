@@ -56,7 +56,9 @@ private let keywordRules: [KeywordRule] = {
                          // Tiendas de comida del barrio (la pastelería y la confitería, como la panadería: se compra para casa).
                          "ultramarinos", "verduleria", "charcuteria", "pescaderia", "horno", "colmado", "tienda de barrio",
                          "minimarket", "mini market", "minimercado", "hipermercado", "polleria", "pasteleria", "confiteria",
-                         "frutas"]),
+                         "frutas",
+                         // «MARKET LAVENIDA», «SUPERMARKET LOS ANGELES»: palabra entera, como «mercado» («Marketing» no).
+                         "market", "supermarket"]),
         (.comerFuera, ["bar", "restaurante", "cafe", "cafeteria", "pizzeria", "burger", "kebab", "taberna", "cerveceria",
                        "just eat", "uber eats", "deliveroo",
                        // Hostelería de barrio (la heladería, la churrería y la chocolatería: se toma allí).
@@ -81,6 +83,8 @@ private let keywordRules: [KeywordRule] = {
                     "todo a cien", "ferreteria", "papeleria", "libreria", "estanco", "tabacos", "drogueria", "perfumeria",
                     "zapateria", "calzados", "merceria", "jugueteria", "floristeria", "electronica", "moda", "modas",
                     "boutique", "joyeria", "relojeria", "regalos",
+                    // Tiendas de cartas coleccionables («MAGIC TCG»; pegado al nombre, ver `gluedKeywordSuffixes`).
+                    "tcg",
                     // Tiendas físicas de Apple: sin entrada propia en el directorio (no hay dominio propio que dar).
                     "apple store", "apple retail"]),
     ]
@@ -100,6 +104,8 @@ private let chainLineLists: [(SpendingCategory, [String])] = [
                    "estacion de servicio alcampo", "estacion servicio alcampo", "alcampo combustible"]),
     // «Repsol Comercializadora de Electricidad y Gas»: la luz y el gas de casa, no la gasolinera («REPSOL ESTACION …»).
     (.casa, ["repsol luz", "repsol electricidad", "repsol gas", "repsol comercializadora"]),
+    // «WL *STEAM PURCHASE»: una compra en la tienda de Steam (un juego), no una suscripción.
+    (.compras, ["steam purchase"]),
 ]
 
 private let chainLineRules: [KeywordRule] = makeKeywordRules(chainLineLists)
@@ -131,11 +137,20 @@ private func containsRun(_ tokens: [String], _ words: [String]) -> Bool {
     return false
 }
 
+/// Finales de palabra que bastan aunque vayan pegados al nombre de la tienda («SUMUP *BOBAKTCG»): «tcg» (juego de cartas
+/// coleccionables). Ninguna palabra española o inglesa acaba así.
+private let gluedKeywordSuffixes: [(suffix: String, category: SpendingCategory)] = [("tcg", .compras)]
+
 /// Categoría por palabras enteras del nombre limpio del comercio ("Bar Manolo" -> comer fuera); nil si ninguna casa.
 public func keywordCategory(for merchant: String) -> SpendingCategory? {
     let tokens = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     guard !tokens.isEmpty else { return nil }
-    return keywordRules.first { containsRun(tokens, $0.words) }?.category
+    if let byWord = keywordRules.first(where: { containsRun(tokens, $0.words) })?.category { return byWord }
+    for glued in gluedKeywordSuffixes
+    where tokens.contains(where: { $0.count > glued.suffix.count && $0.hasSuffix(glued.suffix) }) {
+        return glued.category
+    }
+    return nil
 }
 
 /// Las categorías de CONCEPTOS y facturas: en un pago a una persona, su palabra manda («TRANSFERENCIA ALQUILER» es la
@@ -158,7 +173,8 @@ func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
 }
 
 /// Categoría de un pago; nil para los ingresos. Orden: la del movimiento, la recordada del comercio, las suscripciones
-/// reconocidas (entrada de suscripción del directorio, o cobro recurrente salvo que case una cadena del directorio que no es suscripción), el MCC (ISO 18245), el resto del directorio (sobre el nombre limpio) y, después:
+/// reconocidas (entrada de suscripción del directorio, o cobro recurrente salvo que case una cadena del directorio que no es suscripción), el MCC (ISO 18245), el resto del directorio (sobre el nombre limpio; sin señal de tienda, una
+/// cadena de alias corto solo con número de tienda, ciudad o centro comercial detrás) y, después:
 /// - en un pago a una persona (solo con prueba, ver `isPersonPayment`): la palabra de concepto o factura si la hay
 ///   («TRANSFERENCIA ALQUILER» -> casa) y si no, Personas. Las palabras de un local no cuentan: «Bizum a Juan Horno»
 ///   es un amigo, no una panadería;
@@ -177,7 +193,7 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
     // Basic-Fit): esa entrada del directorio se impone.
     var directoryHit: SpendingCategory?
     if !key.isEmpty {
-        if let domain = merchantDomain(for: merchant, isShop: movement.isShop) {
+        if let domain = merchantDomain(for: merchant, isShop: movement.isShop) ?? shopContextDomain(of: movement, merchant: merchant) {
             // La línea de negocio de la cadena (su gasolinera, su luz) manda sobre la categoría de la cadena.
             directoryHit = chainLineCategory(for: merchant) ?? directoryCategory(forDomain: domain)
             if directoryHit == .suscripciones { return .suscripciones }
@@ -192,6 +208,15 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
     }
     if !key.isEmpty, let byWord = keywordCategory(for: merchant) { return byWord }
     return .sinCategoria
+}
+
+/// La cadena de alias corto de un movimiento sin señal de tienda, sin MCC y sin señal de persona, si el texto trae lo de
+/// una tienda detrás («GAME 135 MADRID PLENILUNIO», «MP**DIA 18145»): ver `shopContextDomain(for:)`. Las filas del
+/// banco guardan `isShop` del día en que llegaron, así que una fila antigua puede tenerlo falso.
+private func shopContextDomain(of movement: Movement, merchant: String) -> String? {
+    guard !movement.isShop, cleanMCC(movement.merchantCategoryCode) == nil,
+          let domain = shopContextDomain(for: merchant), !isPersonPayment(movement) else { return nil }
+    return domain
 }
 
 /// Palabras de un pago A UNA PERSONA: Bizum, transferencia (y la abreviatura «transf» de los extractos), «enviado/a».

@@ -140,7 +140,11 @@ final class NyxListener {
                 allowed = await backend.requestMicrophone()
             }
             if allowed && backend.speechPermission != .granted {
-                allowed = backend.speechPermission == .undetermined ? await backend.requestSpeech() : false
+                if backend.speechPermission == .undetermined {
+                    allowed = await backend.requestSpeech()
+                } else {
+                    allowed = false
+                }
             }
             NyxPermissionPrompt.end()
             guard allowed else {

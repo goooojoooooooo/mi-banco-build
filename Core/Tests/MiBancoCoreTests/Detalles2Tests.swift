@@ -118,7 +118,6 @@ private func categoriaD2(_ movement: Movement) -> SpendingCategory? {
             ("ZARA ES 1234 MADRID", "zara.com"),
             ("Zara Home", "zara.com"),
             ("Zara Gran Via 2", "zara.com"),
-            ("TIGER LA VAGUADA", "flyingtiger.com"),
             ("MANGO PARQUESUR", "mango.com"),
             ("JYSK DBL IBERIA SLU VALENCIA", "jysk.es"),
             ("IKEA IBERICA SA SAN SEBASTIAN DE LOS REYES", "ikea.com"),
@@ -128,6 +127,9 @@ private func categoriaD2(_ movement: Movement) -> SpendingCategory? {
             #expect(merchantDomain(for: text, isShop: true) == domain, "«\(text)»")
         }
         #expect(categoriaD2(pagoD2("ZARA 3521 MADRID", isShop: true)) == .compras)
+        // «TIGER LA VAGUADA»: el directorio no la casa por el «la» (como antes); la categoría sale de la cadena con su
+        // centro comercial detrás.
+        #expect(categoriaD2(pagoD2("TIGER LA VAGUADA", isShop: true)) == .compras)
     }
 
     @Test func elBancoNoHaceTiendaAUnaPersonaConNombreDeMarca() {

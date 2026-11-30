@@ -140,6 +140,6 @@ private func moved(_ l: Ledger, now: Date) -> Int? {
         #expect(l.saveSavings(balanceCents: shown, annualRateBasisPoints: 200, now: nov(11, 0, 1), shownCents: shown) == false)
         #expect(l.state.savings?.baselineAt == nov(10, 10))
         // Otro importe sí es una base nueva.
-        #expect(l.saveSavings(balanceCents: shown + 1, annualRateBasisPoints: 200, now: nov(11, 0, 1), shownCents: shown))
+        #expect(l.saveSavings(balanceCents: shown + 1, annualRateBasisPoints: 200, now: nov(11, 0, 1), shownCents: shown) == true)
     }
 }

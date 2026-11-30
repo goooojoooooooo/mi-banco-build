@@ -34,7 +34,9 @@ struct NyxPresenceButton: View {
     static let bottomOffset: CGFloat = 84
     /// Ronda 1 (I-6): lo que el botón ocupa por encima de la zona segura de abajo (su alto, más aire), que las listas
     /// dejan libre al final para que ningún control quede debajo del círculo.
-    static let contentFootprint: CGFloat = 68
+    /// Con la barra de pestañas encogida (iOS 26) la zona segura de abajo casi desaparece, así que el hueco cubre el
+    /// botón entero (84 + 52 pt) más aire.
+    static let contentFootprint: CGFloat = 140
 
     @Environment(\.motion) private var motion
     @State private var pulseTrigger = 0

@@ -74,9 +74,10 @@ final class NyxAccessibilityUITests: XCTestCase {
         let debugProbeIDs: Set<String> = ["briefing-drawn-line", "briefing-entrance", "nyx-spoken-text", "nyx-engine-probe",
                                           "nyx-mic-probe"]
         // La lista de la hoja se busca de nuevo en cada paso (SwiftUI puede rehacerla al llegar el resumen).
+        // Siempre la de la hoja (la que lleva el título «Nyx»), nunca una lista de la pestaña de detrás.
         func scroller() -> XCUIElement {
             let named = app.scrollViews["briefing-scroll"]
-            return named.exists ? named : app.scrollViews.firstMatch
+            return named.exists ? named : app.scrollViews.containing(.any, identifier: "nyx-sheet-title").firstMatch
         }
         XCTAssertTrue(scroller().waitForExistence(timeout: 10), "Falta la lista de la hoja de Nyx")
         var seen: [String: (id: String, text: String)] = [:]

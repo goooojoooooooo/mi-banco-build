@@ -30,6 +30,20 @@ struct MiBancoApp: App {
     }
 }
 
+/// Tirones ronda 1: la carcasa cambia varias veces al desbloquear (fin del fundido, fin del vuelo de la marca) y cada cambio
+/// volvía a evaluar `RootView` entero (sus dos cierres no se pueden comparar), con todo Inicio. Se compara solo lo que
+/// recibe: los modelos (el mismo objeto) y los valores. Los cierres siempre hacen lo mismo (`shell.apply` sobre el mismo
+/// estado), así que un cierre de antes vale igual.
+extension RootView: Equatable {
+    nonisolated static func == (a: RootView, b: RootView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.portfolio === b.portfolio && a.accountBook === b.accountBook
+                && a.briefing === b.briefing && a.speaker === b.speaker
+                && a.isLocked == b.isLocked && a.revealToken == b.revealToken && a.bannerID == b.bannerID
+        }
+    }
+}
+
 private struct AppShellView: View {
     @State private var model = LedgerModel()
     @State private var portfolio = PortfolioModel()
@@ -160,14 +174,22 @@ private struct AppShellView: View {
                          bannerID: coverScene == .active ? shell.shownBanner : nil,
                          requestBanner: { shell.apply(.bannerRequested) },
                          dismissBanner: { shell.apply(.bannerDismissed(id: $0)) })
+                    // Tirones ronda 1: Inicio solo se vuelve a evaluar si cambia lo que recibe (no con cada cambio de la carcasa:
+                    // fin del fundido, fin del vuelo de la marca). Ver `RootView: Equatable`.
+                    .equatable()
                     // VoiceOver no lee Inicio con el bloqueo delante, ni bajo el negro del arranque, ni bajo la tapa.
                     .accessibilityHidden(shell.hidesHomeFromVoiceOver || layers.contains(.cover))
-                    // Ni con el bloqueo delante ni mientras el bloqueo, ya desbloqueado, se funde: un toque tardío sobre
-                    // «Desbloquear» caería en la barra de pestañas que hay justo debajo.
-                    .allowsHitTesting(shell.homeTakesTouches)
-                    // Con solo fundidos, mientras el bloqueo se funde con su marca, la ranura de la barra no dibuja la
-                    // suya (nunca dos marcas): lo decide `ShellState.hidesBrandSlot`, en esta misma actualización.
-                    .environment(\.brandSlotHiddenByLock, shell.hidesBrandSlot)
+                // Tirones ronda 1: los toques a Inicio (ni con el bloqueo delante ni mientras se funde: un toque tardío
+                // sobre «Desbloquear» caería en la barra de pestañas de debajo) los corta una capa transparente ENCIMA de
+                // Inicio, no un `allowsHitTesting` en su raíz: cambiarlo al acabar el fundido volvía a recorrer todo
+                // Inicio. Va bajo el bloqueo y por encima de Inicio y de su barra de pestañas.
+                if !shell.homeTakesTouches {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                        .zIndex(ShellState.zIndex(of: .home) + 0.5)
+                }
                 // El estilo de movimiento de ahora (solo fundidos o piezas) se lo cuenta a la carcasa una vista que ya
                 // vive dentro de `motionEnvironment()`: lee lo mismo que leen el bloqueo y el arranque.
                 MotionStyleReporter { fadesOnly in shell.apply(.motionStyle(fadesOnly: fadesOnly)) }
@@ -276,7 +298,9 @@ private struct AppShellView: View {
                 let unlocked = !shell.showsLock
                 Task { await BankSync.shared.linkDidChange(bank, isUnlocked: unlocked) }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { previous, phase in
+                // Tirones ronda 1 (I1): al salir de segundo plano el libro se empieza a releer ya, aparte, antes de Face ID.
+                if previous == .background, phase == .inactive { model.sceneWillEnterForeground() }
                 // Conexión bancaria (tarea 9): el conector decide con su propio estado; el bloqueo no interviene.
                 BankConnector.shared.sceneDidChange(to: phase)
                 // El bloqueo al ir a segundo plano, el corte del arranque fuera de primer plano y el vuelo de la marca
@@ -375,6 +399,10 @@ private struct AppShellView: View {
             }
             // La marca de la barra de Inicio se esconde mientras vuela la del arranque (`LaunchAnchor.flying`, que ponen
             // y quitan las propias capas que vuelan). Respaldo: sin ninguna de esas capas, nunca se queda escondida.
+            // Con solo fundidos, mientras el bloqueo se funde con su marca, la ranura de la barra no dibuja la suya (nunca
+            // dos marcas): lo decide `ShellState.hidesBrandSlot` y lo lleva `LaunchAnchor`, que solo lee la ranura (antes
+            // iba como entorno en la raíz de Inicio y su cambio la recorría entera).
+            .onChange(of: shell.hidesBrandSlot, initial: true) { _, hidden in launchAnchor.slotHiddenByLock = hidden }
             .onChange(of: layers.contains(.launch) || layers.contains(.exit)) { _, flying in
                 if !flying {
                     launchAnchor.flying = nil

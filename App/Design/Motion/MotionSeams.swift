@@ -18,6 +18,9 @@ import MiBancoCore
     /// volando al desbloquear. No se borra al quitarse el bloqueo: se lee justo después, en una acción, nunca en un
     /// `body` (por eso no es observado).
     @ObservationIgnored var lockMarkFrame: CGRect?
+    /// El bloqueo se está fundiendo con su marca y nada vuela: la ranura de la marca de Inicio no se dibuja hasta que se
+    /// haya ido (`ShellState.hidesBrandSlot`). Observado: solo lo lee la ranura.
+    var slotHiddenByLock = false
 
     /// Qué parte de la marca de la barra lleva ahora mismo la que vuela (y por tanto la ranura NO dibuja): así nunca
     /// hay dos marcas a la vista. Lo ponen y lo quitan las capas que vuelan (`LaunchSequence`, `LaunchExit`); la
@@ -103,9 +106,6 @@ extension EnvironmentValues {
     @Entry var cardFlight: CardFlight? = nil
     @Entry var tabEntrance = TabEntrance()
     @Entry var detailAmountFrames: DetailAmountFrames? = nil
-    /// El bloqueo se está fundiendo con su marca y nada vuela (Sutil, Reducir movimiento): la ranura de la marca de la
-    /// barra de Inicio no se dibuja hasta que el bloqueo se haya ido (`ShellState.hidesBrandSlot`).
-    @Entry var brandSlotHiddenByLock = false
     /// La hoja única de `RootView` está abierta (tapa la pestaña de debajo): p. ej. una barra de presupuesto tapada por
     /// la hoja de un movimiento no avisa (Gasto lo lee).
     @Entry var singleSheetOpen = false
@@ -166,11 +166,10 @@ private struct LaunchBrandSlot: ViewModifier {
     let markSide: CGFloat
     let gap: CGFloat
     @Environment(\.launchAnchor) private var anchor
-    @Environment(\.brandSlotHiddenByLock) private var hiddenByLock
 
     /// Cuánto de la ranura, desde la izquierda, deja de dibujarse: nada, la marca, o todo.
     private var hiddenLeading: CGFloat {
-        if hiddenByLock { return CGFloat.infinity }
+        if anchor?.slotHiddenByLock == true { return CGFloat.infinity }
         return switch anchor?.flying {
         case nil: 0
         case .mark: markSide + gap / 2

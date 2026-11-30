@@ -10,9 +10,9 @@ public enum TestNotice {
 
 /// El identificador de la petición del aviso de un movimiento: el del movimiento o, para la prueba, siempre el mismo.
 public func movementNotificationIdentifier(movementID: UUID, isTest: Bool) -> String {
-    movementID.uuidString
+    isTest ? TestNotice.identifier : movementID.uuidString
 }
 
 /// La Live Activity se actualiza sin alerta propia: el aviso local ya suena y queda en la lista. Con alerta, el mismo
 /// texto podía salir dos veces.
-public let liveActivityPlaysAlert = true
+public let liveActivityPlaysAlert = false

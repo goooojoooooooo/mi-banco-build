@@ -21,8 +21,9 @@ enum AlertPoster {
     /// `balances`: saldo de cada banco con saldo, DESPUÉS del movimiento. `previousBalance`: saldo de este banco antes.
     /// `estimated`: el saldo de este banco es una estimación; el cuerpo dice "Te quedan unos".
     /// `merchantMonth`: compras y gasto de este mes en ese comercio (con este pago). `todaySpentCents`: gastado hoy.
+    /// `isTest`: el aviso de «Probar aviso», siempre con el mismo identificador (uno nuevo sustituye al anterior).
     static func post(movement m: Movement, balance: Int?, estimated: Bool, balances: [String: Int], previousBalance: Int?,
-                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil) async {
+                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil, isTest: Bool = false) async {
         // Ojo cerrado al componerlo: ni importe ni saldo en el texto plegado ni en `userInfo` (SEC-06).
         let hidden = eyeClosed
         let text = alertText(for: m, balance: balance, estimated: estimated, hidden: hidden)
@@ -45,7 +46,12 @@ enum AlertPoster {
             routeValue: AlertRoute.Keys.movementRoute,
             movementIDKey: AlertRoute.Keys.movementID
         )
-        await add(content, id: m.id.uuidString)
+        let id = movementNotificationIdentifier(movementID: m.id, isTest: isTest)
+        if isTest {
+            // El de la prueba anterior se quita de la lista antes de poner el nuevo: nunca dos iguales.
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        }
+        await add(content, id: id)
     }
 
     /// Retira del Centro de Notificaciones los avisos ya entregados que pueden llevar cifras (`MOVEMENT` e `INSIGHT`),

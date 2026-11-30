@@ -45,7 +45,39 @@ extension Ledger {
     /// Todo lo que hace «Pasar aviso a Onyx» con el libro: lee el texto (con el banco fijado, si lo hay), lo apunta y
     /// deja en el registro cuándo llegó y qué se hizo. Un texto vacío solo queda en el registro.
     public mutating func passQuickNotice(_ raw: String?, bank: BankID?, now: Date) -> QuickNoticePass {
-        QuickNoticePass(input: nil, outcome: nil, result: .empty)
+        let pass: QuickNoticePass
+        let key: String
+        switch quickNoticeDecision(raw, bank: bank) {
+        case .empty:
+            pass = QuickNoticePass(input: nil, outcome: nil, result: .empty)
+            key = quickNoticeLogKey(bank)
+        case .ignoredWithoutBank:
+            pass = QuickNoticePass(input: nil, outcome: nil, result: .ignored)
+            key = quickNoticeLogKey(nil)
+        case .input(let input):
+            let outcome = ingest(input, now: now)
+            switch input {
+            case .notification(let b, _, _, _):
+                key = quickNoticeLogKey(b)
+                pass = QuickNoticePass(input: input, outcome: outcome, result: Self.quickNoticeResult(outcome))
+            case .unattributedNotice, .wallet:
+                key = quickNoticeLogKey(nil)
+                pass = QuickNoticePass(input: input, outcome: outcome, result: .unidentified)
+            }
+        }
+        var log = state.quickNoticeLog ?? [:]
+        log[key] = QuickNoticeSighting(date: now, result: pass.result)
+        state.quickNoticeLog = log
+        return pass
+    }
+
+    private static func quickNoticeResult(_ outcome: IngestOutcome) -> QuickNoticeResult {
+        switch outcome {
+        case .stored, .merged: .recorded
+        case .duplicate: .alreadyRecorded
+        case .ignored: .ignored
+        case .unread: .unread
+        }
     }
 }
 
@@ -58,10 +90,29 @@ public struct QuickNoticeLogRow: Equatable, Sendable, Identifiable {
 
 /// Lo que se dice de cada resultado, en minúscula (va detrás de la hora).
 public func quickNoticeResultText(_ result: QuickNoticeResult) -> String {
-    ""
+    switch result {
+    case .recorded: "apuntado"
+    case .alreadyRecorded: "apuntado (ya lo tenía)"
+    case .ignored: "ignorado: no era un movimiento"
+    case .unread: "sin entender: guardado para revisarlo"
+    case .unidentified: "sin identificar"
+    case .empty: "vacío"
+    }
 }
 
 /// Las cuatro líneas de «Últimos avisos»: Revolut, imagin, Trade Republic y «Sin identificar».
 public func quickNoticeLogRows(_ state: LedgerState, calendar: Calendar = .current) -> [QuickNoticeLogRow] {
-    []
+    let lines: [(BankID?, String)] = [(.rev, BankID.rev.displayName), (.ima, BankID.ima.displayName),
+                                       (.tr, BankID.tr.displayName), (nil, "Sin identificar")]
+    return lines.map { bank, title in
+        let key = quickNoticeLogKey(bank)
+        guard let seen = state.quickNoticeLog?[key] else {
+            return QuickNoticeLogRow(id: key, title: title, detail: "Aún no ha llegado ningún aviso")
+        }
+        let time = calendar.dateComponents([.hour, .minute], from: seen.date)
+        func two(_ n: Int?) -> String { let v = n ?? 0; return v < 10 ? "0\(v)" : "\(v)" }
+        let when = "\(guideShortDate(seen.date, calendar: calendar)), \(two(time.hour)):\(two(time.minute))"
+        return QuickNoticeLogRow(id: key, title: title,
+                                 detail: "Último aviso: \(when) · \(quickNoticeResultText(seen.result))")
+    }
 }

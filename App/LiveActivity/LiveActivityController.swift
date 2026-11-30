@@ -67,11 +67,16 @@ enum LiveActivityController {
         let current = live
         if let first = current.first {
             refreshed()
-            let alert = AlertConfiguration(
-                title: LocalizedStringResource(stringLiteral: text.title),
-                body: LocalizedStringResource(stringLiteral: text.body),
-                sound: .default)
-            await first.update(content, alertConfiguration: alert)
+            if liveActivityPlaysAlert {
+                let alert = AlertConfiguration(
+                    title: LocalizedStringResource(stringLiteral: text.title),
+                    body: LocalizedStringResource(stringLiteral: text.body),
+                    sound: .default)
+                await first.update(content, alertConfiguration: alert)
+            } else {
+                // Sin alerta propia: el aviso local ya sonó y queda en la lista (con alerta salía dos veces).
+                await first.update(content)
+            }
             lastShown.record(activityID: first.id, merchant: movement.merchant, amountCents: movement.amountCents)
             for extra in current.dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
             // N-4: si el ojo cambió mientras se actualizaba, queda con el de ahora.
@@ -137,6 +142,11 @@ enum LiveActivityController {
             }
         }
     }
+
+    #if DEBUG
+    /// Si hay una Live Activity en pantalla (para la sonda del aviso de prueba).
+    static var isShowing: Bool { !live.isEmpty }
+    #endif
 
     /// I-2: el ojo de la app ahora mismo (el mismo que usan los avisos). Interno solo para la sonda DEBUG.
     static var eyeClosed: Bool { AlertPoster.eyeClosed }

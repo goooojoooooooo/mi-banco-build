@@ -785,6 +785,13 @@ struct AlertsGuideView: View {
             Section {
                 AlertsGuideRows(model: model)
             }
+            Section {
+                QuickNoticeLogList(model: model)
+            } header: {
+                SettingsHeader("Últimos avisos")
+            } footer: {
+                SettingsFooter("Cuándo llegó el último aviso de cada banco y qué hizo \(AppIdentity.displayName) con él. Sirve para saber si la automatización funciona.")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.canvas.ignoresSafeArea())

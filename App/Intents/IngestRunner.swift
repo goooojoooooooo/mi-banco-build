@@ -13,26 +13,48 @@ enum IngestRunner {
         var balances: [String: Int]
         /// El libro ya guardado: reglas de avisos, silenciados y lo que calculan los avisos extra.
         var state: LedgerState
+        /// El banco de lo que se apuntó (nil: sin banco, o no se apuntó nada).
+        var bank: BankID?
     }
 
     /// Si el almacén falla, lanza el error para que Atajos lo muestre.
     static func run(_ input: IngestInput) async throws {
-        let bank: BankID?
-        switch input {
-        case .notification(let b, _, _, _), .wallet(let b, _, _): bank = b
-        case .unattributedNotice: bank = nil
+        try await run { ledger, now in (input, ledger.ingest(input, now: now)) }
+    }
+
+    /// «Pasar aviso a Onyx»: lo que pase Atajos (o nada) y el banco elegido en «Banco» (nil = detectar). Además de
+    /// apuntarlo, deja en «Últimos avisos» cuándo llegó y qué se hizo (también si llegó vacío o sin banco).
+    static func runQuickNotice(_ raw: String?, bank pinned: BankID?) async throws {
+        try await run { ledger, now in
+            let pass = ledger.passQuickNotice(raw, bank: pinned, now: now)
+            return (pass.input, pass.outcome ?? .ignored)
         }
+    }
+
+    private static func bank(of input: IngestInput?) -> BankID? {
+        switch input {
+        case .notification(let b, _, _, _)?, .wallet(let b, _, _)?: b
+        case .unattributedNotice?, nil: nil
+        }
+    }
+
+    /// `apply` apunta en el libro y devuelve lo que apuntó (para saber de qué banco era) y cómo salió.
+    private static func run(_ apply: (inout Ledger, Date) -> (IngestInput?, IngestOutcome)) async throws {
         let snap = try SharedStore.make().update { ledger -> Snapshot in
-            let before = bank.flatMap { ledger.balance($0) }
+            var beforeAll: [BankID: (cents: Int, estimated: Bool)] = [:]
+            for b in BankID.allCases { beforeAll[b] = ledger.balance(b) }
             let now = Date()
-            let outcome = ledger.ingest(input, now: now)
+            let (input, outcome) = apply(&ledger, now)
+            let bank = Self.bank(of: input)
+            let before = bank.flatMap { beforeAll[$0] }
             let after = bank.flatMap { ledger.balance($0) }
             var balances: [String: Int] = [:]
             for b in BankID.allCases { if let c = ledger.balance(b)?.cents { balances[b.rawValue] = c } }
             return Snapshot(outcome: outcome, before: before?.cents, beforeEstimated: before?.estimated ?? false,
                             after: after?.cents, afterEstimated: after?.estimated ?? false,
-                            total: ledger.total(now: now), balances: balances, state: ledger.state)
+                            total: ledger.total(now: now), balances: balances, state: ledger.state, bank: bank)
         }
+        let bank = snap.bank
         // Si la app está abierta, Home se recarga con esto.
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
         switch snap.outcome {

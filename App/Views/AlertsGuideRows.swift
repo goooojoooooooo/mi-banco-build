@@ -11,6 +11,12 @@ struct AlertsGuideRows: View {
     @State private var testState: TestState = .idle
     /// El icono del botón pasa a ✓ un momento y vuelve al avión: el botón se puede usar otra vez.
     @State private var showsCheck = false
+    #if DEBUG
+    /// Sonda de las pruebas de toque: los avisos de prueba distintos que quedarían en la lista (identificadores
+    /// distintos más las alertas propias de la Live Activity, si las hubiera). Debe ser 1 aunque se pruebe varias veces.
+    @State private var testNoticeIDs: Set<String> = []
+    @State private var liveActivityAlerts = 0
+    #endif
 
     private enum TestState: Equatable { case idle, sending, sent, denied }
 
@@ -55,6 +61,18 @@ struct AlertsGuideRows: View {
                 .disabled(testState == .sending)
                 .accessibilityLabel(testState == .sending ? "Enviando aviso de prueba" : "Probar aviso")
                 .padding(.vertical, Theme.Space.tight)
+                #if DEBUG
+                .background(alignment: .topLeading) {
+                    if DemoMode.exposesTestNoticeProbe {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .accessibilityElement()
+                            .accessibilityIdentifier("test-notice-probe")
+                            .accessibilityValue("\(testNoticeIDs.count + liveActivityAlerts)")
+                            .allowsHitTesting(false)
+                    }
+                }
+                #endif
             }
             .listRowBackground(Theme.grouped)
 
@@ -121,8 +139,18 @@ struct AlertsGuideRows: View {
         let estimated = snapshot.balances[.rev]?.estimated ?? false
         // Un céntimo más antes del "pago" de prueba: así la vista ampliada anima el río de verdad.
         await AlertPoster.post(movement: movement, balance: current, estimated: estimated,
-                               balances: balances, previousBalance: current.map { $0 + 1 })
+                               balances: balances, previousBalance: current.map { $0 + 1 }, isTest: true)
+        #if DEBUG
+        testNoticeIDs.insert(movementNotificationIdentifier(movementID: movement.id, isTest: true))
+        #endif
+        #if DEBUG
+        // Una actividad que ya estaba en pantalla se actualiza; si la actualización sonara, sería un segundo aviso.
+        let wasLive = LiveActivityController.isShowing
+        #endif
         let shown = await LiveActivityController.show(movement: movement, balance: current, estimated: estimated, total: snapshot.total)
+        #if DEBUG
+        if shown, wasLive, liveActivityPlaysAlert { liveActivityAlerts += 1 }
+        #endif
         testState = .sent
         showsCheck = true
         Task {
@@ -135,7 +163,7 @@ struct AlertsGuideRows: View {
         await LiveActivityController.endTest(merchant: Self.testMerchant, amountCents: Self.testAmountCents)
     }
 
-    private static let testMerchant = "Prueba"
-    private static let testAmountCents = -1
+    private static let testMerchant = TestNotice.merchant
+    private static let testAmountCents = TestNotice.amountCents
     private static let testActivityLifetime: Duration = .seconds(20)
 }

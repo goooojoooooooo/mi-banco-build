@@ -194,10 +194,52 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil
     }
 
+    // «Lucía Prados te ha enviado dinero» (el aviso real de Revolut, en cualquier línea y orden): quien envía es una
+    // persona y es la contraparte del ingreso.
+    var fromPerson = false
+    if kind == .income, let sender = senderName(in: lines, amountLine: pay.index, amountRange: pay.range) {
+        merchant = sender
+        isShop = false
+        fromPerson = true
+    }
+
     // Pagar CON Bizum o transferencia EN un comercio («… con Bizum en Bar Pepe») no es pagar a una persona.
     let paidAtShop = hit.map { $0.0 == " en " || $0.0 == " at " } ?? false
-    let personPayment = kind == .payment && isTransfer && !paidAtShop && !mentionsOwnAccount(merchant)
+    let personPayment = (kind == .payment && isTransfer && !paidAtShop && !mentionsOwnAccount(merchant)) || fromPerson
     return .movement(ParsedMovement(kind: kind, amountCents: pay.cents, merchant: merchant, reportedBalanceCents: balance,
                                     merchantIsShop: isShop, personPayment: personPayment,
                                     isPending: words.contains { $0 == "pendiente" || $0 == "pending" }))
+}
+
+/// Frases con las que un aviso dice que alguien te ha mandado dinero («Lucía Prados te ha enviado dinero»).
+private let senderPhrases = ["te ha enviado", "te ha mandado", "te ha transferido", "te ha hecho un bizum"]
+
+/// Nombres de las apps que pueden ir delante del texto (si iOS los añade): no son parte del nombre de quien envía.
+private let appNamePrefixes = ["trade republic", "traderepublic", "imaginbank", "imagin", "revolut"]
+
+private let senderTrim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".,:;·-—–|•"))
+
+/// Quien envía el dinero: lo que va delante de «te ha enviado» en su línea (si el importe va antes en esa misma línea,
+/// lo que hay entre el importe y la frase), sin el nombre de la app ni signos sueltos. nil si no lo dice.
+private func senderName(in lines: [String], amountLine: Int, amountRange: Range<String.Index>) -> String? {
+    for (index, line) in lines.enumerated() {
+        let found = senderPhrases.lazy
+            .compactMap { line.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) }
+            .first
+        guard let phrase = found else { continue }
+        var start = line.startIndex
+        if index == amountLine, amountRange.upperBound <= phrase.lowerBound { start = amountRange.upperBound }
+        var name = line[start..<phrase.lowerBound].trimmingCharacters(in: senderTrim)
+        let folded = fold(name)
+        for app in appNamePrefixes where folded.hasPrefix(app) {
+            let rest = name.dropFirst(app.count)
+            // Solo una palabra entera: «Revolution Bar» no empieza por la app.
+            guard rest.first.map({ !$0.isLetter && !$0.isNumber }) ?? true else { continue }
+            name = rest.trimmingCharacters(in: senderTrim)
+            break
+        }
+        guard !name.isEmpty, firstAmount(in: name) == nil else { continue }
+        return name
+    }
+    return nil
 }

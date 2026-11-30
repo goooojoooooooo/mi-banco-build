@@ -1,25 +1,28 @@
 import AppIntents
 import MiBancoCore
 
-/// Acción rápida de un solo parámetro para la automatización de notificaciones en iOS 27:
-/// recibe la notificación completa, deduce el banco y reparte título y cuerpo en Core (`parseQuickNotice`)
-/// antes de pasar el resultado a `IngestRunner`.
+/// Acción rápida para la automatización de notificaciones en iOS 27: recibe lo que Atajos pase como «Entrada de atajo»
+/// (la notificación convertida a texto) y, si se eligió, el banco. Lee y apunta el aviso en Core
+/// (`Ledger.passQuickNotice`) dentro de `IngestRunner`.
 struct PassNoticeIntent: AppIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Pasar aviso a Onyx"
     static let description = IntentDescription("Registra un aviso bancario en Onyx sin rellenar campos a mano.")
     static let openAppWhenRun = false
 
-    @Parameter(title: "Notificación") var notification: String
+    /// Opcional: si Atajos no puede convertir la entrada a texto (o llega vacía), la acción no falla ni pregunta; queda
+    /// apuntado como «vacío» en «Últimos avisos». El identificador (`notification`) no cambia: las automatizaciones
+    /// guardadas siguen conectadas.
+    @Parameter(title: "Notificación") var notification: String?
+
+    /// «Detectar» por defecto: las automatizaciones guardadas antes de existir este parámetro siguen igual.
+    @Parameter(title: "Banco", default: .detect) var bank: NoticeBankOption
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Pasar \(\.$notification) a Onyx")
+        Summary("Pasar \(\.$notification) a Onyx. Banco: \(\.$bank)")
     }
 
     func perform() async throws -> some IntentResult {
-        guard let input = parseQuickNotice(notification) else {
-            return .result()
-        }
-        try await IngestRunner.run(input)
+        try await IngestRunner.runQuickNotice(notification, bank: bank.bank)
         return .result()
     }
 }

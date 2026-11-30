@@ -290,7 +290,7 @@ private struct AppShellView: View {
                 #endif
                 switch phase {
                 case .active:
-                    model.reload()
+                    model.sceneDidBecomeActive()
                     portfolio.reload()
                     accountBook.reload()
                     briefing.reloadPreferences()

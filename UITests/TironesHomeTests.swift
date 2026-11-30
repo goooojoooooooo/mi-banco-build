@@ -1,0 +1,65 @@
+import XCTest
+
+/// Tirones: abrir Inicio tras el bloqueo con el libro grande (1.500+ movimientos en 8 meses, remunerada e inversiones) y
+/// las consultas a bancos que llegan mientras Inicio se monta, como en el iPhone del dueño. Mide con la sonda de DEBUG
+/// (`perf-probe`): cuántas veces se rehace la instantánea tras desbloquear, cuánto ocupa cada una el hilo principal y el
+/// peor hueco entre fotogramas en los 3 s siguientes. Las cifras del simulador no son las del iPhone (y esta compilación
+/// es de depuración, más lenta): los topes separan «rehecha en el hilo principal en plena entrada» de «rehecha aparte y
+/// publicada una vez».
+final class TironesHomeTests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    private func pairs(_ text: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for pair in text.split(separator: ";") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2 { out[String(parts[0])] = String(parts[1]) }
+        }
+        return out
+    }
+
+    private func waitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return condition()
+    }
+
+    /// Bloqueo → Inicio con el libro grande y las consultas de la apertura; devuelve la sonda ya cerrada.
+    private func openHomeAfterUnlock() -> [String: String] {
+        app = XCUIApplication()
+        app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoBigLedger", "-MiBancoDemoPerfProbe", "-MiBancoDemoOpenSync",
+                               "-MiBancoDemoLock", "-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+        app.launch()
+        // El bloqueo de demo se quita solo a los ~4 s y la sonda se cierra 3 s después del montaje.
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 40), "Inicio no aparece tras el bloqueo")
+        let probe = app.descendants(matching: .any).matching(identifier: "perf-probe").firstMatch
+        XCTAssertTrue(waitUntil(60) { probe.exists && ((probe.value as? String) ?? "").hasPrefix("listo=1") },
+                      "La sonda de tirones no se cerró: «\((probe.value as? String) ?? "-")»")
+        return pairs((probe.value as? String) ?? "")
+    }
+
+    /// Tras desbloquear (con dos consultas a bancos que cambian el libro mientras Inicio se monta): la instantánea se
+    /// rehace UNA vez, fuera del hilo principal, y ningún fotograma se queda colgado.
+    func testAbrirInicioTrasElBloqueoNoDaTirones() throws {
+        let p = openHomeAfterUnlock()
+        let summary = p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        let attachment = XCTAttachment(string: summary)
+        attachment.name = "Sonda de tirones"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let builds = Int(p["reconstrucciones"] ?? "") ?? -1
+        let mainMax = Int(p["principalMaxMs"] ?? "") ?? -1
+        let worstGap = Int(p["peorHuecoMs"] ?? "") ?? -1
+        XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 30, "Sin fotogramas medidos: \(summary)")
+        XCTAssertTrue((0...1).contains(builds), "Instantáneas rehechas tras desbloquear (tope 1): \(summary)")
+        XCTAssertTrue((0...8).contains(mainMax), "Hilo principal por reconstrucción (tope 8 ms): \(summary)")
+        XCTAssertTrue((0...120).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 120 ms): \(summary)")
+    }
+}

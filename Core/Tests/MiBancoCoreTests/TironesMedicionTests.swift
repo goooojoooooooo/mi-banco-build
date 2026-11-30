@@ -20,7 +20,8 @@ import Testing
         #expect(Self.now.timeIntervalSince(oldest) >= 235 * 86_400)
         #expect(Set(a.movements.map(\.bank)) == Set(BankID.allCases))
         #expect(a.savings != nil)
-        #expect(a.movements.allSatisfy { $0.date <= Self.now })
+        // Las filas del banco de solo día van a mediodía (las de hoy pueden caer después de la 01:36): solo las de hora exacta.
+        #expect(a.movements.filter { !$0.dayOnly }.allSatisfy { $0.date <= Self.now })
         #expect(Set(a.movements.map(\.id)).count == a.movements.count)
     }
 

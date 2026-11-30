@@ -1,0 +1,122 @@
+#if DEBUG
+import Foundation
+import QuartzCore
+import SwiftUI
+import os
+import MiBancoCore
+
+// Tirones: banderas y sondas para medir, sin el iPhone, los fotogramas perdidos al abrir Inicio. Solo DEBUG.
+extension DemoMode {
+    /// `-MiBancoDemoBigLedger` (solo con `-MiBancoDemo`): la demo trae el libro grande (`BigLedgerFixture`: 1.500+
+    /// movimientos en 8 meses entre los tres bancos, remunerada e inversiones) en vez del pequeño de las capturas.
+    static var usesBigLedger: Bool { isActive && arguments.contains("-MiBancoDemoBigLedger") }
+
+    /// `-MiBancoDemoPerfProbe`: Inicio publica la sonda de tirones (`perf-probe`): reconstrucciones de la instantánea,
+    /// su tiempo en el hilo principal y el peor hueco entre fotogramas tras desbloquear.
+    static var exposesPerfProbe: Bool { isActive && arguments.contains("-MiBancoDemoPerfProbe") }
+
+    /// `-MiBancoDemoOpenSync`: al desbloquear, la demo hace lo que hace la app de verdad al volver a primer plano con
+    /// bancos conectados: relee el libro del almacén (en la demo, una copia en JSON en memoria) y, mientras Inicio se
+    /// monta, llegan dos consultas a bancos que cambian el libro (la hora de la última consulta) y lo avisan con
+    /// `ledgerDidSyncFromBank`, a los 0,3 s y a los 0,9 s.
+    static var simulatesOpenSync: Bool { isActive && arguments.contains("-MiBancoDemoOpenSync") }
+}
+
+/// Solo DEBUG (`-MiBancoDemoPerfProbe`): lo que cuesta abrir Inicio. Cuenta las reconstrucciones de la instantánea (y
+/// cuánto ocupan el hilo principal) y, con un `CADisplayLink`, el hueco entre fotogramas desde el desbloqueo. Lo apunta
+/// todo sin publicarlo (nada se redibuja por medir) y publica el resumen UNA vez, al cerrar la ventana de medida.
+@MainActor @Observable final class PerfProbe {
+    static let shared = PerfProbe()
+
+    /// «listo=0» hasta que se cierra la ventana; después, el resumen (ver `publish`).
+    private(set) var summary = "listo=0"
+
+    /// Segundos que se mide tras el desbloqueo (el montaje de Inicio dura 1,4 s; las consultas llegan hasta los 0,9 s).
+    static let window: Double = 3
+
+    @ObservationIgnored private var revealAt: CFTimeInterval?
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var lastFrame: CFTimeInterval?
+    @ObservationIgnored private var gaps: [Double] = []
+    @ObservationIgnored private var builds: [(at: CFTimeInterval, mainMs: Double, totalMs: Double)] = []
+    @ObservationIgnored private var launchBuilds = 0
+    @ObservationIgnored private var launchMainMs = 0.0
+    @ObservationIgnored private var published = false
+
+    nonisolated static let signposter = OSSignposter(subsystem: "com.mibanco.app", category: "Tirones")
+
+    /// Una reconstrucción de la instantánea: cuánto tardó en total y cuánto de eso fue en el hilo principal.
+    func recordBuild(mainMs: Double, totalMs: Double) {
+        guard DemoMode.exposesPerfProbe else { return }
+        let at = CACurrentMediaTime()
+        if let revealAt, at >= revealAt {
+            builds.append((at, mainMs, totalMs))
+        } else if revealAt == nil {
+            launchBuilds += 1
+            launchMainMs += mainMs
+        }
+    }
+
+    /// El desbloqueo (Inicio empieza a montarse): abre la ventana de medida y arranca el contador de fotogramas.
+    func markReveal() {
+        guard DemoMode.exposesPerfProbe, revealAt == nil else { return }
+        revealAt = CACurrentMediaTime()
+        let target = FrameTarget { [weak self] link in self?.frame(link) }
+        let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.window + 0.2))
+            self?.publish()
+        }
+    }
+
+    private func frame(_ link: CADisplayLink) {
+        guard let revealAt else { return }
+        let t = link.timestamp
+        if let lastFrame, t - revealAt <= Self.window { gaps.append((t - lastFrame) * 1_000) }
+        lastFrame = t
+    }
+
+    private func publish() {
+        guard !published else { return }
+        published = true
+        link?.invalidate()
+        link = nil
+        let worst = gaps.max() ?? 0
+        let frame = gaps.sorted().dropLast(gaps.count / 2).last ?? 0
+        let hitches = gaps.filter { $0 > 2.5 * max(frame, 8) }.count
+        let mainMax = builds.map(\.mainMs).max() ?? 0
+        let mainSum = builds.reduce(0) { $0 + $1.mainMs }
+        let totalMax = builds.map(\.totalMs).max() ?? 0
+        func r(_ v: Double) -> String { String(Int(v.rounded())) }
+        summary = [
+            "listo=1", "reconstrucciones=\(builds.count)", "principalMaxMs=\(r(mainMax))", "principalSumaMs=\(r(mainSum))",
+            "totalMaxMs=\(r(totalMax))", "peorHuecoMs=\(r(worst))", "fotogramaMs=\(r(frame))", "tirones=\(hitches)",
+            "fotogramas=\(gaps.count)", "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
+        ].joined(separator: ";")
+    }
+
+    /// El destino del `CADisplayLink` (lo retiene el propio enlace hasta `invalidate`).
+    private final class FrameTarget: NSObject {
+        let onFrame: @MainActor (CADisplayLink) -> Void
+        init(_ onFrame: @escaping @MainActor (CADisplayLink) -> Void) { self.onFrame = onFrame }
+        @MainActor @objc func tick(_ link: CADisplayLink) { onFrame(link) }
+    }
+}
+
+/// El elemento invisible que publica `PerfProbe.summary` (identificador `perf-probe`).
+struct PerfProbeElement: View {
+    var body: some View {
+        if DemoMode.exposesPerfProbe {
+            Color.clear
+                .frame(width: 2, height: 2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Sonda de tirones")
+                .accessibilityValue(PerfProbe.shared.summary)
+                .accessibilityIdentifier("perf-probe")
+        }
+    }
+}
+#endif

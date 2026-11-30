@@ -263,6 +263,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()
+                    PerfProbeElement()
                 }
                 .allowsHitTesting(false)
             }
@@ -476,6 +477,9 @@ struct HomeView: View {
         guard !searching else { return }
         #if DEBUG
         HomeProbe.shared.assemblies += 1
+        // Tirones (`-MiBancoDemoPerfProbe`, `-MiBancoDemoOpenSync`): la medida empieza con el montaje.
+        PerfProbe.shared.markReveal()
+        model.demoSimulateOpen()
         #endif
         beginEntrance(.assembly)
         #if DEBUG

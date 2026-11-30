@@ -69,6 +69,9 @@ final class LedgerModel {
     #if DEBUG
     /// Demo: lo que "escribiría el intent en el almacén"; `reload` lo recoge como si lo leyera de disco.
     @ObservationIgnored private var demoIncoming: LedgerState?
+    /// Demo (`-MiBancoDemoOpenSync`): el «almacén» de la demo, en JSON, como `ledger.json` en el iPhone.
+    @ObservationIgnored private var demoStore: Data?
+    @ObservationIgnored private var demoOpenSimulated = false
     #endif
 
     /// Tanto en demo como en Release la bienvenida sigue únicamente `onboardingSessionActive` (U48, U56).
@@ -94,7 +97,8 @@ final class LedgerModel {
         if DemoMode.isActive {
             let demoState = DemoMode.state()
             state = demoState
-            snapshot = LedgerSnapshot(state: demoState, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+            if DemoMode.simulatesOpenSync { demoStore = try? JSONEncoder().encode(demoState) }
+            snapshot = buildSnapshotOnMain(demoState)
             let decision = onboardingDecision(
                 load: .success(demoState),
                 onboardingDone: DemoMode.onboardingStep == nil
@@ -131,6 +135,25 @@ final class LedgerModel {
         return Date()
     }
 
+    /// La instantánea de `state`, calculada aquí mismo (en el hilo principal).
+    private func buildSnapshotOnMain(_ state: LedgerState) -> LedgerSnapshot {
+        #if DEBUG
+        let signpost = PerfProbe.signposter.beginInterval("Instantánea")
+        let start = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - start) * 1_000
+            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms)
+            PerfProbe.signposter.endInterval("Instantánea", signpost)
+        }
+        #endif
+        return LedgerSnapshot(state: state, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+    }
+
+    /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén.
+    func sceneDidBecomeActive() {
+        reload()
+    }
+
     private func loadInitialFromStore() {
         let result = Result { try store.load() }
         let done = UserDefaults.standard.bool(forKey: Self.onboardingDoneKey)
@@ -138,7 +161,7 @@ final class LedgerModel {
         if case .success(let loaded) = result {
             startupLoadSucceeded = true
             state = loaded
-            snapshot = LedgerSnapshot(state: loaded, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+            snapshot = buildSnapshotOnMain(loaded)
             if decision.markDone {
                 UserDefaults.standard.set(true, forKey: Self.onboardingDoneKey)
             }
@@ -174,7 +197,7 @@ final class LedgerModel {
         if let loaded = loadNext(), (loaded != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock)) {
             publish(loaded)
         } else {
-            snapshot = LedgerSnapshot(state: state, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+            snapshot = buildSnapshotOnMain(state)
             resolvePendingMoves()
         }
     }
@@ -184,6 +207,10 @@ final class LedgerModel {
         #if DEBUG
         if DemoMode.isActive {
             defer { demoIncoming = nil }
+            if demoIncoming == nil, let demoStore {
+                // `-MiBancoDemoOpenSync`: la demo lee su «almacén» como la app lee `ledger.json`.
+                return try? JSONDecoder().decode(LedgerState.self, from: demoStore)
+            }
             return demoIncoming
         }
         #endif
@@ -195,7 +222,7 @@ final class LedgerModel {
         staged?.cancel()
         staged = nil
         state = next
-        snapshot = LedgerSnapshot(state: next, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+        snapshot = buildSnapshotOnMain(next)
         reschedule(next)
         resolvePendingMoves()
     }
@@ -311,7 +338,7 @@ final class LedgerModel {
             let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : Theme.Motion.roll
             withAnimation(animation) {
                 self.state = next
-                self.snapshot = LedgerSnapshot(state: next, now: self.clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+                self.snapshot = self.buildSnapshotOnMain(next)
             }
             self.staged = nil
             self.reschedule(next)
@@ -332,6 +359,31 @@ final class LedgerModel {
         guard case .stored = ledger.ingest(input, now: clock) else { return }
         demoIncoming = ledger.state
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+    }
+    #endif
+
+    #if DEBUG
+    /// Demo (`-MiBancoDemoOpenSync`): lo que pasa en el iPhone al desbloquear con bancos conectados. La escena vuelve a
+    /// primer plano (`sceneDidBecomeActive`, como `MiBancoApp`) y, mientras Inicio se monta, dos consultas a bancos
+    /// escriben el almacén fuera del hilo principal (como el actor `BankSync`) y avisan con `ledgerDidSyncFromBank`.
+    func demoSimulateOpen() {
+        guard DemoMode.simulatesOpenSync, demoStore != nil, !demoOpenSimulated else { return }
+        demoOpenSimulated = true
+        sceneDidBecomeActive()
+        for delay in [0.3, 0.9] {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, let data = self.demoStore else { return }
+                let at = self.clock
+                self.demoStore = await Task.detached(priority: .utility) {
+                    guard var synced = try? JSONDecoder().decode(LedgerState.self, from: data) else { return data }
+                    synced.links[.rev]?.lastAttemptAt = at
+                    synced.links[.rev]?.lastSuccessAt = at
+                    return (try? JSONEncoder().encode(synced)) ?? data
+                }.value
+                NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+            }
+        }
     }
     #endif
 

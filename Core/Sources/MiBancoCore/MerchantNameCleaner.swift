@@ -6,15 +6,17 @@ import Foundation
 /// - quita formas jurídicas (`SL`, `S.L.`, `SLU`, `SA`, `S.A.`, `SAU`, `SRL`, `SLL`, `SLNE`, `LTD`, `LIMITED`, `GMBH`, `BV`, `SAS`, `INC`, `LLC`, `PLC`, `CORP`, `S.COOP.`);
 /// - quita ciudades y provincias españolas y código país (`ES`/`ESP`) al final;
 /// - quita números de tienda/sucursal (`1234`, `#42`, `TIENDA 12`, `SUC 05`) y códigos de referencia al final, sin romper marcas con número (`100 Montaditos`, `O2`, `Todo a 100`);
-/// - quita el número de tienda delante con guion (`777 - PcComponentes`), los centros comerciales al final (`Plenilunio`,
-///   `La Vaguada`, `Gran Via 2`) y el `www.` del principio, y escribe entera la farmacia abreviada (`Fcia`, `Fcia.`, `Farm.`).
+/// - quita el número de tienda delante con guion (`777 - PcComponentes`, `777-PcComponentes`; no `7-Eleven`) y el `www.`
+///   del principio, y escribe entera la farmacia abreviada (`Fcia`, `Fcia.`, y `Farm.` delante de un nombre).
+/// Los centros comerciales y calles («Plenilunio», «Gran Via») NO se pelan aquí: solo cuentan tras una cadena
+/// (`isShopTail`), para no quitárselos a «Hotel Gran Via».
 public func cleanMerchantName(_ raw: String) -> String {
     cleanedMerchantTokens(raw).cleaned.joined(separator: " ")
 }
 
-/// Las palabras del nombre limpio y las mismas ANTES de pelar lo del final (ciudad, número de tienda, centro comercial):
-/// `"GAME 135 MADRID PLENILUNIO"` -> (`[game]`, `[game, 135, madrid, plenilunio]`). La segunda dice si tras una cadena
-/// iba un número de tienda o un lugar (ver `shopContextDomain(for:)`).
+/// Las palabras del nombre limpio y las mismas ANTES de pelar lo del final (ciudad, número de tienda):
+/// `"MP**DIA 18145 GETAFE"` -> (`[dia]`, `[dia, 18145, getafe]`). La segunda dice qué iba tras una cadena (ver
+/// `shopContextDomain(unpeeled:)`). Se calcula UNA vez por movimiento (`spendingCategory`).
 func cleanedMerchantTokens(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
     let folded = foldKeepingSeparators(withoutLeadingShopNumber(raw))
     guard !folded.isEmpty else { return ([], []) }
@@ -32,15 +34,20 @@ func cleanedMerchantTokens(_ raw: String) -> (cleaned: [String], unpeeled: [Stri
     return (peel(all), all)
 }
 
-/// `"777 - Pc Plenilunio"` -> `"Pc Plenilunio"`: un número de tienda delante, separado por un guion. Sin guion no se toca
-/// (`100 Montaditos`).
+/// `"777 - Pc Plenilunio"` -> `"Pc Plenilunio"`: un número de tienda delante, separado por un guion con espacios, o de
+/// 3 cifras o más pegado al guion (`777-PcComponentes`). Sin guion no se toca (`100 Montaditos`), ni una marca con el
+/// número pegado (`7-Eleven`, `1-2-3`).
 private func withoutLeadingShopNumber(_ raw: String) -> String {
     let digits = raw.prefix(while: { $0.isASCII && $0.isNumber })
     guard !digits.isEmpty else { return raw }
-    let afterDigits = raw.dropFirst(digits.count).drop(while: { $0 == " " })
+    let beforeDash = raw.dropFirst(digits.count)
+    let afterDigits = beforeDash.drop(while: { $0 == " " })
     guard afterDigits.first == "-" else { return raw }
-    let rest = afterDigits.dropFirst().drop(while: { $0 == " " })
-    return rest.isEmpty ? raw : String(rest)
+    let afterDash = afterDigits.dropFirst()
+    let rest = afterDash.drop(while: { $0 == " " })
+    let spaced = afterDigits.count < beforeDash.count && rest.count < afterDash.count
+    guard spaced || digits.count >= 3, !rest.isEmpty else { return raw }
+    return String(rest)
 }
 
 // MARK: - Plegado y pasarelas
@@ -165,20 +172,32 @@ private func prePeelTokens(from text: String) -> [String] {
     return tokens
 }
 
-/// Abreviaturas de extracto que se escriben enteras: «Fcia», «Fcia.» y «Farm.» (con su punto: «Farm» sola puede ser
-/// inglés) son una farmacia.
-private let abbreviations: [String: String] = ["fcia": "farmacia", "fcia.": "farmacia", "farm.": "farmacia"]
+/// Abreviaturas de extracto que se escriben enteras: «Fcia» y «Fcia.» son una farmacia.
+private let abbreviations: [String: String] = ["fcia": "farmacia", "fcia.": "farmacia"]
+
+/// «Farm.» solo es una farmacia delante del nombre de su titular («Farm. Ldo. Ruiz», «Farm. del Carmen», «Farm. María
+/// López»): «Farm. Fresh» o «Farm Shop» no.
+private let pharmacyOwnerWords: Set<String> = ["ldo", "lda", "ldos", "ldas", "del", "de", "la", "el", "san", "santa", "sta",
+                                               "dr", "dra", "hnos", "hermanos"]
 
 private func expandAbbreviations(_ text: String) -> String {
-    let words = text.split(separator: " ").map(String.init)
-    guard words.contains(where: { abbreviations[$0] != nil }) else { return text }
-    return words.map { abbreviations[$0] ?? $0 }.joined(separator: " ")
+    guard text.contains("fcia") || text.contains("farm.") else { return text }
+    var words = text.split(separator: " ").map(String.init)
+    for i in words.indices {
+        if let whole = abbreviations[words[i]] {
+            words[i] = whole
+        } else if words[i] == "farm.", i + 1 < words.count {
+            let next = words[i + 1].trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if pharmacyOwnerWords.contains(next) || firstNames.contains(next) { words[i] = "farmacia" }
+        }
+    }
+    return words.joined(separator: " ")
 }
 
 private func peel(_ input: [String]) -> [String] {
     var tokens = input
-    // 2. Pelar sufijos desde el final en bucle: país, ciudades/provincias, centros comerciales, formas jurídicas,
-    // etiquetas/números de tienda y códigos de referencia.
+    // 2. Pelar sufijos desde el final en bucle: país, ciudades/provincias, formas jurídicas, etiquetas/números de tienda
+    // y códigos de referencia.
     peeling: while tokens.count > 1 {
         // 2a. Código país al final (`ES`, `ESP`).
         if let last = tokens.last, trailingCountryCodes.contains(last) {
@@ -186,15 +205,15 @@ private func peel(_ input: [String]) -> [String] {
             continue peeling
         }
 
-        // 2b. Ciudades, provincias y centros comerciales de varias palabras al final.
-        for place in multiWordPlacesAndCentres
+        // 2b. Ciudades y provincias españolas de varias palabras al final.
+        for place in multiWordSpanishPlaces
         where place.count < tokens.count && tokens.suffix(place.count).elementsEqual(place) {
             tokens.removeLast(place.count)
             continue peeling
         }
 
-        // 2c. Ciudades, provincias y centros comerciales de una palabra al final.
-        if let last = tokens.last, singleWordSpanishPlaces.contains(last) || shoppingCentres.contains(last) {
+        // 2c. Ciudades y provincias españolas de una palabra al final.
+        if let last = tokens.last, singleWordSpanishPlaces.contains(last) {
             tokens.removeLast()
             continue peeling
         }
@@ -227,16 +246,35 @@ private func peel(_ input: [String]) -> [String] {
     return tokens
 }
 
-/// true si lo que va detrás de una cadena es de una tienda: un número o código de tienda, el país, una ciudad o
-/// provincia, o un centro comercial («GAME 135 …», «DIA 18145», «ZARA MADRID», «MANGO PARQUESUR», «TIGER LA VAGUADA»).
-/// «Game of Thrones», «Zara López» o «Mango Bar» no.
-func isShopContext(_ tokens: ArraySlice<String>) -> Bool {
-    guard let first = tokens.first else { return false }
-    if isStoreNumberOrCode(first) || trailingCountryCodes.contains(first) || singleWordSpanishPlaces.contains(first)
-        || shoppingCentres.contains(first) {
-        return true
+/// true si TODO lo que va detrás de una cadena es de una tienda (números o códigos de tienda, el país, ciudades,
+/// provincias, centros comerciales) y hay al menos un número/código de tienda o un centro comercial: «135 MADRID
+/// PLENILUNIO», «18145», «PARQUESUR», «LA VAGUADA», «GRAN VIA 2». Una ciudad o el país solos no bastan («Zara Toledo»
+/// puede ser una persona), ni nada que no se reconozca («3 López», «Madrid García», «of Thrones»).
+func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
+    var rest = tokens
+    var proof = false
+    parsing: while let first = rest.first {
+        if isStoreNumberOrCode(first) || shoppingCentres.contains(first) {
+            proof = true
+            rest = rest.dropFirst()
+            continue parsing
+        }
+        if trailingCountryCodes.contains(first) || singleWordSpanishPlaces.contains(first) {
+            rest = rest.dropFirst()
+            continue parsing
+        }
+        for centre in multiWordShoppingCentres where rest.starts(with: centre) {
+            proof = true
+            rest = rest.dropFirst(centre.count)
+            continue parsing
+        }
+        for place in multiWordSpanishPlaces where rest.starts(with: place) {
+            rest = rest.dropFirst(place.count)
+            continue parsing
+        }
+        return false
     }
-    return multiWordPlacesAndCentres.contains { tokens.starts(with: $0) }
+    return proof
 }
 
 /// Quita formas jurídicas con puntos (`s.l.u.`, `s.a.u.`, `s.l.`, `s.a.`, `s.r.l.`, `s.a.s.`, `b.v.`, `s.coop.`)
@@ -382,13 +420,12 @@ private let multiWordSpanishPlaces: [[String]] = [
     ["tres", "cantos"],
 ]
 
-/// Centros comerciales que los extractos ponen tras la tienda («GAME 135 MADRID PLENILUNIO»). Lista corta y real; las
-/// ciudades de arriba ya cubren el resto.
+/// Centros comerciales que los extractos ponen tras la tienda («GAME 135 MADRID PLENILUNIO»). Lista corta y real. Solo
+/// cuentan tras una cadena (`isShopTail`), nunca se pelan de cualquier comercio.
 private let shoppingCentres: Set<String> = ["plenilunio", "xanadu", "vaguada", "parquesur", "islazul", "maremagnum"]
 
-/// Los lugares de varias palabras y los centros comerciales de varias palabras («Gran Via 2»: el número ya lo quita el
-/// paso de números de tienda), en una sola tabla precalculada.
-private let multiWordPlacesAndCentres: [[String]] = multiWordSpanishPlaces + [["la", "vaguada"], ["gran", "via"], ["principe", "pio"]]
+/// Centros comerciales de varias palabras («Gran Via 2», «Príncipe Pío»: también son calles, por eso solo tras una cadena).
+private let multiWordShoppingCentres: [[String]] = [["la", "vaguada"], ["gran", "via"], ["principe", "pio"]]
 
 private let singleWordSpanishPlaces: Set<String> = [
     // Capitales, provincias y ciudades principales

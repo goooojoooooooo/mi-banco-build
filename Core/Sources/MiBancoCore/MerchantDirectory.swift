@@ -37,8 +37,12 @@ public func merchantDomain(for merchant: String) -> String? {
 /// no casan nunca: pueden ser una persona o una "HM Hospitales". Con `isShop` true casan si lo que sigue
 /// solo parece tienda/ciudad/número ("ZARA ES 1234 MADRID"), no otro negocio ("Mango Bar", "Shell Mercado").
 public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
+    merchantDomain(for: merchant, cleaned: cleanedMerchantTokens(merchant).cleaned, isShop: isShop)
+}
+
+/// Igual, con el nombre limpio ya calculado (`cleanedMerchantTokens(merchant).cleaned`): `spendingCategory` limpia una vez.
+func merchantDomain(for merchant: String, cleaned: [String], isShop: Bool) -> String? {
     // Primero sobre el nombre limpio (sin pasarelas, formas jurídicas, ciudades ni códigos de tienda).
-    let cleaned = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     if !cleaned.isEmpty, let hit = longestAlias(in: cleaned, isShop: isShop) { return hit }
 
     // Respaldo sobre el nombre normalizado (cubre p. ej. «GOOGLE *Play» -> google.com, «PAYPAL *1234» -> paypal.com, «Uber BV»).
@@ -50,24 +54,19 @@ public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
     return longestAlias(in: tokens, isShop: isShop)
 }
 
-/// El dominio de una cadena de alias corto o ambiguo («Game», «Dia», «Zara») en un movimiento SIN señal de tienda
-/// (`isShop` falso: filas antiguas del banco o sin parecido a una marca), solo si tras el alias viene lo que trae el
-/// extracto de una tienda: un número o código de tienda, una ciudad o un centro comercial («GAME 135 MADRID
-/// PLENILUNIO», «MP**DIA 18145»), y nada de otro negocio («Mango Bar»). «Game of Thrones Tour», «Zara López García» o
-/// «Juan Game» no casan. Nunca da una entrada de suscripción («Max 24 Horas»). Quien llama comprueba que no hay señal
-/// de pago a persona ni MCC. Solo mira los alias ambiguos por su primera palabra (tabla precalculada).
-func shopContextDomain(for merchant: String) -> String? {
-    let (cleaned, unpeeled) = cleanedMerchantTokens(merchant)
-    guard let first = cleaned.first, let entries = shopContextAliases[first] else { return nil }
+/// El dominio de una cadena de alias corto o ambiguo («Game», «Dia», «Zara») cuando el texto es la cadena y, detrás,
+/// SOLO lo que trae el extracto de una tienda, con al menos un número de tienda o un centro comercial («GAME 135 MADRID
+/// PLENILUNIO», «MP**DIA 18145», «MANGO PARQUESUR»; ver `isShopTail`). Una persona no casa: «Zara 3 López», «Dia Madrid
+/// García», «Zara Toledo», «Game of Thrones Tour», «Juan Game». Nunca da una entrada de suscripción («Max 24 Horas»).
+/// Quien llama comprueba que no hay señal de pago a persona ni MCC. `unpeeled` son las palabras sin pelar de
+/// `cleanedMerchantTokens`. Solo mira los alias ambiguos por su primera palabra (tabla precalculada).
+func shopContextDomain(unpeeled: [String]) -> String? {
+    guard let first = unpeeled.first, let entries = shopContextAliases[first] else { return nil }
     var best: AliasEntry?
     for entry in entries {
         let alias = entry.tokens
-        guard alias.count <= cleaned.count, cleaned.starts(with: alias),
-              unpeeled.count > alias.count, unpeeled.starts(with: alias) else { continue }
-        if cleaned.dropFirst(alias.count).contains(where: { genericMerchantWords.contains($0) || otherBusinessWords.contains($0) }) {
-            continue
-        }
-        guard isShopContext(unpeeled.dropFirst(alias.count)) else { continue }
+        guard unpeeled.count > alias.count, unpeeled.starts(with: alias),
+              isShopTail(unpeeled.dropFirst(alias.count)) else { continue }
         if alias.count > (best?.tokens.count ?? 0) { best = entry }
     }
     return best?.domain
@@ -174,7 +173,7 @@ private let otherBusinessWords: Set<String> = [
 private let paymentServiceDomains: Set<String> = ["bizum.es", "paypal.com"]
 
 /// Nombres de pila frecuentes en España (sin tildes): nunca se buscan como web.
-private let firstNames: Set<String> = [
+let firstNames: Set<String> = [
     "maria", "carmen", "ana", "isabel", "laura", "lucia", "cristina", "marta", "elena", "sara", "paula", "raquel",
     "rosa", "pilar", "dolores", "lola", "teresa", "angela", "beatriz", "julia", "alba", "irene", "silvia", "patricia",
     "nuria", "andrea", "sandra", "monica", "eva", "rocio", "sofia", "claudia", "carla", "marina", "noelia", "alicia",

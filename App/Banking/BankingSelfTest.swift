@@ -474,7 +474,7 @@ enum BankingSelfTest {
               ua.hasPrefix("\(AppIdentity.displayName)/"),
               ua.contains("(iOS "),
               localPSU["Psu-Ip-Address"] == nil else {
-            return "L1 (cabeceras PSU locales invalidas)"
+            return "L1 (cabeceras PSU locales inválidas)"
         }
         do {
             _ = try await client.balances(accountUID: "selftest-psu", psuHeaders: localPSU)
@@ -489,7 +489,7 @@ enum BankingSelfTest {
                 return "L1 (cabeceras PSU en URLRequest incorrectas)"
             }
             if let lang = localPSU["Psu-Accept-language"], lower["psu-accept-language"] != lang {
-                return "L1 (Psu-Accept-language no llego intacta)"
+                return "L1 (Psu-Accept-language no llegó intacta)"
             }
         } catch {
             return "L1 (error en balances con PSU)"
@@ -498,7 +498,7 @@ enum BankingSelfTest {
             _ = try await client.balances(accountUID: "selftest-bg", psuHeaders: nil)
             guard let bgHeaders = SelfTestURLProtocol.state.headers(for: "/accounts/selftest-bg/balances"),
                   !bgHeaders.keys.contains(where: { $0.lowercased().hasPrefix("psu-") }) else {
-                return "L1 (segundo plano envio cabecera PSU)"
+                return "L1 (segundo plano envió cabecera PSU)"
             }
         } catch {
             return "L1 (error en balances sin PSU)"
@@ -510,14 +510,14 @@ enum BankingSelfTest {
                   aspsps.count == 2,
                   aspsps[0].requiredPSUHeaders == [],
                   aspsps[1].requiredPSUHeaders == ["Psu-Ip-Address"] else {
-                return "L1 (GET /aspsps envio PSU o no decodifico required_psu_headers)"
+                return "L1 (GET /aspsps envió PSU o no decodificó required_psu_headers)"
             }
         } catch {
             return "L1 (error en GET /aspsps)"
         }
         do {
             _ = try await client.balances(accountUID: "selftest-422-psu", psuHeaders: localPSU)
-            return "L1 (422 PSU no fallo)"
+            return "L1 (422 PSU no falló)"
         } catch let error as BankingClientError {
             guard error == .api(.unknown, code: "PSU_HEADER_NOT_PROVIDED"), isPSUHeaderRejection(error) else {
                 return "L1 (422 PSU mal clasificado)"
@@ -527,9 +527,13 @@ enum BankingSelfTest {
         }
         do {
             _ = try await client.balances(accountUID: "selftest-429-psu", psuHeaders: localPSU)
-            return "L1 (429 no fallo)"
-        } catch BankingClientError.api(.rateLimited, code: "ASPSP_RATE_LIMIT_EXCEEDED") {
-            // OK
+            return "L1 (429 no falló)"
+        } catch let error as BankingClientError {
+            guard error == .api(.rateLimited, code: "ASPSP_RATE_LIMIT_EXCEEDED") else { return "L1 (429 mal clasificado)" }
+            // Saldo 2: un 429 con cabeceras hace que ese banco vaya por el cupo; sin cabeceras, no.
+            guard marksPresenceRefused(error, sentWithPSU: true), !marksPresenceRefused(error, sentWithPSU: false) else {
+                return "Saldo 2 (429 con cabeceras no pasa el banco al cupo)"
+            }
         } catch {
             return "L1 (429 mal clasificado)"
         }

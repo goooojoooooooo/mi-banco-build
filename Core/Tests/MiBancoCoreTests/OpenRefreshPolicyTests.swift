@@ -296,6 +296,14 @@ private func open(_ l: BankLinkInfo, _ now: Date, psu: Bool = false) -> SyncDeci
         #expect(note(late, .onOpen, nov(20, 22)) == "El banco ha pedido esperar hasta mañana a las 03:00")
     }
 
+    @Test func theWaitAfterAnUnknownFailure() {
+        let l = link(ok: nov(20, 8)).recordingFailure(.unknown, at: nov(20, 9))
+        #expect(note(l, .onOpen, nov(20, 10)) == "No se pudo actualizar: lo volvemos a intentar a las 12:00")
+        // Sin espera (sin red): se dice el modo de siempre.
+        let offline = link(ok: nov(20, 8)).recordingFailure(.offline, at: nov(20, 9))
+        #expect(note(offline, .onOpen, nov(20, 10)) == "Se actualiza al abrir la app")
+    }
+
     @Test func nothingWhenUnknownNotConnectedOrToRenew() {
         #expect(note(link(ok: nov(20, 8)), .unknown, nov(20, 9)) == nil)
         #expect(note(nil, .onOpen, nov(20, 9)) == nil)

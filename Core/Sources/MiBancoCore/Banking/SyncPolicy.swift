@@ -46,19 +46,8 @@ public enum SyncPolicy {
             // Usuario presente con cabeceras PSU: sin cupo diario de 4/24 h, mínimo 120 s entre consultas por banco.
             let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { $0 }.max()
             if let lastTouch, now.timeIntervalSince(lastTouch) < userPresentSpacing { return .skip(.fresh) }
-        } else {
-            let recent = link.fetchLog.filter { now.timeIntervalSince($0) < 24 * 3600 }
-            if recent.count >= perDay, let oldest = recent.min() {
-                return .skip(.budgetUsed(nextAt: oldest.addingTimeInterval(24 * 3600)))
-            }
-            switch trigger {
-            case .appOpen, .background:
-                if let ok = link.lastSuccessAt, now.timeIntervalSince(ok) < autoSpacing { return .skip(.fresh) }
-            case .manual:
-                if let last = link.lastAttemptAt, now.timeIntervalSince(last) < manualSpacing { return .skip(.fresh) }
-            case .afterConnect:
-                break
-            }
+        } else if let skip = quotaSkip(link, trigger: trigger, now: now, calendar: calendar) {
+            return .skip(skip)
         }
         let base = link.lastSuccessAt.map { calendar.startOfDay(for: $0) }
             ?? dayStart(daysBefore: firstHistoryDays, of: now, calendar)
@@ -74,9 +63,62 @@ public enum SyncPolicy {
         return .fetch(dateFrom: from, strategy: link.historyLoaded ? .standard : .longest)
     }
 
+    /// Consulta sin cabeceras PSU aceptadas: el cupo de 4 cada 24 h del banco, repartido así (Saldo 2):
+    /// - a mano: las 4, con 120 s entre consultas (lo pide el dueño);
+    /// - primera apertura del día (nada consultado desde las 07:00): siempre, mientras el banco deje (4 en 24 h);
+    /// - las demás aperturas y el segundo plano: solo 2 de las 4 (`sharedQuotaSlots`), así la primera apertura de mañana
+    ///   siempre tiene hueco; aperturas con 5 h desde la última consulta, segundo plano con 3 h y solo de 07:00 a 23:00.
+    private static func quotaSkip(_ link: BankLinkInfo, trigger: SyncTrigger, now: Date, calendar: Calendar) -> SkipReason? {
+        let recent = link.fetchLog.filter { now.timeIntervalSince($0) < 24 * 3600 }.sorted()
+        if recent.count >= perDay, let oldest = recent.first {
+            return .budgetUsed(nextAt: oldest.addingTimeInterval(24 * 3600))
+        }
+        let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { $0 }.max()
+        // Cuándo vuelve a haber sitio en las consultas compartidas (la que hace caer la cuenta por debajo de 2).
+        let sharedFreesAt: Date? = recent.count >= sharedQuotaSlots
+            ? recent[recent.count - sharedQuotaSlots].addingTimeInterval(24 * 3600) : nil
+        switch trigger {
+        case .manual:
+            if let last = link.lastAttemptAt, now.timeIntervalSince(last) < manualSpacing { return .fresh }
+        case .appOpen:
+            let dayStart = quotaDayStart(of: now, calendar: calendar)
+            if lastTouch.map({ $0 < dayStart }) ?? true {
+                // Primera apertura del día: sin más condición que el límite del banco (y 120 s por si acaso).
+                if let lastTouch, now.timeIntervalSince(lastTouch) < userPresentSpacing { return .fresh }
+            } else {
+                if let lastTouch, now.timeIntervalSince(lastTouch) < quotaOpenSpacing { return .fresh }
+                if let sharedFreesAt { return .budgetUsed(nextAt: sharedFreesAt) }
+            }
+        case .background:
+            let hour = calendar.component(.hour, from: now)
+            if hour < wakingStartHour || hour >= wakingEndHour {
+                return .budgetUsed(nextAt: nextQuotaDayStart(after: now, calendar: calendar))
+            }
+            if let ok = link.lastSuccessAt, now.timeIntervalSince(ok) < autoSpacing { return .fresh }
+            if let sharedFreesAt { return .budgetUsed(nextAt: sharedFreesAt) }
+        case .afterConnect:
+            break
+        }
+        return nil
+    }
+
+    /// Las 07:00 (Madrid en la app) más recientes a esta hora o antes: el «día» del cupo.
+    static func quotaDayStart(of now: Date, calendar: Calendar) -> Date {
+        let today = calendar.date(bySettingHour: wakingStartHour, minute: 0, second: 0, of: now) ?? now
+        if today <= now { return today }
+        return calendar.date(byAdding: .day, value: -1, to: today) ?? today
+    }
+
+    /// Las próximas 07:00 estrictamente después de `now`.
+    static func nextQuotaDayStart(after now: Date, calendar: Calendar) -> Date {
+        let start = quotaDayStart(of: now, calendar: calendar)
+        return calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(24 * 3600)
+    }
+
     /// La decisión se tomó contando con cabeceras PSU, pero la petición real saldría sin ellas (la sesión viva ya no las
-    /// admite): se decide otra vez como consulta sin usuario presente, con el cupo de 4/24 h y las 3 h. `nil` = plan y
-    /// petición coinciden y la decisión anterior sigue valiendo.
+    /// admite): se decide otra vez como consulta sin usuario presente, con el reparto del cupo de 4/24 h de `quotaSkip`
+    /// (al abrir: primera del día o 5 h; a mano: 120 s). `nil` = plan y petición coinciden y la decisión anterior sigue
+    /// valiendo.
     public static func redecideIfPSUDropped(
         _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, oldestPending: Date? = nil,
         plannedWithPSU: Bool, actualWithPSU: Bool

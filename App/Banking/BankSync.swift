@@ -35,6 +35,21 @@ final class BankSyncStatus {
 
     func clearRequiredPSUHeaders() {
         requiredPSUHeaders = [:]
+        presenceRefused = []
+    }
+
+    /// Bancos que no aceptaron como «dueño delante» lo que enviamos (422 o 429 con cabeceras): van por el cupo.
+    private(set) var presenceRefused: Set<BankID> = []
+
+    func setPresenceRefused(_ bank: BankID, _ refused: Bool) {
+        if refused { presenceRefused.insert(bank) } else { presenceRefused.remove(bank) }
+    }
+
+    /// Cómo se pone al día este banco al abrir la app (decide Core con lo que el iPhone puede enviar sin preguntar a nadie).
+    func openMode(for bank: BankID) -> BankOpenRefreshMode {
+        bankOpenRefreshMode(
+            required: requiredPSUHeaders[bank], available: BankSync.localPSUHeaders(),
+            presenceRefused: presenceRefused.contains(bank))
     }
 
     /// Lee del Llavero (y respaldo de la lista en memoria) únicamente los nombres de cabeceras PSU requeridas.
@@ -43,8 +58,10 @@ final class BankSyncStatus {
         if DemoMode.isActive { return }
         #endif
         var next: [BankID: [String]] = [:]
+        var refused: Set<BankID> = []
         for bank in BankID.allCases {
             if let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil {
+                if session.isPSURejected(now: Date()) { refused.insert(bank) }
                 if let req = session.requiredPSUHeaders {
                     next[bank] = req
                 } else if let list = cachedASPSPs,
@@ -54,6 +71,7 @@ final class BankSyncStatus {
             }
         }
         requiredPSUHeaders = next
+        presenceRefused = refused
     }
 }
 
@@ -67,6 +85,10 @@ actor BankSync {
 
     private var running = false
     private var queuedAfterConnect: [BankID: Bool] = [:]
+    private var runningTrigger: SyncTrigger?
+    private var queuedOpen = false
+    /// m5: el `GET /aspsps` del diagnóstico de Ajustes se intenta una sola vez por ejecución de la app.
+    private var prefetchTried = false
     nonisolated static var isEnabled: Bool {
         #if DEBUG
         if DemoMode.isActive { return false }
@@ -92,10 +114,21 @@ actor BankSync {
 
     /// Al abrir la app: solo si ya se superó el bloqueo y está de verdad en primer plano EN ESTE MOMENTO
     /// (se lee el estado vivo, no el de cuando se pidió).
+    /// Saldo 2: la fase de escena de SwiftUI y `applicationState` no cambian en el mismo instante (arranque en frío, vuelta
+    /// del Face ID): si aún no está `.active`, se espera un poco (hasta 3 s) en vez de perder la consulta. Si la app se va
+    /// a segundo plano mientras tanto, no se hace.
     @MainActor
     static func refreshOnOpen(isUnlocked: Bool) {
-        guard isUnlocked, UIApplication.shared.applicationState == .active else { return }
-        Task { _ = await BankSync.shared.refresh(trigger: .appOpen, isUnlocked: true) }
+        guard isUnlocked else { return }
+        Task { @MainActor in
+            var waited = 0
+            while UIApplication.shared.applicationState != .active {
+                guard UIApplication.shared.applicationState == .inactive, waited < 12, !Task.isCancelled else { return }
+                try? await Task.sleep(for: .milliseconds(250))
+                waited += 1
+            }
+            _ = await BankSync.shared.refresh(trigger: .appOpen, isUnlocked: true)
+        }
     }
 
     /// Un banco se conectó, renovó o desconectó: se rehacen los avisos de caducidad y, si sigue conectado, se consulta.
@@ -112,10 +145,19 @@ actor BankSync {
             if trigger == .afterConnect {
                 for b in banks { queuedAfterConnect[b] = (queuedAfterConnect[b] ?? false) || isUnlocked }
             }
+            // Saldo 2: abrir la app mientras va una consulta de segundo plano (o tras conectar) no se pierde: se hace
+            // al terminar esa, ya con el dueño delante. Dos aperturas seguidas no se apuntan (la segunda no aportaría).
+            if trigger == .appOpen, isUnlocked, bank == nil, runningTrigger != .appOpen, runningTrigger != .manual {
+                queuedOpen = true
+            }
             return Dictionary(uniqueKeysWithValues: banks.map { ($0, SyncOutcome.skipped(.fresh)) })
         }
         running = true
-        defer { running = false }
+        runningTrigger = trigger
+        defer {
+            running = false
+            runningTrigger = nil
+        }
 
         var results = await runBanks(banks, trigger: trigger, isUnlocked: isUnlocked)
         // Lo que pidieron "tras conectar" mientras tanto, ya sin nadie más en marcha.
@@ -128,6 +170,13 @@ actor BankSync {
             }
         }
         queuedAfterConnect = [:]
+        // La apertura que llegó mientras tanto (una sola vez; `runBanks` vuelve a exigir primer plano).
+        if queuedOpen, !Task.isCancelled {
+            queuedOpen = false
+            runningTrigger = .appOpen
+            results.merge(await runBanks(BankID.allCases, trigger: .appOpen, isUnlocked: true)) { _, new in new }
+        }
+        queuedOpen = false
         await rescheduleReminders()
         return results
     }
@@ -135,7 +184,8 @@ actor BankSync {
     /// Para el diagnóstico de Ajustes: si algún banco conectado todavía no tiene `requiredPSUHeaders` leído
     /// (sesión guardada antes de L1), consulta `GET /aspsps` una sola vez y guarda los nombres requeridos.
     func prefetchMissingRequiredPSUHeaders() async {
-        guard Self.isEnabled else { return }
+        guard Self.isEnabled, !prefetchTried else { return }
+        prefetchTried = true
         let links = (try? SharedStore.make().load().links) ?? [:]
         var aspspCache: [String: [EBASPSP]] = [:]
         for bank in BankID.allCases where links[bank] != nil {
@@ -256,7 +306,8 @@ actor BankSync {
         for bank: BankID,
         session: StoredSession,
         aspspCache: inout [String: [EBASPSP]],
-        forceNetwork: Bool
+        forceNetwork: Bool,
+        persist: Bool = true
     ) async -> [String]? {
         let countryKey = session.aspspCountry.uppercased()
         var list: [EBASPSP]?
@@ -285,28 +336,36 @@ actor BankSync {
             return nil
         }
         let resolved = matched.requiredPSUHeaders ?? []
-        persistRequiredPSUHeaders(resolved, for: bank, expectedSessionID: session.sessionID)
+        if persist {
+            await updateStoredSession(bank, expectedSessionID: session.sessionID) { $0.requiredPSUHeaders = resolved }
+        }
         await BankSyncStatus.shared.updateRequiredPSUHeaders(bank, resolved)
         return resolved
     }
 
-    private func persistRequiredPSUHeaders(_ headers: [String]?, for bank: BankID, expectedSessionID: String) {
-        let item = KeychainVault.session(for: bank)
-        guard var current = (try? KeychainVault.codable(StoredSession.self, for: item)) ?? nil,
-              current.sessionID == expectedSessionID else { return }
-        current.requiredPSUHeaders = headers
-        try? KeychainVault.setCodable(current, for: item)
+    /// Cambia la sesión guardada en el Llavero (mismo elemento, campos opcionales) solo si sigue siendo la misma sesión.
+    /// m3/n1: la lectura, la comparación y la escritura van juntas en el `MainActor`, donde también escribe
+    /// `BankConnector` al (re)conectar: una reconexión no puede colarse en medio y quedar pisada por la sesión vieja.
+    private func updateStoredSession(
+        _ bank: BankID, expectedSessionID: String, _ change: @escaping @Sendable (inout StoredSession) -> Void
+    ) async {
+        await MainActor.run {
+            let item = KeychainVault.session(for: bank)
+            guard var current = (try? KeychainVault.codable(StoredSession.self, for: item)) ?? nil,
+                  current.sessionID == expectedSessionID else { return }
+            change(&current)
+            try? KeychainVault.setCodable(current, for: item)
+        }
     }
 
-    /// Anota en la sesión del Llavero (mismo elemento, campo opcional) que el banco rechazó las cabeceras PSU con 422;
-    /// la marca sobrevive a un arranque en frío y caduca sola (`SyncPolicy.psuRejectionTTL`).
-    private func persistPSURejection(for bank: BankID, expectedSessionID: String, at: Date) {
-        let item = KeychainVault.session(for: bank)
-        guard var current = (try? KeychainVault.codable(StoredSession.self, for: item)) ?? nil,
-              current.sessionID == expectedSessionID else { return }
-        current.psuRejectedAt = at
-        try? KeychainVault.setCodable(current, for: item)
+    /// Anota en la sesión del Llavero que el banco no aceptó como «dueño delante» lo que enviamos (422 de cabeceras PSU,
+    /// o 429 con ellas): la marca sobrevive a un arranque en frío y caduca sola (`SyncPolicy.psuRejectionTTL`); hasta
+    /// entonces ese banco va por el cupo y Ajustes lo dice.
+    private func persistPresenceRefused(for bank: BankID, expectedSessionID: String, at: Date) async {
+        await updateStoredSession(bank, expectedSessionID: expectedSessionID) { $0.psuRejectedAt = at }
+        await BankSyncStatus.shared.setPresenceRefused(bank, true)
     }
+
 
     /// `nil` = cancelada: ni éxito ni fallo, no se anota nada más y el banco no aparece en el resultado.
     private func sync(
@@ -392,6 +451,11 @@ actor BankSync {
                     linkBeforeAttempt: linkBeforeAttempt, availablePSU: availablePSU,
                     store: store, calendar: calendar)
             }
+            // Saldo 2: un 429 de una consulta que SÍ llevaba cabeceras dice que el banco la contó en su límite diario
+            // igual: desde ahora ese banco va por el cupo (y Ajustes lo dice), además de las 6 h de espera.
+            if marksPresenceRefused(error, sentWithPSU: effectivePSU != nil) {
+                await persistPresenceRefused(for: bank, expectedSessionID: session.sessionID, at: Date())
+            }
             return await recordFailure(bank, error, startedSession: session.sessionID, attemptAt: attemptAt, store: store)
         }
     }
@@ -452,17 +516,17 @@ actor BankSync {
     ) async -> SyncOutcome? {
         var freshCache: [String: [EBASPSP]] = [:]
         let refreshed = await fetchAndStoreRequiredPSUHeaders(
-            for: bank, session: session, aspspCache: &freshCache, forceNetwork: true)
-        if let refreshed {
-            if psuHeaders(for: trigger, required: refreshed, available: availablePSU) != nil {
-                persistPSURejection(for: bank, expectedSessionID: session.sessionID, at: Date())
-            }
-        } else {
-            persistRequiredPSUHeaders(nil, for: bank, expectedSessionID: session.sessionID)
-            await BankSyncStatus.shared.updateRequiredPSUHeaders(bank, nil)
-            persistPSURejection(for: bank, expectedSessionID: session.sessionID, at: Date())
+            for: bank, session: session, aspspCache: &freshCache, forceNetwork: true, persist: false)
+        // n1: una sola escritura en el Llavero con la lista nueva (o «sin comprobar») y, si hace falta, la marca.
+        let stillSatisfiable = refreshed.map { psuHeaders(for: trigger, required: $0, available: availablePSU) != nil }
+        let markRefused = stillSatisfiable ?? true
+        let rejectedAt = Date()
+        await updateStoredSession(bank, expectedSessionID: session.sessionID) { stored in
+            stored.requiredPSUHeaders = refreshed
+            if markRefused { stored.psuRejectedAt = rejectedAt }
         }
-
+        if refreshed == nil { await BankSyncStatus.shared.updateRequiredPSUHeaders(bank, nil) }
+        if markRefused { await BankSyncStatus.shared.setPresenceRefused(bank, true) }
         let liveSession = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
         guard liveSession?.sessionID == session.sessionID else { return nil }
         let liveState = (try? store.load()) ?? LedgerState()

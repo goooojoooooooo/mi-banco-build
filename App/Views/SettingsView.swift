@@ -75,6 +75,17 @@ struct SettingsView: View {
         ).primary
     }
 
+    /// «Se actualiza al abrir la app», «Este banco solo deja 4 consultas al día: la próxima, a las 13:00» o «El banco ha
+    /// pedido esperar hasta las 07:28». Decide Core; aquí solo se le pasa lo que se sabe del banco.
+    private func bankRefreshNote(for bank: BankID, now: Date) -> String? {
+        guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
+        // Con una espera en marcha, la línea de estado de encima ya la dice («El banco ha pedido esperar · vuelve a las…»).
+        if let until = model.state.links[bank]?.backoffUntil, until > now { return nil }
+        return bankOpenRefreshNote(
+            link: model.state.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
+            calendar: DateText.madridCalendar)
+    }
+
     var body: some View {
         NavigationStack {
             // `timeline.date` es el comienzo del minuto (hasta 59 s antes de ahora): «hace 4 min» cuando ya son 5. Se dibuja con
@@ -113,6 +124,15 @@ struct SettingsView: View {
                                             .foregroundStyle(Theme.label3)
                                             .contentTransition(.opacity)
                                             .animation(motion.calmAnimation(.row), value: bankPrimaryStatus(for: bank, now: now))
+                                        // Saldo 2: si se pone al día al abrir o cuándo será la próxima consulta, sin
+                                        // palabras técnicas.
+                                        if let note = bankRefreshNote(for: bank, now: now) {
+                                            Text(note)
+                                                .titan(.meta)
+                                                .foregroundStyle(Theme.label3)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
+                                        }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: "chevron.right")

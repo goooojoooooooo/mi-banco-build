@@ -41,6 +41,9 @@ struct SettingsView: View {
     /// Solo los campos que el usuario ha editado se guardan; el resto sigue al modelo.
     @State private var dirty: Set<BankID> = []
     @State private var showAccounts = false
+    /// Remunerada 2: destello breve de la fila de la remunerada al llegar desde «Todo» (sin él con Reducir movimiento).
+    @State private var savingsHighlight = false
+    private static let savingsRowID = "settings-savings-row"
     @State private var pushedBank: BankID?
     @State private var showConnectionGuide = false
     @FocusState private var focused: BankID?
@@ -80,6 +83,8 @@ struct SettingsView: View {
             // `timeline.date` es el comienzo del minuto (hasta 59 s antes de ahora): «hace 4 min» cuando ya son 5. Se dibuja con
             // la hora de verdad y el `TimelineView` solo marca cuándo volver a dibujar (U80).
             TimelineView(.everyMinute) { _ in
+                // Remunerada 2: `savingsProxy` lleva hasta la pregunta cuando se llega desde «Todo».
+                ScrollViewReader { savingsProxy in
                 let now = AppClock.now
                 Form {
                     // Avisos va primero: los avisos al instante son lo primero que pidió el dueño, y la guía se encuentra
@@ -165,7 +170,9 @@ struct SettingsView: View {
                                        focused: $focused, onSubmit: { commit(bank) })
                             // La cuenta remunerada va debajo de Revolut: Enable Banking no la da y se sigue aparte.
                             if bank == .rev {
-                                SavingsRow(savings: model.snapshot.savings, onOpen: { present(.savings) })
+                                SavingsRow(savings: model.snapshot.savings, highlighted: savingsHighlight,
+                                           onOpen: { present(.savings) })
+                                    .id(Self.savingsRowID)
                                 // Remunerada 2: los traspasos del día de la base que no se sabe si ya estaban en el saldo.
                                 // La lista sale de la instantánea (se calcula una vez por cambio del libro, no en cada dibujo).
                                 if let base = model.snapshot.savings?.baselineAt {
@@ -263,6 +270,9 @@ struct SettingsView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .listSectionSpacing(.compact)
                 .background(Theme.canvas.ignoresSafeArea())
+                .onAppear { showSavingsQuestion(savingsProxy) }
+                .onChange(of: SavingsQuestionRoute.shared.pending) { _, _ in showSavingsQuestion(savingsProxy) }
+                }
             }
             .navigationTitle("Ajustes")
             .navigationDestination(isPresented: $showAccounts) {
@@ -395,6 +405,35 @@ struct SettingsView: View {
     #endif
 
     /// Suelta el foco de un saldo en edición sin animación (ver `onChange(of: preferences.privateMode)`).
+    /// Remunerada 2: desde el enlace de «Todo». Cierra la ficha de banco (o Cuentas, o la guía) que hubiera abierta, se
+    /// desplaza hasta la primera pregunta (o la fila de la remunerada) y la marca un momento. Con Reducir movimiento, sin
+    /// desplazamiento animado ni destello.
+    private func showSavingsQuestion(_ proxy: ScrollViewProxy) {
+        guard SavingsQuestionRoute.shared.pending else { return }
+        SavingsQuestionRoute.shared.pending = false
+        let covered = pushedBank != nil || showAccounts || showConnectionGuide
+        pushedBank = nil
+        showAccounts = false
+        showConnectionGuide = false
+        focused = nil
+        Task { @MainActor in
+            // Lo que tapaba la lista tiene que haberse ido antes de desplazarla.
+            try? await Task.sleep(for: .milliseconds(covered ? 450 : 150))
+            let first = model.snapshot.savingsToConfirm.first?.id
+            let scroll = {
+                if let first { proxy.scrollTo(first, anchor: .center) } else { proxy.scrollTo(Self.savingsRowID, anchor: .center) }
+            }
+            if motion.reduce {
+                scroll()
+                return
+            }
+            withAnimation(motion.calmAnimation(.snap)) { scroll() }
+            withAnimation(motion.fade) { savingsHighlight = true }
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(motion.fade) { savingsHighlight = false }
+        }
+    }
+
     private func releaseAmountFocus() {
         #if DEBUG
         if DemoMode.keepsFocusOnEyeClose { return }
@@ -675,6 +714,7 @@ private struct BalanceRow: View {
 /// entrada para ponerla. Abre la hoja única (`RootSheet.savings`). Con el ojo cerrado, ni el saldo ni el interés llevan cifras.
 private struct SavingsRow: View {
     let savings: SavingsBalance?
+    var highlighted = false
     let onOpen: () -> Void
 
     @Environment(AppPreferences.self) private var preferences
@@ -716,7 +756,7 @@ private struct SavingsRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings-savings")
-        .listRowBackground(Theme.grouped)
+        .listRowBackground(highlighted ? Theme.raised : Theme.grouped)
         .listRowSeparatorTint(Theme.separator)
     }
 }

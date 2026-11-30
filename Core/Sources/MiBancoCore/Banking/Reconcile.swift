@@ -193,11 +193,13 @@ extension Ledger {
                 }
             }
             if !toDelete.isEmpty {
-                carrySavingsAnswers(removing: toDelete)
+                carrySavingsAnswers(removing: toDelete, now: now)
                 state.movements.removeAll { toDelete.contains($0.id) }
                 report.removed = toDelete.count
             }
         }
+        // Remunerada 2: un apuntado que llega tras desaparecer su pendiente recibe su respuesta o su duda.
+        if channel == .bank { settleWaitingSavingsTransfers(now: now) }
         return report
     }
 

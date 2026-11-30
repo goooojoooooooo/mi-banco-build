@@ -351,9 +351,13 @@ final class LedgerModel {
 
     /// Pone o corrige la cuenta remunerada: el saldo de ahora pasa a ser la base (Plan 12).
     /// Remunerada 2: con el mismo saldo que se ve (solo cambia el interés, o nada) se queda la base y sus respuestas.
-    func setSavings(cents: Int, annualRateBasisPoints: Int?) throws {
+    /// `shownCents`: la cifra que enseñaba la hoja; se compara con esa (ronda 2: a caballo de la medianoche).
+    func setSavings(cents: Int, annualRateBasisPoints: Int?, shownCents: Int? = nil) throws {
         var newBaseline = false
-        try mutate { newBaseline = $0.saveSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock) }
+        try mutate {
+            newBaseline = $0.saveSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock,
+                                         shownCents: shownCents)
+        }
         if newBaseline { refreshRevolutForSavingsBase() }
     }
 

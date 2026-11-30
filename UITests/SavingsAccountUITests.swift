@@ -315,7 +315,50 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 15), "«Todo» no dice que hay un traspaso por confirmar")
         XCTAssertEqual(link.label, "Hay un traspaso con la remunerada por confirmar. Abre Ajustes.")
         link.tap()
-        _ = confirmPrompt(app)
+        // Ronda 2: cae delante de la pregunta, sin tener que desplazarse.
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(8) { add.exists && add.isHittable }, "Tras el enlace, «No, súmalo» no está a la vista")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "Tras el enlace, «Sí, ya estaba» no está a la vista")
+    }
+
+    /// Ronda 2: aunque Ajustes se quedara desplazado hasta abajo, el enlace de «Todo» lleva hasta la pregunta.
+    func testHomeLinkLandsOnTheQuestionFromAScrolledSettings() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset"])
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
+        app.tabBars.buttons["Ajustes"].tap()
+        for _ in 0..<5 { app.swipeUp() }
+        app.tabBars.buttons["Inicio"].tap()
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
+        link.tap()
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(8) { add.exists && add.isHittable }, "El enlace no lleva hasta la pregunta")
+    }
+
+    /// Ronda 2: con letra de accesibilidad el enlace no se corta y no pisa la línea de la remunerada.
+    func testHomeLinkAtAccessibilitySizes() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 15), "«Todo» no dice que hay un traspaso por confirmar")
+        let line = any(app, "card-savings")
+        XCTAssertTrue(line.waitForExistence(timeout: 8), "Falta la línea de la remunerada")
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44, "El enlace mide menos de 44 pt")
+        XCTAssertGreaterThanOrEqual(link.frame.minY, line.frame.maxY - 1, "El enlace pisa la línea de la remunerada")
+    }
+
+    /// Ronda 2: cambiar solo el interés avisa de que la estimación se rehace desde el día del saldo.
+    func testChangingOnlyTheRateSaysTheEstimateIsRecalculated() {
+        let app = launch(["-MiBancoDemoScreen", "ajustes"])
+        savingsRow(app).tap()
+        let rate = app.textFields["savings-rate-field"]
+        XCTAssertTrue(rate.waitForExistence(timeout: 5), "No se abrió la hoja")
+        XCTAssertFalse(any(app, "savings-rate-recalc").exists, "Avisa sin haber cambiado el interés")
+        rate.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        rate.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "3")
+        let note = any(app, "savings-rate-recalc")
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "No dice que la estimación se recalcula")
+        XCTAssertEqual(note.label, "Con el interés nuevo, la estimación se recalcula desde el día en que pusiste el saldo.")
     }
 
     func testHomeLineHasNoDigitsWithTheEyeClosed() {

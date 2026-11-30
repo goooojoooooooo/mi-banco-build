@@ -18,14 +18,42 @@ public struct SavingsAccount: Codable, Equatable, Sendable {
     /// Lo que respondió el dueño a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?», por el id del movimiento
     /// (`uuidString`). Solo para los traspasos por confirmar; nil = ninguna respuesta (no se escribe).
     public var transferAnswers: [String: SavingsTransferAnswer]?
+    /// Apuntados que heredaron la duda de su pendiente (desaparecido, con otra clave): siguen por confirmar aunque por sí
+    /// solos parezcan posteriores. Por id (`uuidString`); nil = ninguno (no se escribe).
+    public var unsureTransferIDs: [String]?
+    /// Pendientes por confirmar (o ya respondidos, o de antes de la base) que el banco dejó de dar sin que hubiera llegado
+    /// su apuntado: esperan a que llegue (mismo importe, texto de la remunerada, a 3 días o menos) para pasarle su respuesta o
+    /// su duda. Como mucho 20 y 10 días. nil = ninguno (no se escribe).
+    public var waitingTransfers: [SavingsWaitingTransfer]?
 
     public init(baselineCents: Int, baselineAt: Date, annualRateBasisPoints: Int? = nil, coveredThrough: Date? = nil,
-                transferAnswers: [String: SavingsTransferAnswer]? = nil) {
+                transferAnswers: [String: SavingsTransferAnswer]? = nil, unsureTransferIDs: [String]? = nil,
+                waitingTransfers: [SavingsWaitingTransfer]? = nil) {
         self.baselineCents = baselineCents
         self.baselineAt = baselineAt
         self.annualRateBasisPoints = annualRateBasisPoints
         self.coveredThrough = coveredThrough
         self.transferAnswers = transferAnswers
+        self.unsureTransferIDs = unsureTransferIDs
+        self.waitingTransfers = waitingTransfers
+    }
+}
+
+/// Un pendiente con la remunerada que el banco dejó de dar antes de que llegara su apuntado (`SavingsAccount.waitingTransfers`).
+public struct SavingsWaitingTransfer: Codable, Equatable, Sendable {
+    public var amountCents: Int
+    /// Fecha del pendiente (día de Madrid).
+    public var date: Date
+    /// Cuándo desapareció: el apuntado tiene que llegar después.
+    public var removedAt: Date
+    /// La respuesta que pasa al apuntado; nil = la duda («por confirmar»).
+    public var answer: SavingsTransferAnswer?
+
+    public init(amountCents: Int, date: Date, removedAt: Date, answer: SavingsTransferAnswer?) {
+        self.amountCents = amountCents
+        self.date = date
+        self.removedAt = removedAt
+        self.answer = answer
     }
 }
 
@@ -158,9 +186,11 @@ func savingsTransferCandidates(in state: LedgerState, account: SavingsAccount, n
         }
     }
     let answers = account.transferAnswers ?? [:]
+    let inheritedDoubt = Set(account.unsureTransferIDs ?? [])
     return candidates.compactMap { m in
         guard !skip.contains(m.id) else { return nil }
-        var timing = savingsTransferTiming(m, account)
+        // La duda heredada de su pendiente manda: nunca pasa a «claramente posterior» por haber llegado más tarde.
+        var timing = inheritedDoubt.contains(m.id.uuidString) ? .unsure : savingsTransferTiming(m, account)
         var answer = answers[m.id.uuidString]
         if let pending = pendingOf[m.id] {
             let pendingTiming = savingsTransferTiming(pending, account)
@@ -219,16 +249,18 @@ extension Ledger {
 
     /// ¿Guardar este saldo en el editor sería una base nueva? Solo si cambia el importe respecto al que se ve ahora (o si
     /// aún no hay remunerada). Una base nueva incluye lo que esté por confirmar: el editor lo dice antes de guardar.
-    public func savingsSaveStartsNewBaseline(balanceCents: Int, now: Date) -> Bool {
-        guard state.savings != nil, let shown = savingsBalance(now: now) else { return true }
-        return shown.cents != balanceCents
+    /// `shownCents`: la cifra que enseñaba la hoja (la de su instantánea). Se compara con ESA, no con la de ahora: pasada la
+    /// medianoche la de ahora ya lleva un día más de interés y «Guardar» sin tocar nada no debe poner base nueva.
+    public func savingsSaveStartsNewBaseline(balanceCents: Int, now: Date, shownCents: Int? = nil) -> Bool {
+        guard state.savings != nil, let shown = shownCents ?? savingsBalance(now: now)?.cents else { return true }
+        return shown != balanceCents
     }
 
     /// Guardar desde el editor. Con el mismo saldo que se ve (solo cambia el interés, o nada) se queda la base, la consulta
     /// que la cubre y las respuestas; con otro saldo, base nueva (`setSavings`). Devuelve si se puso una base nueva.
     @discardableResult
-    public mutating func saveSavings(balanceCents: Int, annualRateBasisPoints: Int?, now: Date) -> Bool {
-        guard savingsSaveStartsNewBaseline(balanceCents: balanceCents, now: now) else {
+    public mutating func saveSavings(balanceCents: Int, annualRateBasisPoints: Int?, now: Date, shownCents: Int? = nil) -> Bool {
+        guard savingsSaveStartsNewBaseline(balanceCents: balanceCents, now: now, shownCents: shownCents) else {
             let rate = annualRateBasisPoints.flatMap { $0 > 0 ? $0 : nil }
             if state.savings?.annualRateBasisPoints != rate { state.savings?.annualRateBasisPoints = rate }
             return false
@@ -279,33 +311,107 @@ extension Ledger {
             answers[pair.booked.id.uuidString] = answer
         }
         account.transferAnswers = answers
+        let doubts = (account.unsureTransferIDs ?? []).filter { present.contains($0) && answers[$0] == nil }
+        account.unsureTransferIDs = doubts.isEmpty ? nil : doubts
         state.savings = account
     }
 
     /// La sincronización va a borrar estos movimientos (pendientes que el banco ya no da). Si uno tenía su apuntado con
     /// otra clave, lo que decidía pasa al apuntado: su respuesta, o «ya estaba» si era de antes de la base. Así el
     /// traspaso no se pregunta dos veces ni cuenta tras «Sí, ya estaba». Las respuestas de los borrados se van.
-    mutating func carrySavingsAnswers(removing ids: Set<UUID>) {
+    /// Si no tenía respuesta y era dudoso, pasa la DUDA (`unsureTransferIDs`): el apuntado sigue por confirmar. Si el apuntado
+    /// aún no ha llegado, el pendiente espera en `waitingTransfers` (ver `settleWaitingSavingsTransfers`).
+    mutating func carrySavingsAnswers(removing ids: Set<UUID>, now: Date) {
         guard var account = state.savings, !ids.isEmpty else { return }
         var answers = account.transferAnswers ?? [:]
+        var doubts = Set(account.unsureTransferIDs ?? [])
+        var waiting = account.waitingTransfers ?? []
         let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
-        for pair in Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
-        where ids.contains(pair.pending.id) && !ids.contains(pair.booked.id) && isSavingsTransfer(pair.booked) {
-            let carried = answers[pair.pending.id.uuidString]
-                ?? (savingsTransferTiming(pair.pending, account) == .before ? .alreadyIncluded : nil)
-            if let carried, answers[pair.booked.id.uuidString] == nil { answers[pair.booked.id.uuidString] = carried }
+        let pairs = Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
+        for m in state.movements where ids.contains(m.id) && m.bankStatus == .pending && isSavingsTransfer(m)
+            && !m.flaggedNotMine && m.ownTransfer != false {
+            // Lo que decidía el pendiente: su respuesta; si no la hay, «ya estaba» si era de antes de la base, la duda si
+            // era dudoso. Uno posterior no tiene nada que pasar (su apuntado también lo será).
+            let answer: SavingsTransferAnswer?
+            if let given = answers[m.id.uuidString] {
+                answer = given
+            } else if doubts.contains(m.id.uuidString) {
+                answer = nil
+            } else {
+                switch savingsTransferTiming(m, account) {
+                case .before: answer = .alreadyIncluded
+                case .unsure: answer = nil
+                case .after: continue
+                }
+            }
+            if let pair = pairs.first(where: { $0.pending.id == m.id && !ids.contains($0.booked.id) }),
+               isSavingsTransfer(pair.booked) {
+                let key = pair.booked.id.uuidString
+                if let answer {
+                    if answers[key] == nil { answers[key] = answer }
+                } else if answers[key] == nil {
+                    doubts.insert(key)
+                }
+            } else {
+                waiting.append(SavingsWaitingTransfer(amountCents: m.amountCents, date: m.date, removedAt: now, answer: answer))
+            }
         }
-        for id in ids { answers[id.uuidString] = nil }
+        for id in ids {
+            answers[id.uuidString] = nil
+            doubts.remove(id.uuidString)
+        }
         account.transferAnswers = answers.isEmpty ? nil : answers
+        account.unsureTransferIDs = doubts.isEmpty ? nil : doubts.sorted()
+        let kept = waiting.suffix(Self.savingsWaitingLimit)
+        account.waitingTransfers = kept.isEmpty ? nil : Array(kept)
         if account != state.savings { state.savings = account }
     }
 
+    /// Tras cada consulta del banco: un apuntado que llega después de que su pendiente desapareciera (mismo importe con
+    /// signo, texto de la remunerada, a 3 días de Madrid o menos, visto después de que desapareciera y sin respuesta ni
+    /// duda propias) recibe lo que el pendiente decidía. Lo que lleva más de 10 días esperando se olvida.
+    mutating func settleWaitingSavingsTransfers(now: Date) {
+        guard var account = state.savings, let waiting = account.waitingTransfers, !waiting.isEmpty else { return }
+        var answers = account.transferAnswers ?? [:]
+        var doubts = Set(account.unsureTransferIDs ?? [])
+        var left: [SavingsWaitingTransfer] = []
+        for item in waiting.sorted(by: { $0.removedAt < $1.removedAt })
+        where now.timeIntervalSince(item.removedAt) <= Self.savingsWaitingDays * 86_400 {
+            let day = madridCalendar.startOfDay(for: item.date)
+            let match = state.movements.filter { m in
+                guard m.bank == .rev, m.source.isBankSourced, m.bankStatus == .booked, m.amountCents == item.amountCents,
+                      isSavingsTransfer(m), !m.flaggedNotMine, let seen = m.importedAt, seen >= item.removedAt,
+                      answers[m.id.uuidString] == nil, !doubts.contains(m.id.uuidString) else { return false }
+                let apart = madridCalendar.dateComponents([.day], from: day, to: madridCalendar.startOfDay(for: m.date)).day
+                return apart.map { abs($0) <= 3 } ?? false
+            }.min { abs($0.date.timeIntervalSince(item.date)) < abs($1.date.timeIntervalSince(item.date)) }
+            guard let match else {
+                left.append(item)
+                continue
+            }
+            if let answer = item.answer { answers[match.id.uuidString] = answer } else { doubts.insert(match.id.uuidString) }
+        }
+        account.transferAnswers = answers.isEmpty ? nil : answers
+        account.unsureTransferIDs = doubts.isEmpty ? nil : doubts.sorted()
+        account.waitingTransfers = left.isEmpty ? nil : left
+        if account != state.savings { state.savings = account }
+    }
+
+    static let savingsWaitingLimit = 20
+    static let savingsWaitingDays: TimeInterval = 10
+
     /// El movimiento se borró o es «no es mío»: su respuesta se va con él (y sin respuestas el campo no se escribe).
     mutating func forgetSavingsAnswer(for id: UUID) {
-        guard var account = state.savings, var answers = account.transferAnswers,
-              answers.removeValue(forKey: id.uuidString) != nil else { return }
-        account.transferAnswers = answers.isEmpty ? nil : answers
-        state.savings = account
+        guard var account = state.savings else { return }
+        let key = id.uuidString
+        if var answers = account.transferAnswers, answers.removeValue(forKey: key) != nil {
+            account.transferAnswers = answers.isEmpty ? nil : answers
+        }
+        if let doubts = account.unsureTransferIDs, doubts.contains(key) {
+            let rest = doubts.filter { $0 != key }
+            account.unsureTransferIDs = rest.isEmpty ? nil : rest
+        }
+        if account != state.savings { state.savings = account }
     }
 
     /// Lo que vale ahora la cuenta remunerada; nil si el dueño no la ha puesto.

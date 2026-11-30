@@ -21,7 +21,7 @@ extension DemoMode {
     /// `ledgerDidSyncFromBank`, a los 0,3 s y a los 0,9 s.
     static var simulatesOpenSync: Bool { isActive && arguments.contains("-MiBancoDemoOpenSync") }
 
-    /// `-MiBancoDemoRaceArrival` (con `-MiBancoDemoOpenSync`): a los 2 s del desbloqueo termina una consulta a un banco
+    /// `-MiBancoDemoRaceArrival` (con `-MiBancoDemoOpenSync`): a los 2,6 s del desbloqueo termina una consulta a un banco
     /// (relectura aparte del almacén, que aún no tiene el pago) y 50 ms después llega un pago de Cartera (ronda 1, C1). La
     /// sonda dice al cerrar si el pago está en el libro, en la lista y con «Te quedan» (`llegada=libro,lista,teQuedan`).
     static var racesArrival: Bool { isActive && arguments.contains("-MiBancoDemoRaceArrival") }
@@ -85,7 +85,7 @@ extension DemoMode {
         link.add(to: .main, forMode: .common)
         self.link = link
         Task { [weak self] in
-            // Con la carrera de la llegada se espera más: la relectura repetida tras la llegada acaba hacia los 3,2 s.
+            // Con la carrera de la llegada se espera más: la relectura repetida tras la llegada acaba hacia los 3,8 s.
             try? await Task.sleep(for: .seconds(DemoMode.racesArrival ? 4.5 : Self.window + 0.2))
             self?.publish()
         }

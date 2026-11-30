@@ -497,13 +497,13 @@ final class LedgerModel {
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
     }
 
-    /// Demo (`-MiBancoDemoRaceArrival`, ronda 1 C1): a los 2 s del montaje acaba una consulta a un banco (su relectura
+    /// Demo (`-MiBancoDemoRaceArrival`, ronda 1 C1): a los 2,6 s del montaje (acabadas las relecturas de la apertura) acaba una consulta a un banco (su relectura
     /// aparte lee el almacén SIN el pago) y 50 ms después llega un pago. Al cerrar la sonda se mira si el pago está en el
     /// libro, en la lista y con «Te quedan».
     func demoRaceArrival() {
         guard DemoMode.racesArrival, demoStore != nil else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2_000))
+            try? await Task.sleep(for: .milliseconds(2_600))
             NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
             try? await Task.sleep(for: .milliseconds(50))
             guard let self else { return }

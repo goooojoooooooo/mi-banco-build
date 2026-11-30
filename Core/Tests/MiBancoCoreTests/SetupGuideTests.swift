@@ -82,14 +82,14 @@ private func bankSteps(_ bank: String, other: String) -> [Row] {
             "Toca «Nueva automatización en blanco», busca «Onyx» y toca «Pasar aviso a Onyx».",
             "Pasar aviso a Onyx",
             "Si ves sugerencias antes del buscador, toca primero «Nueva automatización en blanco» y luego «Añadir acción». Si no aparece «Pasar aviso a Onyx», comprueba que has escrito «Onyx» sin errores."),
-        row(4, "Pasa «Notificación»",
-            "Toca «Notificación» y elige la ficha «Notificación» que sale abajo: Onyx detecta el banco solo.",
-            "Notificación",
-            "Solo hay que rellenar este campo. Si en vez de «Notificación» ves «Entrada de atajo», tócala: lleva el aviso entero."),
-        row(4, "Guarda y suma \(other)",
-            "Toca «OK» arriba a la derecha para guardar. Para sumar \(other) al mismo atajo, abre esta automatización en «Automatización», toca «Aplicación» y marca también «\(other)».",
-            "OK",
-            "Una automatización de «Notificación» admite varias aplicaciones: déjala con \(bank) y \(other) marcadas, sin tocar los demás filtros. Onyx detecta el banco de cada aviso. Si tu iPhone no te deja marcar las dos, repite estos pasos eligiendo «\(other)». Para saber si funciona, mira la lista de guías después del próximo aviso."),
+        row(4, "Pasa «Entrada de atajo»",
+            "Toca «Notificación» y elige «Entrada de atajo» en la barra que sale abajo.",
+            "Entrada de atajo",
+            "Es la ficha que lleva el aviso entero. Si no la ves, toca «Notificación» otra vez y desliza la barra hacia un lado."),
+        row(4, "Elige \(bank) y guarda",
+            "En «Banco», toca «Detectar» y elige «\(bank)». Luego toca «OK» arriba a la derecha para guardar.",
+            bank,
+            "Haz una automatización para cada banco: para \(other), repite esta guía eligiendo «\(other)». Si prefieres añadir \(other) a esta misma automatización con «+», deja «Banco» en «Detectar»: Onyx intentará saber el banco por el texto del aviso. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso."),
     ]
 }
 
@@ -283,10 +283,12 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.trunc
     @Test func losUltimosPasosNoPrometenNada() {
         for track in GuideTrack.allCases {
             let last = guideSteps(for: track).last!
-            let prefix = track.isApplePay
-                ? "Toca «OK» arriba a la derecha. Para saber si funciona, mira la lista de guías después "
-                : "Toca «OK» arriba a la derecha para guardar. Para sumar "
-            #expect(last.instruction.hasPrefix(prefix), "\(track)")
+            if track.isApplePay {
+                #expect(last.instruction.hasPrefix("Toca «OK» arriba a la derecha. Para saber si funciona, mira la lista de guías después "), "\(track)")
+            } else {
+                #expect(last.instruction.hasPrefix("En «Banco», toca «Detectar» y elige «\(track.bankName)»."), "\(track)")
+                #expect(last.instruction.hasSuffix("Luego toca «OK» arriba a la derecha para guardar."), "\(track)")
+            }
             #expect(!last.instruction.contains("enterar") && !last.help.contains("no pasa nada"))
             #expect(!last.help.contains("estropea"))
         }
@@ -307,15 +309,19 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.trunc
                 #expect(step.help.hasPrefix("Si solo ves «Entrada de atajo», tócala y busca «\(name)» dentro."))
             }
         }
-        // En las guías rápidas de avisos hay un único campo («Notificación»).
+        // En las guías rápidas de avisos se rellena «Notificación» con la ficha «Entrada de atajo» (lo que enseña iOS 27).
         for track in [GuideTrack.revolut, .tradeRepublic] {
             let fieldSteps = guideSteps(for: track).filter { !$0.focus.isEmpty }
             #expect(fieldSteps.count == 1)
             let step = fieldSteps[0]
             #expect(step.focus == "Notificación")
-            #expect(step.tapTarget == "Notificación")
+            #expect(step.tapTarget == "Entrada de atajo")
             #expect(step.illustration == .quickNoticeInput)
-            #expect(step.instruction.contains("«Notificación»"))
+            #expect(step.instruction.contains("«Notificación»") && step.instruction.contains("«Entrada de atajo»"))
+            // Y el último paso elige el banco en «Banco» (una automatización por banco).
+            let last = guideSteps(for: track).last!
+            #expect(last.instruction.contains("«Banco»") && last.instruction.contains("«\(track.bankName)»"))
+            #expect(last.help.contains("deja «Banco» en «Detectar»"))
         }
     }
 
@@ -377,7 +383,7 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.trunc
 
     @Test func queGuiaHacer() {
         #expect(guideListAdvice == [
-            "Revolut y Trade Republic: 6 pasos en 1 minuto. Un solo atajo vale para los dos; Apple Pay es opcional, por si un aviso no llega.",
+            "Revolut y Trade Republic: 6 pasos en 1 minuto, una automatización para cada banco. Apple Pay es opcional, por si un aviso no llega.",
             "imagin: solo funciona con la guía de Apple Pay.",
         ])
         #expect(GuideTrack.allCases.filter(\.isOptional) == [.walletRevolut, .walletTradeRepublic])
@@ -394,11 +400,11 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.trunc
     }
 
     @Test func nombresDeLasAcciones() {
-        #expect(guideQuickNoticeIntentNames == ["Pasar aviso a Onyx", "Notificación"])
+        #expect(guideQuickNoticeIntentNames == ["Pasar aviso a Onyx", "Notificación", "Banco"])
         #expect(guideNoticeIntentNames == ["Registrar aviso", "Banco", "Título", "Subtítulo", "Cuerpo"])
         #expect(guideWalletIntentNames == ["Registrar pago con Cartera", "Banco", "Importe", "Comercio"])
-        #expect(guideIntentNames == ["Pasar aviso a Onyx", "Notificación",
-                                     "Registrar pago con Cartera", "Banco", "Importe", "Comercio"])
+        #expect(guideIntentNames == ["Pasar aviso a Onyx", "Notificación", "Banco",
+                                     "Registrar pago con Cartera", "Importe", "Comercio"])
         let all = GuideTrack.allCases.flatMap { guideSteps(for: $0).map(\.instruction) }
         for name in guideIntentNames {
             #expect(all.contains { $0.contains("«\(name)»") }, "\(name)")
@@ -408,19 +414,21 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.trunc
         #expect(GuideNames.noticeAction == guideNoticeIntentNames[0])
         #expect(GuideNames.walletAction == guideWalletIntentNames[0])
         #expect(GuideNames.bankField == "Banco")
+        #expect(GuideNames.bankField == guideQuickNoticeIntentNames[2])
+        #expect(GuideNames.detectBank == "Detectar")
     }
 
     @Test func nombresSinVerificarFijados() {
         #expect(GuideNames.unverified == [
             "Automatización", "Nueva automatización", "Aplicación", "OK", "Ejecutar inmediatamente",
-            "Notificar al ejecutar", "Siguiente", "Nueva automatización en blanco", "Añadir acción", "Entrada de atajo",
+            "Notificar al ejecutar", "Siguiente", "Nueva automatización en blanco", "Añadir acción",
             "Importe", "Comercio",
         ])
         // Lo que nadie ha visto todavía en pantalla: dónde sale la ficha de cada disparador.
-        #expect(GuideNames.unverifiedPlaces == ["ficha «Notificación» bajo el campo", "ficha «Transacción» bajo el campo"])
-        // Lo que el dueño ya vio en su móvil no está en la lista.
+        #expect(GuideNames.unverifiedPlaces == ["ficha «Transacción» bajo el campo"])
+        // Lo que el dueño ya vio en su móvil no está en la lista (también «Entrada de atajo», bajo «Pasar aviso a Onyx»).
         for confirmed in [GuideNames.shortcutsApp, GuideNames.notificationTrigger, GuideNames.transactionTrigger,
-                          GuideNames.walletApp] {
+                          GuideNames.walletApp, GuideNames.shortcutInput] {
             #expect(!GuideNames.unverified.contains(confirmed))
         }
         // Cada nombre sin verificar sale de verdad en algún texto de la guía.

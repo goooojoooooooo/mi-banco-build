@@ -59,6 +59,9 @@ public struct Movement: Codable, Equatable, Identifiable, Sendable {
     /// transferencia del banco, «Transfer»/«To X» del extracto de Revolut). nil = sin señal (los libros de antes no lo
     /// traen). Al enlazar fuentes, un true no se pierde. Ver `isPersonPayment`.
     public var personPayment: Bool?
+    /// Código de categoría de comercio ISO 18245 (4 dígitos) que da el banco o el extracto (p. ej. «5812» restaurante,
+    /// «5945» juguetería/videojuegos). nil = no llegó (los libros de antes no lo traen y no se escribe si es nil).
+    public var merchantCategoryCode: String?
     /// true = el aviso que lo creó decía «pendiente»: si luego llega el aviso del cargo, es el mismo pago (ver `ingest`).
     public var noticePending: Bool?
     /// Huella y hora del aviso del cargo que se fundió con este pendiente (la hora del movimiento NO se mueve: una lectura
@@ -82,8 +85,9 @@ public struct Movement: Codable, Equatable, Identifiable, Sendable {
                 bankRef: String? = nil, statementRef: String? = nil, bankStatus: BankStatus? = nil,
                 importedAt: Date? = nil, dayOnly: Bool = false, bankMerchant: String? = nil,
                 excludedFromSpending: Bool = false, linkedAt: Date? = nil, firstSeenStatus: BankStatus? = nil,
-                bookedDay: Date? = nil, personPayment: Bool? = nil, noticePending: Bool? = nil,
-                settledFingerprint: String? = nil, settledAt: Date? = nil, pendingMerchantKey: String? = nil) {
+                bookedDay: Date? = nil, personPayment: Bool? = nil, merchantCategoryCode: String? = nil,
+                noticePending: Bool? = nil, settledFingerprint: String? = nil, settledAt: Date? = nil,
+                pendingMerchantKey: String? = nil) {
         self.id = id
         self.bank = bank
         self.amountCents = amountCents
@@ -110,6 +114,7 @@ public struct Movement: Codable, Equatable, Identifiable, Sendable {
         self.firstSeenStatus = firstSeenStatus
         self.bookedDay = bookedDay
         self.personPayment = personPayment
+        self.merchantCategoryCode = merchantCategoryCode
         self.noticePending = noticePending
         self.settledFingerprint = settledFingerprint
         self.settledAt = settledAt
@@ -120,7 +125,7 @@ public struct Movement: Codable, Equatable, Identifiable, Sendable {
         case id, bank, amountCents, merchant, kind, source, date, pairedAcrossSources, fingerprint, pairedFingerprint, isShop
         case note, flaggedNotMine, category, ownTransfer
         case bankRef, statementRef, bankStatus, importedAt, dayOnly, bankMerchant, excludedFromSpending, linkedAt
-        case firstSeenStatus, bookedDay, personPayment, noticePending
+        case firstSeenStatus, bookedDay, personPayment, merchantCategoryCode, noticePending
         case settledFingerprint, settledAt, pendingMerchantKey
     }
 
@@ -153,6 +158,7 @@ public struct Movement: Codable, Equatable, Identifiable, Sendable {
         firstSeenStatus = try c.decodeIfPresent(BankStatus.self, forKey: .firstSeenStatus)
         bookedDay = try c.decodeIfPresent(Date.self, forKey: .bookedDay)
         personPayment = try c.decodeIfPresent(Bool.self, forKey: .personPayment)
+        merchantCategoryCode = try c.decodeIfPresent(String.self, forKey: .merchantCategoryCode)
         noticePending = try c.decodeIfPresent(Bool.self, forKey: .noticePending)
         settledFingerprint = try c.decodeIfPresent(String.self, forKey: .settledFingerprint)
         settledAt = try c.decodeIfPresent(Date.self, forKey: .settledAt)
@@ -269,13 +275,20 @@ public struct LedgerState: Codable, Equatable, Sendable {
     public var statementCoverage: [BankID: [DateInterval]]
     /// Primer y último aviso visto por cada guía de Atajos (clave: `GuideTrack.rawValue`).
     public var guideSightings: [String: GuideSighting]
+    /// La cuenta remunerada de Revolut que puso el dueño (Plan 12); nil = no hay y no se escribe: los libros de antes se
+    /// leen y se vuelven a guardar igual.
+    public var savings: SavingsAccount?
+    /// Lo último que llegó por «Pasar aviso a Onyx», por banco (`quickNoticeLogKey`): solo la hora y qué se hizo, sin
+    /// cifras ni texto. nil = nunca ha llegado nada y no se escribe (los libros de antes se leen igual).
+    public var quickNoticeLog: [String: QuickNoticeSighting]?
 
     public init(balances: [BankID: ManualBalance] = [:], movements: [Movement] = [], unread: [UnreadNotice] = [],
                 alertSettings: AlertSettings = AlertSettings(), mutedMerchants: Set<String> = [],
                 categoryOverrides: [String: SpendingCategory] = [:], budgets: Budgets = Budgets(),
                 dismissedSubscriptions: Set<String> = [],
                 links: [BankID: BankLinkInfo] = [:], statementCoverage: [BankID: [DateInterval]] = [:],
-                guideSightings: [String: GuideSighting] = [:]) {
+                guideSightings: [String: GuideSighting] = [:], savings: SavingsAccount? = nil,
+                quickNoticeLog: [String: QuickNoticeSighting]? = nil) {
         self.balances = balances
         self.movements = movements
         self.unread = unread
@@ -287,10 +300,12 @@ public struct LedgerState: Codable, Equatable, Sendable {
         self.links = links
         self.statementCoverage = statementCoverage
         self.guideSightings = guideSightings
+        self.savings = savings
+        self.quickNoticeLog = quickNoticeLog
     }
 
     private enum CodingKeys: String, CodingKey { case balances, movements, unread, alertSettings, mutedMerchants, categoryOverrides, budgets, dismissedSubscriptions
-        case links, statementCoverage, guideSightings
+        case links, statementCoverage, guideSightings, savings, quickNoticeLog
     }
 
     /// Los libros guardados antes de los avisos no traen ajustes ni silenciados: valores por defecto.
@@ -308,6 +323,9 @@ public struct LedgerState: Codable, Equatable, Sendable {
         statementCoverage = try c.decodeIfPresent([BankID: [DateInterval]].self, forKey: .statementCoverage) ?? [:]
         // Tolerante: un registro ausente o estropeado no impide abrir el libro.
         guideSightings = (try? c.decodeIfPresent([String: GuideSighting].self, forKey: .guideSightings)) ?? [:]
+        savings = try c.decodeIfPresent(SavingsAccount.self, forKey: .savings)
+        // Tolerante, como el registro de las guías: estropeado o ausente = nada que enseñar.
+        quickNoticeLog = (try? c.decodeIfPresent([String: QuickNoticeSighting].self, forKey: .quickNoticeLog)) ?? nil
     }
 }
 
@@ -518,6 +536,8 @@ public struct Ledger: Sendable {
                 restored.guideSightings[key] = local
             }
         }
+        // El registro de «Pasar aviso a Onyx» es de este iPhone (dice si SU automatización funciona): no sale de una copia.
+        restored.quickNoticeLog = state.quickNoticeLog
         state = restored
     }
 
@@ -541,7 +561,8 @@ public struct Ledger: Sendable {
         body(&state.alertSettings)
     }
 
-    public mutating func ingest(_ input: IngestInput, now: Date) -> IngestOutcome {
+    public mutating func ingest(_ rawInput: IngestInput, now: Date) -> IngestOutcome {
+        let input = sanitizeIngestInput(rawInput)
         state.recordGuideSighting(for: input, now: now)
         let bank: BankID
         let parsed: ParsedMovement
@@ -559,7 +580,15 @@ public struct Ledger: Sendable {
             case .unreadable:
                 return storeUnread(bank: b, text: [title, subtitle, body].compactMap { $0 }.joined(separator: "\n"), now: now)
             case .movement(let m):
-                parsed = m
+                parsed = ParsedMovement(
+                    kind: m.kind,
+                    amountCents: m.amountCents,
+                    merchant: sanitizeMerchant(m.merchant),
+                    reportedBalanceCents: m.reportedBalanceCents,
+                    merchantIsShop: m.merchantIsShop,
+                    personPayment: m.personPayment,
+                    isPending: m.isPending
+                )
             }
         case let .wallet(b, amount, merchant):
             bank = b
@@ -567,8 +596,9 @@ public struct Ledger: Sendable {
             guard let cents = parseAmountToCents(Substring(amount)) else {
                 return storeUnread(bank: b, text: amount, now: now)
             }
+            let cleanMerchant = sanitizeMerchant(merchant)
             // Apple Pay con comercio: siempre una compra en una tienda.
-            parsed = ParsedMovement(kind: .payment, amountCents: cents, merchant: merchant, merchantIsShop: !(merchant ?? "").isEmpty)
+            parsed = ParsedMovement(kind: .payment, amountCents: cents, merchant: cleanMerchant, merchantIsShop: cleanMerchant != nil)
         }
 
         let signed = parsed.kind == .payment ? -parsed.amountCents : parsed.amountCents
@@ -680,18 +710,19 @@ public struct Ledger: Sendable {
     /// comercio antiguo tenía una categoría «para todo el comercio» y la nueva no tiene ninguna, la categoría pasa al propio
     /// movimiento para no perderla con el cambio de clave.
     mutating func setMerchantKeepingCategory(_ merchant: String?, at i: Int) {
+        let clean = sanitizeMerchant(merchant)
         let oldKey = normalizeMerchant(state.movements[i].merchant ?? "")
-        let newKey = normalizeMerchant(merchant ?? "")
+        let newKey = normalizeMerchant(clean ?? "")
         if oldKey != newKey, !oldKey.isEmpty, state.movements[i].category == nil,
            let inherited = state.categoryOverrides[oldKey], state.categoryOverrides[newKey] == nil {
             state.movements[i].category = inherited
         }
-        state.movements[i].merchant = merchant
+        state.movements[i].merchant = clean
     }
 
     /// Un aviso sin leer idéntico dentro de la ventana de reentrega no se guarda dos veces.
     private mutating func storeUnread(bank: BankID?, text raw: String, now: Date) -> IngestOutcome {
-        let text = String(raw.prefix(Self.unreadTextLimit))
+        let text = sanitizeNoticeField(raw, maxLength: Self.unreadTextLimit) ?? ""
         let repeated = state.unread.contains {
             $0.bank == bank && $0.text == text && abs($0.date.timeIntervalSince(now)) <= Self.redeliveryWindow
         }
@@ -864,7 +895,9 @@ public struct Ledger: Sendable {
         return true
     }
 
-    public func total() -> Int? {
+    /// Solo los saldos de los tres bancos. El total que se ENSEÑA (Inicio, Live Activity, asistente, resumen) es
+    /// `total(now:)`, que suma también la cuenta remunerada: no uses este para eso.
+    public func banksTotal() -> Int? {
         let known = BankID.allCases.compactMap { balance($0)?.cents }
         return known.isEmpty ? nil : known.reduce(0, +)
     }

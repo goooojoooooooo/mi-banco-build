@@ -21,7 +21,7 @@ struct SettingsView: View {
     var importTradeRepublic: () -> Void = {}
 
     @AppStorage("lockEnabled") private var lockEnabled = true
-    @AppStorage(MerchantLogos.downloadsKey) private var logoDownloads = true
+    @AppStorage(MerchantLogos.downloadsKey) private var logoDownloads = LogoCachePolicy.defaultDownloadsEnabled
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
     /// El movimiento tal como lo ve el kit: la fila «Animaciones» dice el nivel que de verdad está en uso.
@@ -163,6 +163,10 @@ struct SettingsView: View {
                             BalanceRow(bank: bank, info: model.snapshot.balances[bank], link: model.state.links[bank],
                                        now: now, text: binding(bank), error: errors[bank], saved: savedFlash.contains(bank),
                                        focused: $focused, onSubmit: { commit(bank) })
+                            // La cuenta remunerada va debajo de Revolut: Enable Banking no la da y se sigue aparte.
+                            if bank == .rev {
+                                SavingsRow(savings: model.snapshot.savings, onOpen: { present(.savings) })
+                            }
                         }
                     Button {
                         showAccounts = true
@@ -227,15 +231,20 @@ struct SettingsView: View {
 
                 Section {
                     Toggle(isOn: $logoDownloads) {
-                        OptionLabel(title: "Descargar logos que falten", detail: "Para tiendas que la app no conoce", systemImage: "arrow.down.to.line")
+                        OptionLabel(
+                            title: "Descargar logos que falten",
+                            detail: "Si lo activas, consulta el nombre del comercio en Google. Nunca envía importes.",
+                            systemImage: "arrow.down.to.line"
+                        )
                     }
                     .toggleStyle(TitanToggleStyle())
+                    .accessibilityIdentifier("settings-logo-downloads")
                     .listRowBackground(Theme.grouped)
                 } header: {
                     SettingsHeader("Logos")
                 } footer: {
                     VStack(alignment: .leading, spacing: Theme.Space.gutter) {
-                        SettingsFooter("\(AppIdentity.displayName) busca en internet el logo de las tiendas donde pagas y que no conoce. El servicio de logos ve la web de la tienda, nunca tus importes ni a quién envías dinero.")
+                        SettingsFooter("Si lo activas, \(AppIdentity.displayName) consulta en Google el nombre de las tiendas que no conoce para buscar su logo. Nunca envía tus importes, tus saldos ni a quién envías dinero.")
                         Text(diagnostics)
                             .titan(.caption)
                             .foregroundStyle(Theme.label3)
@@ -271,6 +280,11 @@ struct SettingsView: View {
             applyFocusRequest()
             applyAccountsRequest()
             applyBankRequest()
+            BankSyncStatus.shared.reloadRequiredPSUHeaders(cachedASPSPs: BankConnector.shared.cachedASPSPs)
+            if BankSync.isEnabled,
+               BankID.allCases.contains(where: { model.state.links[$0] != nil && BankSyncStatus.shared.requiredPSUHeaders[$0] == nil }) {
+                Task { await BankSync.shared.prefetchMissingRequiredPSUHeaders() }
+            }
             #if DEBUG
             if DemoMode.isActive {
                 if DemoMode.opensAccounts {
@@ -304,7 +318,7 @@ struct SettingsView: View {
         .onChange(of: preferences.privateMode) { _, on in
             if on { releaseAmountFocus() }
         }
-        // (Demo: `-MiBancoDemoCloseEyeAfter` y `-MiBancoDemoFocusBalanceAfter` cuentan desde que aparece el interruptor
+        // (Demo: `-MiBancoDemoSettingsCloseEyeAfter` y `-MiBancoDemoFocusBalanceAfter` cuentan desde que aparece el interruptor
         // «Modo privado», ver `armDemoTimers`.)
         .onDisappear { for bank in dirty { commit(bank) } }
         .onChange(of: logoDownloads) { _, on in logos.setDownloadsEnabled(on) }
@@ -352,7 +366,7 @@ struct SettingsView: View {
     }
 
     #if DEBUG
-    /// Solo demo: arma, una vez, el cierre del ojo (`-MiBancoDemoCloseEyeAfter`, por el mismo camino que el interruptor)
+    /// Solo demo: arma, una vez, el cierre del ojo (`-MiBancoDemoSettingsCloseEyeAfter`, por el mismo camino que el interruptor)
     /// y el foco del saldo de Trade Republic (`-MiBancoDemoFocusBalanceAfter`, como un toque), para grabarlos desde antes.
     private func armDemoTimers() {
         guard !demoTimersArmed else { return }
@@ -402,7 +416,18 @@ struct SettingsView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "Diagnóstico: datos en \(place) · Versión \(version) (\(build))\n\(BankApps.diagnosticsLine)"
+        var lines = [
+            "Diagnóstico: datos en \(place) · Versión \(version) (\(build))",
+            BankApps.diagnosticsLine,
+        ]
+        let connected = BankID.allCases.filter { model.state.links[$0] != nil }
+        if let psuLine = psuHeadersDiagnosticsLine(
+            connectedBanks: connected,
+            requiredByBank: BankSyncStatus.shared.requiredPSUHeaders
+        ) {
+            lines.append(psuLine)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func applyAccountsRequest() {
@@ -623,6 +648,56 @@ private struct BalanceRow: View {
             }
             return "Estimado · corregido \(whenCorrected)"
         }
+    }
+}
+
+/// Fila de la cuenta remunerada de Revolut (Plan 12), sangrada bajo la de Revolut: su saldo estimado y el interés, o la
+/// entrada para ponerla. Abre la hoja única (`RootSheet.savings`). Con el ojo cerrado, ni el saldo ni el interés llevan cifras.
+private struct SavingsRow: View {
+    let savings: SavingsBalance?
+    let onOpen: () -> Void
+
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        let hidden = preferences.privateMode
+        let status = savings.map { savingsStatusText(annualRateBasisPoints: $0.annualRateBasisPoints, hidden: hidden) }
+            ?? "Revolut no la comparte: pon su saldo una vez"
+        Button(action: onOpen) {
+            HStack(spacing: Theme.Space.row) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(savings == nil ? "Añadir cuenta remunerada" : "Cuenta remunerada")
+                        .titan(.option)
+                        .foregroundStyle(Theme.label)
+                    Text(status)
+                        .titan(.meta)
+                        .foregroundStyle(Theme.label3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Theme.Space.small)
+                if let savings {
+                    MaskedText(cents: savings.cents, hidden: hidden)
+                        .titan(.option)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.label)
+                        .accessibilityIdentifier("settings-savings-amount")
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.passive)
+                    .accessibilityHidden(true)
+            }
+            // Sangrada bajo el logo de Revolut (30 pt + 14 de separación).
+            .padding(.leading, 44)
+            .padding(.vertical, 4)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("settings-savings")
+        .listRowBackground(Theme.grouped)
+        .listRowSeparatorTint(Theme.separator)
     }
 }
 

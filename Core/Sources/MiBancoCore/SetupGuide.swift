@@ -32,6 +32,8 @@ public enum GuideNames {
     public static let noticeAction = "Registrar aviso"
     public static let walletAction = "Registrar pago con Cartera"
     public static let bankField = "Banco"
+    /// El valor por defecto de «Banco» en «Pasar aviso a Onyx»: Onyx deduce el banco por el texto.
+    public static let detectBank = "Detectar"
     public static let titleField = "Título"
     public static let subtitleField = "Subtítulo"
     public static let bodyField = "Cuerpo"

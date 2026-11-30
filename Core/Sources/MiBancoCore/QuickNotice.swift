@@ -71,7 +71,7 @@ public func detectQuickNoticeBank(_ raw: String) -> BankID? {
 /// listo para `IngestRunner.run(...)` y `Ledger.ingest(...)`.
 /// Si el banco no se puede deducir devuelve `.unattributedNotice` (se guarda como aviso sin leer, nunca se tira en silencio),
 /// salvo que el lector lo ignore (código, aprobación, rechazo o sin importe). `nil` si el texto queda vacío tras sanearlo.
-public func parseQuickNotice(_ raw: String) -> IngestInput? {
+public func parseQuickNotice(_ raw: String, bank pinned: BankID? = nil) -> IngestInput? {
     let clean = sanitizeQuickNoticeText(raw)
     let lines = splitQuickLines(clean)
     guard !lines.isEmpty else { return nil }

@@ -1193,6 +1193,65 @@ final class MotionHomeTests: XCTestCase {
 
     // MARK: Lote de cierre — ronda 1
 
+    /// Alto, en píxeles de la captura, de la primera banda de filas con tinta dentro de un botón (su primera línea de
+    /// texto). El fondo se toma del píxel central de la fila superior; «tinta» es lo que difiere claramente de él.
+    /// Se ignora el 15 % de cada lado para no leer las esquinas redondeadas. `nil` si no hay captura o no hay tinta.
+    private func firstInkBandHeight(of element: XCUIElement) -> Int? {
+        guard let cg = element.screenshot().image.cgImage else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 20, h > 8 else { return nil }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bgAt = (3 * w + w / 2) * 4
+        let bg = (Int(px[bgAt]), Int(px[bgAt + 1]), Int(px[bgAt + 2]))
+        func hasInk(row y: Int) -> Bool {
+            for x in (w * 15 / 100)..<(w * 85 / 100) {
+                let i = (y * w + x) * 4
+                let d = abs(Int(px[i]) - bg.0) + abs(Int(px[i + 1]) - bg.1) + abs(Int(px[i + 2]) - bg.2)
+                if d > 120 { return true }
+            }
+            return false
+        }
+        var start: Int?
+        for y in 0..<h {
+            if hasInk(row: y) {
+                if start == nil { start = y }
+            } else if let s = start {
+                return y - s
+            }
+        }
+        return start.map { h - $0 }
+    }
+
+    /// Ancho, en píxeles de la captura, de toda la tinta de un botón (de su primer a su último píxel con tinta, en la
+    /// franja central de alto para no leer las esquinas redondeadas). Un título cortado con «…» sale mucho más estrecho
+    /// que el texto entero. `nil` si no hay captura o no hay tinta.
+    private func inkWidth(of element: XCUIElement) -> (width: Int, scale: CGFloat)? {
+        let image = element.screenshot().image
+        guard let cg = image.cgImage else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 20, h > 8 else { return nil }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bgAt = (3 * w + w / 2) * 4
+        let bg = (Int(px[bgAt]), Int(px[bgAt + 1]), Int(px[bgAt + 2]))
+        var minX = w, maxX = -1
+        for y in (h * 20 / 100)..<(h * 80 / 100) {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let d = abs(Int(px[i]) - bg.0) + abs(Int(px[i + 1]) - bg.1) + abs(Int(px[i + 2]) - bg.2)
+                if d > 120 { minX = min(minX, x); maxX = max(maxX, x) }
+            }
+        }
+        return maxX >= minX ? (maxX - minX + 1, image.scale) : nil
+    }
+
     /// La fila abierta: el importe se apaga (nunca a la vez que las acciones) y, a tamaño normal, el nombre sigue a la
     /// vista. Con texto de accesibilidad la fila va apilada y el importe está debajo del nombre, a la izquierda.
     private func assertOpenRow(_ extra: [String], largeText: Bool) {
@@ -1221,9 +1280,54 @@ final class MotionHomeTests: XCTestCase {
         row.swipeLeft()
         let flag = app.buttons["row-action-flag"]
         XCTAssertTrue(flag.waitForExistence(timeout: 5), "Deslizar la fila no enseñó sus acciones")
+        let note = app.buttons["row-action-note"]
+        XCTAssertTrue(note.exists, "Falta la acción «Nota»")
         XCTAssertTrue(waitUntil(3) { (Int(self.homeProbe()["importeOculto"] ?? "") ?? 0) >= 1 },
                       "Con la fila abierta el importe se ve a la vez que las acciones: \(homeProbe())")
-        if !largeText {
+        if largeText {
+            XCTAssertGreaterThanOrEqual(note.frame.width, 100,
+                                        "Con texto grande la cápsula «Nota» es demasiado estrecha y parte el título: \(note.frame)")
+            XCTAssertGreaterThanOrEqual(flag.frame.width, 100,
+                                        "Con texto grande la cápsula «No es mío» es demasiado estrecha y parte el título: \(flag.frame)")
+            XCTAssertGreaterThanOrEqual(note.frame.height, 44, "La cápsula «Nota» no llega a 44 pt de alto: \(note.frame)")
+            XCTAssertGreaterThanOrEqual(flag.frame.height, 44, "La cápsula «No es mío» no llega a 44 pt de alto: \(flag.frame)")
+            // I-1 (Fila): los títulos NO se encogen ni se topan. El botón no expone su texto como hijo, así que se mide
+            // lo DIBUJADO: alto de la primera línea de tinta (la mayúscula «N», sin descendentes) en la captura de cada
+            // cápsula, frente a la altura de mayúscula de la fuente `footnote` al tamaño pedido (AX-XXXL), en píxeles.
+            // Con el tope AX2 o el 60 % de antes salía al 60 % o menos.
+            let axXXXL = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+            let expectedCap = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: axXXXL).capHeight
+                * (inkWidth(of: note)?.scale ?? 3)
+            let noteInk = firstInkBandHeight(of: note)
+            let flagInk = firstInkBandHeight(of: flag)
+            XCTAssertNotNil(noteInk, "No se pudo medir la tinta de «Nota»")
+            XCTAssertNotNil(flagInk, "No se pudo medir la tinta de «No es mío»")
+            if let noteInk, let flagInk {
+                XCTAssertGreaterThanOrEqual(Double(noteInk), Double(expectedCap) * 0.8,
+                                            "«Nota» se lee encogida: \(noteInk) px de tinta frente a \(expectedCap) px esperados")
+                XCTAssertGreaterThanOrEqual(Double(flagInk), Double(expectedCap) * 0.8,
+                                            "«No es mío» se lee encogida: \(flagInk) px de tinta frente a \(expectedCap) px esperados")
+            }
+            // Ronda 1: el título entero, sin «…» ni recorte (cortado sale a ~0,6 de la cadena entera; entero, a ~0,85). Se compara la tinta dibujada de «No es mío» con el ancho de la
+            // cadena entera en `footnote` semibold a AX-XXXL (referencia), y la cápsula tiene que ser más ancha que ella.
+            if let ink = inkWidth(of: flag) {
+                let refFont = UIFont.systemFont(
+                    ofSize: UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: axXXXL).pointSize, weight: .semibold)
+                let fullWidth = ("No es mío" as NSString).size(withAttributes: [.font: refFont]).width
+                XCTAssertGreaterThanOrEqual(Double(ink.width), Double(fullWidth * ink.scale) * 0.75,
+                                            "«No es mío» sale cortado o en dos líneas: \(ink.width) px de tinta frente a \(fullWidth * ink.scale) px del título entero")
+                // La cápsula deja el relleno de 8 pt por lado alrededor de la tinta (si no, el texto iría apretado o cortado).
+                let capsulePx = flag.frame.width * ink.scale
+                let neededPx = CGFloat(ink.width) + 16 * ink.scale - 1
+                XCTAssertGreaterThanOrEqual(capsulePx, neededPx,
+                                            "La cápsula «No es mío» no deja relleno alrededor del título: \(capsulePx) px para \(ink.width) px de tinta")
+            } else {
+                XCTFail("No se pudo medir el ancho de tinta de «No es mío»")
+            }
+            XCTAssertFalse(note.frame.intersects(flag.frame), "Las cápsulas de acción se solapan: \(note.frame) vs \(flag.frame)")
+            XCTAssertLessThanOrEqual(note.frame.maxY, flag.frame.minY + 1,
+                                     "Con texto grande las cápsulas deben apilarse en vertical: \(note.frame) vs \(flag.frame)")
+        } else {
             XCTAssertGreaterThan(row.frame.minX, -70, "Con la fila abierta el nombre se sale de la pantalla: \(row.frame)")
         }
         flag.tap()
@@ -1309,6 +1413,134 @@ final class MotionHomeTests: XCTestCase {
     func testChipsGuardGoesRedWithTheOldChips() throws {
         expectStrictFailure(containing: "cambiaron antes que el dígito") {
             assertChipsFollowTheDigit(["-MiBancoDemoOldChips"])
+        }
+    }
+
+    // MARK: Menores — cabecera AX-XXXL, cápsulas de fila deslizada y abanico con Reducir movimiento
+
+    /// Con el texto más grande del iPhone (AX-XXXL), ningún elemento de la cabecera de Inicio se solapa:
+    /// «ONYX», el ojo, la lupa, «Tu dinero», el segmentado, «Mover dinero», «Gastado en 7 días», «estimado» y «Este mes».
+    private func assertHomeHeaderAtLargestText(_ extra: [String]) {
+        launchHome(["-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes",
+                    "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] + extra)
+        let window = app.windows.firstMatch.frame
+        let brand = app.buttons["home-briefing-button"]
+        let eye = app.buttons["Ocultar importes"]
+        let search = app.buttons["Buscar movimientos"]
+        let title = app.staticTexts["Tu dinero"]
+        XCTAssertTrue(brand.waitForExistence(timeout: 8), "Falta la marca «ONYX»")
+        XCTAssertTrue(eye.waitForExistence(timeout: 5), "Falta el botón del ojo")
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Falta el botón de búsqueda")
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "Falta «Tu dinero»")
+        XCTAssertFalse(brand.frame.intersects(eye.frame), "«ONYX» se monta sobre el ojo: \(brand.frame) vs \(eye.frame)")
+        XCTAssertFalse(brand.frame.intersects(search.frame), "«ONYX» se monta sobre la lupa: \(brand.frame) vs \(search.frame)")
+        XCTAssertFalse(eye.frame.intersects(search.frame), "El ojo se monta sobre la lupa: \(eye.frame) vs \(search.frame)")
+        XCTAssertFalse(brand.frame.intersects(title.frame), "«ONYX» se monta sobre «Tu dinero»: \(brand.frame) vs \(title.frame)")
+
+        // Bajamos la lista paso a paso hasta tener a la vista el segmentado, «Mover dinero», «Gastado en 7 días» y «Este mes».
+        let centre = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        let moveMoney = app.buttons["Mover dinero"]
+        for _ in 0..<8 where !(moveMoney.exists && moveMoney.isHittable && moveMoney.frame.minY > brand.frame.maxY + 20) {
+            centre.press(forDuration: 0.08, thenDragTo: centre.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: 400,
+                         thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(moveMoney.waitForExistence(timeout: 5), "Falta «Mover dinero»")
+        XCTAssertFalse(brand.frame.intersects(moveMoney.frame),
+                       "«ONYX» se monta sobre «Mover dinero»: \(brand.frame) vs \(moveMoney.frame)")
+        XCTAssertFalse(eye.frame.intersects(moveMoney.frame),
+                       "El ojo se monta sobre «Mover dinero»: \(eye.frame) vs \(moveMoney.frame)")
+
+        let todo = segment("Todo")
+        let rev = segment("Revolut")
+        XCTAssertTrue(todo.exists && rev.exists, "Falta el segmentado en AX-XXXL")
+        XCTAssertFalse(todo.frame.intersects(rev.frame), "Los segmentos se montan entre sí: \(todo.frame) vs \(rev.frame)")
+        XCTAssertFalse(brand.frame.intersects(todo.frame), "«ONYX» se monta sobre el segmentado: \(brand.frame) vs \(todo.frame)")
+        XCTAssertFalse(todo.frame.intersects(moveMoney.frame), "El segmentado se monta sobre «Mover dinero»: \(todo.frame) vs \(moveMoney.frame)")
+
+        let week = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Gastado en 7 días:")).firstMatch
+        let pace = any("home-pace-sentence")
+        for _ in 0..<8 where !(week.exists && pace.exists && pace.frame.maxY < window.maxY - 60) {
+            centre.press(forDuration: 0.08, thenDragTo: centre.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: 400,
+                         thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(week.waitForExistence(timeout: 5), "Falta «Gastado en 7 días»")
+        XCTAssertTrue(pace.waitForExistence(timeout: 5), "Falta la línea de «Este mes»")
+        XCTAssertTrue(pace.label.hasPrefix("Este mes"), "La línea de «Este mes» no es legible: \(pace.label)")
+        XCTAssertFalse(brand.frame.intersects(week.frame), "«ONYX» se monta sobre «Gastado en 7 días»: \(brand.frame) vs \(week.frame)")
+        XCTAssertFalse(week.frame.intersects(pace.frame), "«Gastado en 7 días» se monta sobre «Este mes»: \(week.frame) vs \(pace.frame)")
+        XCTAssertGreaterThanOrEqual(pace.frame.width, window.width * 0.7, "«Este mes» quedó comprimido: \(pace.frame)")
+
+        // «estimado» (de la tarjeta) nunca cae encima de «Gastado en 7 días» al desplazar.
+        let estimated = app.staticTexts.matching(NSPredicate(format: "label == %@", "estimado")).allElementsBoundByIndex
+        for est in estimated where est.exists && !est.frame.isEmpty {
+            XCTAssertFalse(est.frame.intersects(week.frame),
+                           "«Estimado» se monta sobre «Gastado en 7 días»: \(est.frame) vs \(week.frame)")
+        }
+
+        // Con la barra superior opaca, el contenido que pasa por debajo nunca se transparenta detrás de «ONYX»,
+        // y «Este mes» fluye en un solo bloque de texto (nunca partido en columnas estrechas).
+        XCTAssertEqual(homeProbe()["barraOpaca"], "1", "La barra superior no lleva fondo opaco sobre el contenido desplazado: \(homeProbe())")
+        XCTAssertEqual(homeProbe()["ritmoBloque"], "1", "La línea de «Este mes» queda partida en columnas estrechas: \(homeProbe())")
+    }
+
+    func testHomeHeaderHasNoOverlapAtLargestText() throws {
+        assertHomeHeaderAtLargestText([])
+    }
+
+    /// En ROJO con la maquetación vieja de Inicio en AX-XXXL (`-MiBancoDemoOldHomeAX`): falla por solape de «Estimado»
+    /// sobre «Gastado en 7 días», barra traslúcida o columnas estrechas en «Este mes».
+    func testHomeHeaderAXGuardGoesRedWithOldLayout() throws {
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = true
+        options.issueMatcher = { issue in
+            let text = issue.compactDescription
+            return text.contains("se monta")
+                || text.contains("no lleva fondo opaco")
+                || text.contains("en columnas estrechas")
+        }
+        XCTExpectFailure("Con la maquetación vieja en AX-XXXL la prueba de cabecera tiene que fallar", options: options) {
+            assertHomeHeaderAtLargestText(["-MiBancoDemoOldHomeAX"])
+        }
+    }
+
+    /// En ROJO con las cápsulas estrechas de 64 pt de antes (`-MiBancoDemoOldSwipeClose`) a texto máximo: parte los títulos.
+    func testOpenRowActionsGuardGoesRedWithOldNarrowCapsules() throws {
+        expectStrictFailure(containing: "demasiado estrecha") {
+            assertOpenRow(["-MiBancoDemoOldSwipeClose"], largeText: true)
+        }
+    }
+
+    /// m-7 punto 9: al abrir el abanico con Reducir movimiento, las opacidades dibujadas de Inicio (`1 - negro`) y del
+    /// abanico no dejan nunca un fotograma en negro total ni se solapan por encima del 20 % a la vez.
+    private func assertReduceMotionWalletFan(_ extra: [String]) {
+        launchHome(["-MiBancoReduceMotion", "-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes",
+                    "-MiBancoDemoCardMoment", "fan", "-MiBancoMotionScale", "4"] + extra)
+        let todo = segment("Todo")
+        XCTAssertTrue(todo.waitForExistence(timeout: 8), "Falta el segmento «Todo»")
+        todo.tap()
+        XCTAssertTrue(waitUntil(8) { self.homeProbe()["abanico"] == "1" }, "No se abrió el abanico: \(homeProbe())")
+        XCTAssertTrue(waitUntil(10) { (Int(self.homeProbe()["abanicoListo"] ?? "") ?? 0) >= 1 },
+                      "El paso del abanico con Reducir movimiento no terminó: \(homeProbe())")
+        let probe = homeProbe()
+        let samples = Int(probe["abanicoMuestras"] ?? "") ?? 0
+        let minBright = Int(probe["abanicoMin"] ?? "") ?? 0
+        let overlaps = Int(probe["abanicoSolapes"] ?? "") ?? -1
+        XCTAssertGreaterThan(samples, 4, "La sonda de opacidad del abanico no midió fotogramas: \(probe)")
+        XCTAssertGreaterThan(minBright, 0, "Con Reducir movimiento hubo un fotograma en negro total al abrir el abanico: \(probe)")
+        XCTAssertEqual(overlaps, 0, "Con Reducir movimiento el abanico se solapó con Inicio: \(probe)")
+        app.buttons["wallet-fan-close"].tap()
+        XCTAssertTrue(waitUntil(8) { self.homeProbe()["abanico"] == "0" }, "El abanico no se cerró")
+    }
+
+    func testWalletFanReduceMotionNeverOverlapsOrBlanks() throws {
+        assertReduceMotionWalletFan([])
+    }
+
+    /// En ROJO con el solape de antes (`-MiBancoDemoOldReduceFan`, retardo 0): falla en «se solapó con Inicio».
+    func testWalletFanReduceMotionGuardGoesRedWithOldFan() throws {
+        expectStrictFailure(containing: "se solapó con Inicio") {
+            assertReduceMotionWalletFan(["-MiBancoDemoOldReduceFan"])
         }
     }
 }

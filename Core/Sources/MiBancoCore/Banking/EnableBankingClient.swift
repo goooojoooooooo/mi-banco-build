@@ -6,6 +6,8 @@ public enum BankingConstants {
     public static let callbackScheme = "mibanco"
     public static let country = "ES"
     public static let maxPages = 50
+    public static let maxResponseBytes = 10 * 1024 * 1024
+    public static let jwtLifetime: TimeInterval = enableBankingDefaultJWTLifetime
 }
 
 public enum TransactionStrategy: String, Sendable {
@@ -24,7 +26,7 @@ public struct TransactionFetch: Equatable, Sendable {
     }
 }
 
-/// Cliente de solo lectura (AIS) de Enable Banking. Cada petición lleva un JWT nuevo de 3600 s.
+/// Cliente de solo lectura (AIS) de Enable Banking. Cada petición lleva un JWT nuevo de 300 s.
 public struct EnableBankingClient: Sendable {
     private let transport: any HTTPTransport
     private let signer: any JWTSigner
@@ -67,22 +69,32 @@ public struct EnableBankingClient: Sendable {
     }
 
     public func createSession(code: String) async throws -> EBSession {
-        let data = try await call("POST", "/sessions", body: try jsonBody(["code": code]))
-        return try decode(EBSession.self, from: data)
+        try await authorizeSession(code: code).session
     }
 
-    public func balances(accountUID: String) async throws -> [EBBalance] {
+    /// Crea la sesión con el banco y extrae aparte (sin tocar `EBSession` ni `EBAccount`) el IBAN principal en euros, si es inequívoco.
+    public func authorizeSession(code: String) async throws -> EBSessionAuthorization {
+        let data = try await call("POST", "/sessions", body: try jsonBody(["code": code]))
+        let session = try decode(EBSession.self, from: data)
+        return EBSessionAuthorization(session: session, primaryEuroIBAN: extractPrimaryEuroIBAN(fromSessionData: data))
+    }
+
+    public func balances(
+        accountUID: String, psuHeaders: [String: String]? = nil
+    ) async throws -> [EBBalance] {
         struct Response: Decodable { let balances: [EBBalance] }
-        let data = try await call("GET", "/accounts/\(escape(accountUID))/balances")
+        let data = try await call("GET", "/accounts/\(escape(accountUID))/balances", psuHeaders: psuHeaders)
         return try decode(Response.self, from: data).balances
     }
 
     /// Sigue `continuation_key` hasta agotarlo; más de `maxPages` páginas es `.tooManyPages`.
     /// `dateFrom` es `yyyy-MM-dd` (lo formatea quien llama). Quien quiera quedarse con lo recibido usa `fetchTransactions`.
     public func transactions(
-        accountUID: String, dateFrom: String, strategy: TransactionStrategy
+        accountUID: String, dateFrom: String, strategy: TransactionStrategy,
+        psuHeaders: [String: String]? = nil
     ) async throws -> [EBTransaction] {
-        let fetch = try await fetchTransactions(accountUID: accountUID, dateFrom: dateFrom, strategy: strategy)
+        let fetch = try await fetchTransactions(
+            accountUID: accountUID, dateFrom: dateFrom, strategy: strategy, psuHeaders: psuHeaders)
         guard fetch.complete else { throw BankingClientError.tooManyPages }
         return fetch.transactions
     }
@@ -90,7 +102,8 @@ public struct EnableBankingClient: Sendable {
     /// Como `transactions`, pero con el límite de páginas o una clave de continuación repetida (el banco da vueltas) se
     /// para y devuelve lo recibido con `complete == false`, en vez de tirarlo. Un fallo de red o de la API sí se propaga.
     public func fetchTransactions(
-        accountUID: String, dateFrom: String, strategy: TransactionStrategy
+        accountUID: String, dateFrom: String, strategy: TransactionStrategy,
+        psuHeaders: [String: String]? = nil
     ) async throws -> TransactionFetch {
         struct Page: Decodable {
             let transactions: [EBTransaction]?
@@ -106,7 +119,8 @@ public struct EnableBankingClient: Sendable {
         for _ in 0..<BankingConstants.maxPages {
             var query = [("date_from", dateFrom), ("strategy", strategy.rawValue)]
             if let key { query.append(("continuation_key", key)) }
-            let data = try await call("GET", "/accounts/\(escape(accountUID))/transactions", query: query)
+            let data = try await call(
+                "GET", "/accounts/\(escape(accountUID))/transactions", query: query, psuHeaders: psuHeaders)
             let page = try decode(Page.self, from: data)
             all += page.transactions ?? []
             guard let next = page.continuationKey, !next.isEmpty else {
@@ -128,11 +142,12 @@ public struct EnableBankingClient: Sendable {
     // MARK: - Interno
 
     private func call(
-        _ method: String, _ path: String, query: [(String, String)] = [], body: Data? = nil
+        _ method: String, _ path: String, query: [(String, String)] = [], body: Data? = nil,
+        psuHeaders: [String: String]? = nil
     ) async throws -> Data {
         let token: String
         do {
-            token = try enableBankingJWT(appID: appID, now: now(), lifetime: 3600, signer: signer)
+            token = try enableBankingJWT(appID: appID, now: now(), lifetime: BankingConstants.jwtLifetime, signer: signer)
         } catch {
             // La firma falla cuando la clave guardada no sirve.
             throw BankingClientError.api(.keyRejected, code: nil)
@@ -142,14 +157,17 @@ public struct EnableBankingClient: Sendable {
             text += "?" + query.map { "\(escape($0.0))=\(escape($0.1))" }.joined(separator: "&")
         }
         guard let url = URL(string: text) else { throw BankingClientError.badResponse }
-        let request = HTTPRequest(
-            method: method, url: url,
-            headers: [
-                "Accept": "application/json",
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-            ],
-            body: body)
+        var headers: [String: String] = [
+            "Accept": "application/json",
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+        ]
+        if let psuHeaders {
+            for (name, value) in sanitizePSUHeaders(psuHeaders) {
+                headers[name] = value
+            }
+        }
+        let request = HTTPRequest(method: method, url: url, headers: headers, body: body)
         let response: HTTPResponse
         do {
             response = try await transport.send(request)
@@ -157,6 +175,8 @@ public struct EnableBankingClient: Sendable {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+            throw BankingClientError.badResponse
         } catch {
             throw BankingClientError.offline
         }

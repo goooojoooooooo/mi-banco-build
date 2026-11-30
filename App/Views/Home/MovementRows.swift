@@ -25,6 +25,7 @@ struct ListEntryView: View {
                 .padding(.horizontal, Theme.Space.gutter)
                 .padding(.top, isFirst ? 14 : 22)
                 .padding(.bottom, 6)
+                .background(Theme.canvas)
                 .accessibilityAddTraits(.isHeader)
         case let .row(row, isLast):
             switch row.item {
@@ -67,10 +68,15 @@ struct MovementRowView: View {
             if let openRow, let onFlag {
                 let id = movement.id
                 let flagged = movement.flaggedNotMine
-                SwipeActionsRow(rowID: id, openRow: openRow, actions: [
-                    RowSwipeAction(id: "note", title: "Nota", perform: onOpen),
-                    RowSwipeAction(id: "flag", title: flagTitle, warning: true) { onFlag(id, !flagged) },
-                ]) {
+                SwipeActionsRow(
+                    rowID: id,
+                    openRow: openRow,
+                    actions: [
+                        RowSwipeAction(id: "note", title: "Nota", perform: onOpen),
+                        RowSwipeAction(id: "flag", title: flagTitle, warning: true) { onFlag(id, !flagged) },
+                    ],
+                    leadingShiftLimit: typeSize.isAccessibilitySize ? tileSize + 14 : nil
+                ) {
                     rowButton
                 }
             } else {
@@ -433,7 +439,7 @@ struct UnreadRowView: View {
                             .foregroundStyle(Theme.label3)
                             .lineLimit(expanded ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("\(notice.bank.displayName) · \(DateText.time(notice.date))")
+                        Text("\(notice.bank?.displayName ?? "Banco sin identificar") · \(DateText.time(notice.date))")
                             .titan(.meta)
                             .foregroundStyle(Theme.label3)
                     }
@@ -457,6 +463,7 @@ struct UnreadRowView: View {
         .padding(.horizontal, Theme.Space.gutter)
         .padding(.vertical, 12)
         .frame(minHeight: 64)
+        .background(Theme.canvas)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.separator).frame(height: 0.5)
                 .padding(.leading, Theme.Space.gutter + tileSize + 14)
@@ -476,7 +483,7 @@ struct UnreadRowView: View {
                         .foregroundStyle(Theme.label3)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("\(notice.bank.displayName) · \(DateText.time(notice.date))")
+                    Text("\(notice.bank?.displayName ?? "Banco sin identificar") · \(DateText.time(notice.date))")
                         .titan(.meta)
                         .foregroundStyle(Theme.label3)
                 }
@@ -484,7 +491,7 @@ struct UnreadRowView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("No se pudo leer este aviso. \(spokenText). \(notice.bank.displayName), \(DateText.moment(notice.date))")
+        .accessibilityLabel("No se pudo leer este aviso. \(spokenText). \(notice.bank?.displayName ?? "Banco sin identificar"), \(DateText.moment(notice.date))")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(expanded ? "Toca para resumir" : "Toca para ver el aviso entero")
         .accessibilityAction(.default) { toggle() }

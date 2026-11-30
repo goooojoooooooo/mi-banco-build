@@ -9,7 +9,8 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(Theme.canvas)
+        // Transparente: la plataforma es del sistema y el texto del aviso va debajo; la franja de titanio lleva su fondo.
+        view.backgroundColor = .clear
         let host = UIHostingController(rootView: AlertView(model: model))
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
@@ -30,12 +31,12 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         fitHeight()
     }
 
-    /// La proporción del Info.plist es solo la altura inicial: con letra grande o un texto largo
-    /// la vista crece hasta lo que pide SwiftUI, en vez de recortar.
+    /// El hueco del Info.plist es mínimo (0,01): la vista crece hasta lo que pide SwiftUI, o se queda en casi nada si
+    /// no tiene nada que añadir al texto del aviso.
     private func fitHeight() {
         let width = view.bounds.width
         guard let height = AlertSizing.fittedHeight(model: model, width: width),
-              abs(height - preferredContentSize.height) > 1 else { return }
+              height != preferredContentSize.height else { return }
         preferredContentSize = CGSize(width: width, height: height)
     }
 }

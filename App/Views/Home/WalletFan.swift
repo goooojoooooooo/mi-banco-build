@@ -120,8 +120,8 @@ struct WalletFan: View {
     }
 
     /// En dos tiempos, sin doble exposición: primero el negro tapa Inicio (cabecera, título, ojo y la tarjeta grande con
-    /// su total) en 0,10 s; casi al final (a los 0,07 s) las tarjetas salen de debajo y «Tus tarjetas» entra (0,15 s,
-    /// subiendo 6 pt).
+    /// su total) en 0,10 s; casi al final (a los 0,07 s) las tarjetas salen de debajo, y con el negro ya puesto entra
+    /// «Tus tarjetas» (0,15 s, subiendo 6 pt).
     private func open() {
         // Con Reducir movimiento, dos fundidos que se solapan: el abanico empieza cuando el negro ya tapa la mayor
         // parte de Inicio (nunca dos cabeceras legibles a la vez) y antes de que acabe (nunca un fotograma en negro).
@@ -138,7 +138,13 @@ struct WalletFan: View {
             return
         }
         let first: Animation = motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.10))
-        withAnimation(first) { dark = true }
+        // «Tus tarjetas» entra cuando el negro ya tapa del todo Inicio: nunca las dos cabeceras a la vez.
+        withAnimation(first) {
+            dark = true
+        } completion: {
+            guard !closing, picked == nil else { return }
+            withAnimation(.easeOut(duration: motion.seconds(0.15))) { headerIn = true }
+        }
         // Las tarjetas empiezan a los 0,07 s, con Inicio ya por debajo del ~10 %: no esperan a que el negro acabe
         // (Pantallas: esperar a su `completion` dejaba un par de fotogramas en negro total antes del montón).
         let overlap = motion.seconds(0.07)
@@ -146,7 +152,6 @@ struct WalletFan: View {
             try? await Task.sleep(for: .seconds(overlap))
             guard !closing, picked == nil else { return }
             withAnimation(motion.calmAnimation(.snap)) { fanned = true }
-            withAnimation(motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.15))) { headerIn = true }
         }
     }
 
@@ -253,6 +258,19 @@ private struct FlightSource: ViewModifier {
     }
 }
 
+/// Apunta el marco del rótulo (logo y nombre) de la tarjeta: ahí empieza el rótulo de la copia que vuela.
+private struct FlightLabelSource: ViewModifier {
+    let card: AccountCard
+
+    func body(content: Content) -> some View {
+        if let bank = card.bank {
+            content.cardFlightLabelSource(bank: bank, card: card)
+        } else {
+            content
+        }
+    }
+}
+
 /// Dónde está cada tarjeta del abanico. Recogida: bajo la tarjeta levantada, algo más pequeña e inclinada hacia atrás.
 /// Abierta: en su escalón. Elegida: en su escalón, a su tamaño (la copia que vuela sale encima, justo sobre ella).
 /// Las demás, al elegir: caen 300 pt, al 88 %, inclinadas y al 20 %. Cada tarjeta se abre con su retraso (60 ms × su puesto).
@@ -331,12 +349,16 @@ private struct FanCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    if let bank = card.bank {
-                        BankLogo(bank: bank, size: 26)
+                    // El rótulo (logo y nombre): de aquí sale el de la copia que vuela hasta la cabecera del banco.
+                    HStack(spacing: 10) {
+                        if let bank = card.bank {
+                            BankLogo(bank: bank, size: 26)
+                        }
+                        Text(card.spokenName)
+                            .titan(.cardTitle)
+                            .lineLimit(1)
                     }
-                    Text(card.spokenName)
-                        .titan(.cardTitle)
-                        .lineLimit(1)
+                    .modifier(FlightLabelSource(card: card))
                     Spacer(minLength: 8)
                     if let cents {
                         MaskedAmountText(formatEUR(cents), masked: maskedEUR(cents, sign: false))

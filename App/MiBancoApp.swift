@@ -90,7 +90,8 @@ private struct AppShellView: View {
     /// de CI): activa siempre, salvo cuando una prueba pide simular «inactiva tras desbloquear».
     private var coverScene: ShellState.Scene {
         #if DEBUG
-        if DemoMode.isActive { return simulatedInactive ? .inactive : .active }
+        // `-MiBancoDemoRealCover` (Pantallas): la tapa sigue a la fase de verdad, para grabar la vuelta a la app con ella.
+        if DemoMode.isActive, !DemoMode.usesRealCover { return simulatedInactive ? .inactive : .active }
         #endif
         switch scenePhase {
         case .active: return .active

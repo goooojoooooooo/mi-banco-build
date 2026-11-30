@@ -195,6 +195,7 @@ final class LedgerModel {
             let mark = stateGeneration
             let now = clock
             let day = snapshot.day
+            let current = snapshot
             let load = backgroundLoader()
             let forceRebuild = request.afterSync
             let aspsps = BankConnector.shared.cachedASPSPs
@@ -208,12 +209,14 @@ final class LedgerModel {
                 let start = CACurrentMediaTime()
                 #endif
                 let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+                // Igual que la que hay (lo normal tras una consulta que solo cambia su hora): no se vuelve a publicar.
+                let same = built == current
                 #if DEBUG
                 PerfProbe.signposter.endInterval("Instantánea aparte", signpost)
-                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built,
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built, sameSnapshot: same,
                                         buildMs: (CACurrentMediaTime() - start) * 1_000)
                 #else
-                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built)
+                return BackgroundReload(loaded: loaded, changed: changed, snapshot: built, sameSnapshot: same)
                 #endif
             }.value
             // Si mientras tanto se publicó otra cosa en el hilo principal (un cambio del dueño, una llegada), esta lectura
@@ -229,10 +232,11 @@ final class LedgerModel {
                 noteFirstSuccessfulLoad(loaded)
             }
             if let built = result.snapshot {
+                // Una instantánea igual a la que hay no se vuelve a asignar: asignarla redibuja todo lo que la lee.
                 if result.changed, let loaded = result.loaded {
-                    publish(loaded, snapshot: built)
+                    publish(loaded, snapshot: built, keepsSnapshot: result.sameSnapshot)
                 } else {
-                    snapshot = built
+                    if !result.sameSnapshot { snapshot = built }
                     resolvePendingMoves()
                 }
             } else {
@@ -328,13 +332,14 @@ final class LedgerModel {
     }
 
     /// `built`: la instantánea de `next` si ya se hizo aparte (`reloadInBackground`); si no, se hace aquí.
-    private func publish(_ next: LedgerState, snapshot built: LedgerSnapshot? = nil) {
+    /// `keepsSnapshot`: `built` es igual a la instantánea que ya hay (no se vuelve a asignar).
+    private func publish(_ next: LedgerState, snapshot built: LedgerSnapshot? = nil, keepsSnapshot: Bool = false) {
         generation += 1
         stateGeneration += 1
         staged?.cancel()
         staged = nil
         state = next
-        snapshot = built ?? buildSnapshotOnMain(next)
+        if !keepsSnapshot { snapshot = built ?? buildSnapshotOnMain(next) }
         reschedule(next)
         resolvePendingMoves()
     }
@@ -749,5 +754,6 @@ private struct BackgroundReload: Sendable {
     var loaded: LedgerState?
     var changed: Bool
     var snapshot: LedgerSnapshot?
+    var sameSnapshot = false
     var buildMs: Double?
 }

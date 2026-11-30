@@ -113,7 +113,7 @@ struct PaceLine: Equatable, Sendable {
 
 /// Valores derivados de `state`, calculados una sola vez por cambio de estado (o de día):
 /// las vistas solo leen; nada se ordena, filtra ni formatea en un `body`.
-struct LedgerSnapshot: Sendable {
+struct LedgerSnapshot: Equatable, Sendable {
     static let maxRows = 60
 
     var balances: [BankID: BalanceInfo] = [:]

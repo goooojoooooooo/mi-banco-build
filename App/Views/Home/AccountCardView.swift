@@ -62,18 +62,21 @@ struct AccountCardView: View {
             // Encima de la cara (no dentro de su botón, que voltea la tarjeta), justo en el hueco que la cara le guarda bajo la
             // línea de la remunerada (`SavingsConfirmLinkAnchor`): mismo sitio y mismo alto con cualquier tamaño de letra.
             .overlayPreferenceValue(SavingsConfirmLinkAnchor.self) { anchor in
-                if card == .all, savingsCents != nil, savingsToConfirm > 0, let anchor {
-                    GeometryReader { proxy in
-                        let frame = proxy[anchor]
-                        SavingsConfirmLink(count: savingsToConfirm, action: onOpenSavingsToConfirm)
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(x: frame.minX, y: frame.minY)
+                // Solo el enlace se funde al aparecer o irse; el alto de las tarjetas y la lista lo mueve el muelle de
+                // Inicio (con Reducir movimiento, sin animar).
+                ZStack(alignment: .topLeading) {
+                    if card == .all, savingsCents != nil, savingsToConfirm > 0, let anchor {
+                        GeometryReader { proxy in
+                            let frame = proxy[anchor]
+                            SavingsConfirmLink(count: savingsToConfirm, action: onOpenSavingsToConfirm)
+                                .frame(width: frame.width, height: frame.height)
+                                .offset(x: frame.minX, y: frame.minY)
+                        }
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
                 }
+                .animation(motion.fade, value: savingsToConfirm > 0)
             }
-            // Aparecer o irse: solo un fundido (el hueco lo mueve el muelle de Inicio; con Reducir movimiento, nada se mueve).
-            .animation(motion.fade, value: savingsToConfirm > 0)
             .modifier(FlipFace(angle: flipped ? 180 : 0, isBack: false))
 
             CardBack(

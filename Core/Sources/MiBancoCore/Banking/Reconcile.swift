@@ -158,6 +158,9 @@ extension Ledger {
 
         // Pendientes que el banco ya no devuelve (solo con cobertura y solo del canal del banco): los de dentro de lo
         // consultado y los atascados (más de `SyncPolicy.pendingReachDays` días, R52), que la ventana ya no alcanza.
+        // Remunerada 2: un apuntado que llega tras desaparecer su pendiente (en una consulta anterior) recibe su duda o su
+        // «súmalo». Antes de borrar los desaparecidos de esta consulta: lo de esta consulta lo empareja `twinPairs`.
+        if channel == .bank { settleWaitingSavingsTransfers(now: now) }
         if channel == .bank, let coverage {
             let vanished = state.movements.indices.filter { i in
                 let m = state.movements[i]
@@ -198,8 +201,6 @@ extension Ledger {
                 report.removed = toDelete.count
             }
         }
-        // Remunerada 2: un apuntado que llega tras desaparecer su pendiente recibe su respuesta o su duda.
-        if channel == .bank { settleWaitingSavingsTransfers(now: now) }
         return report
     }
 

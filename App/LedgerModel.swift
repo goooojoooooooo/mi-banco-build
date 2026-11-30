@@ -380,13 +380,19 @@ final class LedgerModel {
         #endif
         guard state.links[.rev] != nil else { return }
         Task { [weak self] in
-            let first = await BankSync.shared.refresh(trigger: .manual, only: .rev)
-            // Remunerada 2: si otra consulta acababa de hacerse (120 s entre consultas), se reintenta una vez cuando se
-            // pueda, solo con la app delante. Lo que traiga una consulta tardía se pregunta (Core, `savingsTransferTiming`).
-            if case .skipped(.fresh)? = first[.rev] {
-                try? await Task.sleep(for: .seconds(SyncPolicy.userPresentSpacing + 1))
-                if !Task.isCancelled, UIApplication.shared.applicationState == .active {
-                    _ = await BankSync.shared.refresh(trigger: .manual, only: .rev)
+            // Ronda 3: si ya va una consulta de Revolut, se espera a que acabe y se usa esa (sin consulta propia ni reintento).
+            // Si no, una consulta AUTOMÁTICA (`SyncPolicy.savingsBaselineTrigger`): en un banco limitado nunca gasta la de
+            // «Actualizar ahora»; sin hueco no se hace y lo del día de la base se pregunta.
+            if !BankSyncStatus.shared.running.contains(.rev) {
+                let first = await BankSync.shared.refresh(trigger: SyncPolicy.savingsBaselineTrigger, only: .rev)
+                // Remunerada 2: si otra consulta acababa de hacerse (120 s), se reintenta una vez cuando se pueda, solo con
+                // la app delante y si no hay ya otra de Revolut en marcha. Lo que traiga una consulta tardía se pregunta.
+                if case .skipped(.fresh)? = first[.rev], !BankSyncStatus.shared.running.contains(.rev) {
+                    try? await Task.sleep(for: .seconds(SyncPolicy.userPresentSpacing + 1))
+                    if !Task.isCancelled, UIApplication.shared.applicationState == .active,
+                       !BankSyncStatus.shared.running.contains(.rev) {
+                        _ = await BankSync.shared.refresh(trigger: SyncPolicy.savingsBaselineTrigger, only: .rev)
+                    }
                 }
             }
             var waited = 0

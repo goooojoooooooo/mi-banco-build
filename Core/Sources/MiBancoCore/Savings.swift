@@ -362,6 +362,8 @@ extension Ledger {
         }
         account.transferAnswers = answers.isEmpty ? nil : answers
         account.unsureTransferIDs = doubts.isEmpty ? nil : doubts.sorted()
+        // Primero se quitan los caducados, así el tope de 20 nunca tira uno vigente por culpa de viejos.
+        waiting.removeAll { now.timeIntervalSince($0.removedAt) > Self.savingsWaitingDays * 86_400 }
         let kept = waiting.suffix(Self.savingsWaitingLimit)
         account.waitingTransfers = kept.isEmpty ? nil : Array(kept)
         if account != state.savings { state.savings = account }
@@ -370,17 +372,25 @@ extension Ledger {
     /// Tras cada consulta del banco: un apuntado que llega después de que su pendiente desapareciera (mismo importe con
     /// signo, texto de la remunerada, a 3 días de Madrid o menos, visto después de que desapareciera y sin respuesta ni
     /// duda propias) recibe lo que el pendiente decidía. Lo que lleva más de 10 días esperando se olvida.
+    /// Ronda 3: aquí el emparejamiento es solo por importe, texto y días, así que nada se decide en silencio: «Sí, ya
+    /// estaba» (dado o implícito) llega como DUDA y se vuelve a preguntar; «No, súmalo» y la duda pasan tal cual. Nunca se
+    /// empareja un apuntado cuyo pendiente gemelo sigue en el libro (lo decide ese par, que es seguro), ni uno visto en la
+    /// misma consulta en que el pendiente desapareció (allí `twinPairs` ya emparejó lo que era seguro). Se llama ANTES de
+    /// borrar los pendientes desaparecidos de la consulta.
     mutating func settleWaitingSavingsTransfers(now: Date) {
         guard var account = state.savings, let waiting = account.waitingTransfers, !waiting.isEmpty else { return }
         var answers = account.transferAnswers ?? [:]
         var doubts = Set(account.unsureTransferIDs ?? [])
         var left: [SavingsWaitingTransfer] = []
+        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
+        let twinned = Set(Ledger.twinPairs(state.movements, bank: .rev, base: neutral).map(\.booked.id))
         for item in waiting.sorted(by: { $0.removedAt < $1.removedAt })
         where now.timeIntervalSince(item.removedAt) <= Self.savingsWaitingDays * 86_400 {
             let day = madridCalendar.startOfDay(for: item.date)
             let match = state.movements.filter { m in
                 guard m.bank == .rev, m.source.isBankSourced, m.bankStatus == .booked, m.amountCents == item.amountCents,
-                      isSavingsTransfer(m), !m.flaggedNotMine, let seen = m.importedAt, seen >= item.removedAt,
+                      isSavingsTransfer(m), !m.flaggedNotMine, m.ownTransfer != false, !twinned.contains(m.id),
+                      let seen = m.importedAt, seen > item.removedAt,
                       answers[m.id.uuidString] == nil, !doubts.contains(m.id.uuidString) else { return false }
                 let apart = madridCalendar.dateComponents([.day], from: day, to: madridCalendar.startOfDay(for: m.date)).day
                 return apart.map { abs($0) <= 3 } ?? false
@@ -389,7 +399,7 @@ extension Ledger {
                 left.append(item)
                 continue
             }
-            if let answer = item.answer { answers[match.id.uuidString] = answer } else { doubts.insert(match.id.uuidString) }
+            if item.answer == .add { answers[match.id.uuidString] = .add } else { doubts.insert(match.id.uuidString) }
         }
         account.transferAnswers = answers.isEmpty ? nil : answers
         account.unsureTransferIDs = doubts.isEmpty ? nil : doubts.sorted()

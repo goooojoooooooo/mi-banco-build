@@ -44,6 +44,10 @@ public enum SyncPolicy {
     public static let backgroundEndHour = 23
     /// Una fecha guardada más allá de esto en el futuro se ignora (reloj adelantado y luego corregido).
     public static let maxFutureSkew: TimeInterval = 24 * 3600
+    /// Remunerada 2: la consulta a Revolut que sigue a poner el saldo de la cuenta remunerada (y su reintento) es
+    /// AUTOMÁTICA: en un banco limitado cuenta para el tope de 3 y nunca gasta la que se guarda para «Actualizar ahora»
+    /// (sin hueco, no se hace y lo del día de la base se pregunta); con cabeceras PSU, como una apertura (120 s).
+    public static let savingsBaselineTrigger: SyncTrigger = .appOpen
 
 
     /// `calendar` decide las fechas que se piden al banco (Madrid en la app). `localCalendar` es la hora del iPhone: con

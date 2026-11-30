@@ -335,6 +335,25 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(waitUntil(8) { add.exists && add.isHittable }, "El enlace no lleva hasta la pregunta")
     }
 
+    /// Ronda 3: con la ficha de un banco abierta en Ajustes, el enlace de «Todo» la cierra y deja la pregunta a la vista.
+    func testHomeLinkClosesAnOpenBankDetailAndShowsTheQuestion() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",
+                          "-MiBancoDemoBanks"])
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
+        app.tabBars.buttons["Ajustes"].tap()
+        let imaRow = app.buttons["settings-bank-ima"]
+        XCTAssertTrue(imaRow.waitForExistence(timeout: 10), "Falta la fila de imagin en Ajustes › Bancos")
+        imaRow.tap()
+        XCTAssertTrue(waitUntil(8) { !imaRow.isHittable }, "No se abrió la ficha del banco")
+        app.tabBars.buttons["Inicio"].tap()
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
+        link.tap()
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(10) { add.exists && add.isHittable }, "La ficha del banco tapa la pregunta tras el enlace")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "«Sí, ya estaba» no está a la vista")
+    }
+
     /// Ronda 2: con letra de accesibilidad el enlace no se corta y no pisa la línea de la remunerada.
     func testHomeLinkAtAccessibilitySizes() {
         let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",

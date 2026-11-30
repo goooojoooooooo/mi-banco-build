@@ -427,7 +427,6 @@ struct SettingsView: View {
     }
     #endif
 
-    /// Suelta el foco de un saldo en edición sin animación (ver `onChange(of: preferences.privateMode)`).
     /// Remunerada 2: desde el enlace de «Todo». Cierra la ficha de banco (o Cuentas, o la guía) que hubiera abierta, se
     /// desplaza hasta la primera pregunta (o la fila de la remunerada) y la marca un momento. Con Reducir movimiento, sin
     /// desplazamiento animado ni destello.
@@ -441,7 +440,7 @@ struct SettingsView: View {
         focused = nil
         Task { @MainActor in
             // Lo que tapaba la lista tiene que haberse ido antes de desplazarla.
-            try? await Task.sleep(for: .milliseconds(covered ? 450 : 150))
+            try? await Task.sleep(for: .seconds(motion.pause(covered ? 0.45 : 0.15)))
             let first = model.snapshot.savingsToConfirm.first?.id
             let scroll = {
                 if let first { proxy.scrollTo(first, anchor: .center) } else { proxy.scrollTo(Self.savingsRowID, anchor: .center) }
@@ -452,11 +451,12 @@ struct SettingsView: View {
             }
             withAnimation(motion.calmAnimation(.snap)) { scroll() }
             withAnimation(motion.fade) { savingsHighlight = true }
-            try? await Task.sleep(for: .seconds(1.2))
+            try? await Task.sleep(for: .seconds(motion.pause(1.2)))
             withAnimation(motion.fade) { savingsHighlight = false }
         }
     }
 
+    /// Suelta el foco de un saldo en edición sin animación (ver `onChange(of: preferences.privateMode)`).
     private func releaseAmountFocus() {
         #if DEBUG
         if DemoMode.keepsFocusOnEyeClose { return }

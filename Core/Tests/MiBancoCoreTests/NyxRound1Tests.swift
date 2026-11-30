@@ -79,7 +79,7 @@ private func ob(_ situation: NyxSituation, _ subject: String, _ priority: NyxPri
         // Mientras la hoja estaba abierta, el motor apuntó otra.
         memory.record(ob(.salary, "c"), delivery: .list, now: nov(26, 10))
         memory.markSeen(shown, now: nov(26, 11))
-        #expect(memory.entries.first { $0.observation.subject == "c" }?.status == .new)
+        #expect(memory.entries.first { $0.id == ob(.salary, "c").id }?.status == .new)
         #expect(memory.entries.filter { $0.status == .seen }.count == 2)
     }
 
@@ -92,13 +92,15 @@ private func ob(_ situation: NyxSituation, _ subject: String, _ priority: NyxPri
         #expect(memory.entries.first?.delivery == .list)
         #expect(memory.interruptions.isEmpty && memory.lastInterruption.isEmpty)
 
-        #expect(memory.confirmBanner(o.id, now: nov(26, 9, 1)))
+        let confirmed = memory.confirmBanner(o.id, now: nov(26, 9, 1))
+        #expect(confirmed)
         #expect(memory.entries.first?.delivery == .banner)
         #expect(memory.interruptions == [nov(26, 9, 1)])
         #expect(memory.lastInterruption[NyxSituation.shortfall.rawValue] == nov(26, 9, 1))
         // Nunca cuenta dos veces, ni algo que no existe.
-        #expect(!memory.confirmBanner(o.id, now: nov(26, 9, 2)))
-        #expect(!memory.confirmBanner("no-existe", now: nov(26, 9, 2)))
+        let again = memory.confirmBanner(o.id, now: nov(26, 9, 2))
+        let unknown = memory.confirmBanner("no-existe", now: nov(26, 9, 2))
+        #expect(!again && !unknown)
         #expect(memory.interruptions.count == 1)
     }
 

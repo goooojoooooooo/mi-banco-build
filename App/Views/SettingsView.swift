@@ -43,6 +43,11 @@ struct SettingsView: View {
     @State private var showAccounts = false
     /// Remunerada 2: destello breve de la fila de la remunerada al llegar desde «Todo» (sin él con Reducir movimiento).
     @State private var savingsHighlight = false
+    /// Peticiones de desplazamiento hasta la pregunta (`openSavingsQuestion`) y la última atendida por la lista.
+    @State private var savingsScrollRequest = 0
+    @State private var savingsScrollHandled = 0
+    /// La petición llegó con una ficha (o Cuentas, o la guía) encima: hay que esperar a que se cierre.
+    @State private var savingsScrollCovered = false
     private static let savingsRowID = "settings-savings-row"
     @State private var pushedBank: BankID?
     @State private var showConnectionGuide = false
@@ -293,8 +298,9 @@ struct SettingsView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .listSectionSpacing(.compact)
                 .background(Theme.canvas.ignoresSafeArea())
-                .onAppear { showSavingsQuestion(savingsProxy) }
-                .onChange(of: SavingsQuestionRoute.shared.pending) { _, _ in showSavingsQuestion(savingsProxy) }
+                // Si una ficha la tapaba, la lista se desplaza al volver a verse (`onAppear` tras cerrarse la ficha).
+                .onAppear { scrollToSavingsQuestion(savingsProxy) }
+                .onChange(of: savingsScrollRequest) { _, _ in scrollToSavingsQuestion(savingsProxy) }
                 }
             }
             .navigationTitle("Ajustes")
@@ -321,6 +327,7 @@ struct SettingsView: View {
             applyFocusRequest()
             applyAccountsRequest()
             applyBankRequest()
+            openSavingsQuestion()
             BankSyncStatus.shared.reloadRequiredPSUHeaders(cachedASPSPs: BankConnector.shared.cachedASPSPs)
             if BankSync.isEnabled,
                BankID.allCases.contains(where: { model.state.links[$0] != nil && BankSyncStatus.shared.requiredPSUHeaders[$0] == nil }) {
@@ -339,6 +346,7 @@ struct SettingsView: View {
             #endif
         }
         .onChange(of: focusRequest) { _, _ in applyFocusRequest() }
+        .onChange(of: SavingsQuestionRoute.shared.pending) { _, _ in openSavingsQuestion() }
         .onChange(of: openAccountsRequest) { _, _ in applyAccountsRequest() }
         .onChange(of: openBankRequest) { _, _ in applyBankRequest() }
         // Un intent puede cambiar un saldo con Ajustes abierto: los campos sin tocar lo reflejan.
@@ -430,26 +438,44 @@ struct SettingsView: View {
     /// Remunerada 2: desde el enlace de «Todo». Cierra la ficha de banco (o Cuentas, o la guía) que hubiera abierta, se
     /// desplaza hasta la primera pregunta (o la fila de la remunerada) y la marca un momento. Con Reducir movimiento, sin
     /// desplazamiento animado ni destello.
-    private func showSavingsQuestion(_ proxy: ScrollViewProxy) {
+    private func openSavingsQuestion() {
         guard SavingsQuestionRoute.shared.pending else { return }
         SavingsQuestionRoute.shared.pending = false
-        let covered = pushedBank != nil || showAccounts || showConnectionGuide
+        savingsScrollCovered = pushedBank != nil || showAccounts || showConnectionGuide
         pushedBank = nil
         showAccounts = false
         showConnectionGuide = false
         focused = nil
+        savingsScrollRequest += 1
+    }
+
+    /// La lista, ya a la vista, se desplaza hasta la pregunta. Lo llaman su `onAppear` (vuelve a verse al cerrarse una
+    /// ficha) y el cambio de `savingsScrollRequest`; solo se atiende una vez cada petición.
+    private func scrollToSavingsQuestion(_ proxy: ScrollViewProxy) {
+        guard savingsScrollRequest > savingsScrollHandled else { return }
+        savingsScrollHandled = savingsScrollRequest
+        let covered = savingsScrollCovered
         Task { @MainActor in
-            // Lo que tapaba la lista tiene que haberse ido antes de desplazarla.
-            try? await Task.sleep(for: .seconds(motion.pause(covered ? 0.45 : 0.15)))
+            // Un momento para que acabe de cerrarse lo que la tapaba (o de cambiar de pestaña).
+            try? await Task.sleep(for: .seconds(motion.pause(covered ? 0.6 : 0.15)))
             let first = model.snapshot.savingsToConfirm.first?.id
             let scroll = {
                 if let first { proxy.scrollTo(first, anchor: .center) } else { proxy.scrollTo(Self.savingsRowID, anchor: .center) }
             }
             if motion.reduce {
                 scroll()
+                if covered {
+                    try? await Task.sleep(for: .seconds(motion.pause(0.4)))
+                    scroll()
+                }
                 return
             }
             withAnimation(motion.calmAnimation(.snap)) { scroll() }
+            if covered {
+                // Si la vuelta de la ficha aún no había acabado, otra vez, ya quieta.
+                try? await Task.sleep(for: .seconds(motion.pause(0.4)))
+                withAnimation(motion.calmAnimation(.snap)) { scroll() }
+            }
             withAnimation(motion.fade) { savingsHighlight = true }
             try? await Task.sleep(for: .seconds(motion.pause(1.2)))
             withAnimation(motion.fade) { savingsHighlight = false }

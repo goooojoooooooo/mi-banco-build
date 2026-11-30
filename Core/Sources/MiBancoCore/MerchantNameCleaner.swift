@@ -266,11 +266,20 @@ private let shopTailWords: Set<String> = [
     "iberica", "copenhagen",
 ]
 
+/// Formas jurídicas que, detrás de un alias corto, prueban que es una empresa: una persona no lleva «S. Coop.» ni «SL».
+/// Palabras enteras, de más a menos palabras. Las de puntos («S.L.») y las inequívocas en medio («SLU», «SCOOP») ya las
+/// quita `prePeelTokens`, y entonces el alias queda solo, que también casa.
+private let shopTailLegalForms: [[String]] = [
+    ["s", "l", "u"], ["s", "a", "u"], ["s", "l", "l"], ["s", "a", "s"],
+    ["s", "coop"], ["s", "l"], ["s", "a"], ["s", "c"], ["c", "b"], ["b", "v"],
+    ["scoop"], ["sl"], ["slu"], ["sa"], ["sau"], ["sll"], ["sc"], ["cb"], ["ltd"], ["gmbh"], ["bv"], ["sas"], ["inc"],
+]
+
 /// ¿Es de una tienda lo que va detrás de un alias corto? `tokens`: las palabras SIN pelar que siguen al alias. Cada palabra
 /// es:
 /// - prueba: un número o código de tienda de 2 cifras o más, un centro comercial («plenilunio», «la vaguada», «gran
-///   via») o una palabra de canal o línea de la marca (`shopTailWords`);
-/// - neutra: una sola cifra, el país, una ciudad o provincia, una forma jurídica, una etiqueta de tienda («tienda»,
+///   via»), una palabra de canal o línea de la marca (`shopTailWords`) o una forma jurídica (`shopTailLegalForms`);
+/// - neutra: una sola cifra, el país, una ciudad o provincia, otra forma jurídica, una etiqueta de tienda («tienda»,
 ///   «suc») u otra palabra con cifras;
 /// - persona: un nombre de pila o cualquier otra palabra sin cifra («López», «of», «bar»).
 /// true si no hay ninguna palabra de persona y hay al menos una prueba: «135 MADRID PLENILUNIO», «.COM», «ES 1234
@@ -287,6 +296,11 @@ func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
         }
         for place in multiWordSpanishPlaces where rest.starts(with: place) {
             rest = rest.dropFirst(place.count)
+            continue parsing
+        }
+        for legal in shopTailLegalForms where rest.starts(with: legal) {
+            proof = true
+            rest = rest.dropFirst(legal.count)
             continue parsing
         }
         for legal in trailingLegalSuffixes where rest.starts(with: legal) {

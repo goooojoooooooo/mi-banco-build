@@ -146,7 +146,8 @@ private func longestAlias(in tokens: [String], tail: [String], ambiguousAllowed:
         if entry.exactOnly && alias.count != tokens.count { continue }
         if entry.ambiguous {
             guard ambiguousAllowed else { continue }
-            if requireShopTail {
+            // Un alias con cifra («O2 MADRID») no es un nombre: basta, como con MCC, con que no siga otro negocio.
+            if requireShopTail && !entry.hasDigit {
                 // «Zara López», «Zara León», «Zara 2»: una persona, no la cadena. «ZARA.COM», «MANGO OUTLET»: la tienda.
                 let after = tail.starts(with: alias) ? tail[alias.count...] : tokens[alias.count...]
                 if !after.isEmpty, !isShopTail(after) { continue }
@@ -166,13 +167,16 @@ private struct AliasEntry: Sendable {
     let exactOnly: Bool
     /// Alias corto o palabra corriente: solo en una compra en tienda (ver `merchantDomain(for:isShop:)`).
     let ambiguous: Bool
+    /// El alias lleva una cifra («O2»): no puede ser el nombre de una persona.
+    let hasDigit: Bool
 }
 
 private let aliasTable: [AliasEntry] = merchantAliases.flatMap { entry in
     entry.aliases.map { alias in
         let normalized = normalizeMerchant(alias)
         return AliasEntry(tokens: normalized.split(separator: " ").map(String.init), domain: entry.domain,
-                          exactOnly: exactOnlyDomains.contains(entry.domain), ambiguous: ambiguousAliases.contains(normalized))
+                          exactOnly: exactOnlyDomains.contains(entry.domain), ambiguous: ambiguousAliases.contains(normalized),
+                          hasDigit: normalized.contains(where: { $0.isNumber }))
     }
 }
 

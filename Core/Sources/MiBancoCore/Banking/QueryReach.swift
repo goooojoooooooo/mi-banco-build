@@ -61,6 +61,10 @@ public actor ReachRecorder: HTTPTransport {
             // Llegaron las cabeceras: el banco respondió.
             answered = true
             throw failure
+        } catch let tooLarge as URLError where tooLarge.code == .dataLengthExceedsMaximum {
+            // El tope de tamaño salta con las cabeceras (Content-Length) o a mitad del cuerpo: también respondió.
+            answered = true
+            throw tooLarge
         } catch {
             if queryReachedBank(answered: false, failure: error) { uncertainFailure = true }
             throw error

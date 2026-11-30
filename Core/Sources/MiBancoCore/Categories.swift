@@ -148,6 +148,9 @@ private let eatingOutSensitiveWords: Set<String> = ["market", "supermarket"]
 /// Palabras de comer fuera que no son palabra clave por sí solas («pub»: ver `keywordRules`) pero quitan el «market».
 private let eatingOutHints: Set<String> = ["pub", "food", "foods", "street", "gastro"]
 
+/// Mercados que no son de comida para casa: «Black Market», «Night Market», «Flea Market», «Christmas Market».
+private let nonGroceryMarketWords: Set<String> = ["black", "night", "flea", "christmas", "navidad"]
+
 /// Lo mismo, de varias palabras: «Time Out Market» es un mercado de restaurantes.
 private let eatingOutHintRuns: [[String]] = [["time", "out"]]
 
@@ -156,7 +159,7 @@ private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category ==
 private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
     guard containsRun(tokens, rule.words) else { return false }
     guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
-    return !tokens.contains(where: { eatingOutHints.contains($0) })
+    return !tokens.contains(where: { eatingOutHints.contains($0) || nonGroceryMarketWords.contains($0) })
         && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
         && !eatingOutRules.contains(where: { containsRun(tokens, $0.words) })
 }
@@ -253,7 +256,7 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
 /// cubre lo que el directorio no casa por llevar detrás «la» de «La Vaguada». La señal de persona se mira primero.
 private func shopContextDomain(of movement: Movement, unpeeled: [String], personPayment: () -> Bool) -> String? {
     guard cleanMCC(movement.merchantCategoryCode) == nil, !personPayment() else { return nil }
-    return shopContextDomain(unpeeled: unpeeled)
+    return shopContextDomain(unpeeled: unpeeled, raw: movement.merchant ?? "")
 }
 
 /// Palabras de un pago A UNA PERSONA: Bizum, transferencia (y la abreviatura «transf» de los extractos), «enviado/a».

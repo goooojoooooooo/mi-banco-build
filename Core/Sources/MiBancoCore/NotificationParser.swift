@@ -350,7 +350,8 @@ private func isPromotionalFigure(in line: String, range: Range<String.Index>) ->
     var end = after.endIndex
     if let i = after.firstIndex(where: { $0.isNewline || sentenceBreaks.contains($0) }) { end = i }
     if let dot = after.range(of: ". "), dot.lowerBound < end { end = dot.lowerBound }
-    let sentence = head + " " + after[..<end]
+    let tail: String = String(after[..<end])
+    let sentence: String = String(head) + " " + tail
     if strongMovementPhrases.contains(where: { sentence.contains($0) }) { return false }
     if let lead = head.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).last, promoFigureLeads.contains(String(lead)) {
         return true
@@ -370,9 +371,16 @@ private func firstMovementAmount(in line: String) -> (cents: Int, range: Range<S
 
 /// El patrón de importe de `firstAmount` (`Money.swift`), para recorrer todas las cifras de una línea.
 nonisolated(unsafe) private let amountPattern: Regex<AnyRegexOutput> = {
-    let n = #"\d+(?:[.,]\d+)*"#
-    let sp = "[ \u{00A0}\u{202F}]?"
-    return try! Regex("(?:€|EUR)" + sp + n + "|" + n + sp + "(?:€|EUR)" + "|" + n + #"[.,]\d{2}(?!\d|[.,]\d)"#)
+    // Por partes y con tipo: la cadena en una sola expresión tarda demasiado en el comprobador de tipos de Xcode.
+    let n: String = #"\d+(?:[.,]\d+)*"#
+    let sp: String = "[ \u{00A0}\u{202F}]?"
+    let currency: String = "(?:€|EUR)"
+    let leading: String = currency + sp + n
+    let trailing: String = n + sp + currency
+    let bare: String = n + #"[.,]\d{2}(?!\d|[.,]\d)"#
+    let pattern: String = [leading, trailing, bare].joined(separator: "|")
+    let regex: Regex<AnyRegexOutput> = try! Regex(pattern)
+    return regex
 }()
 
 /// El sentido que dice un aviso sin importe («has pagado» → pago, «Bizum recibido» → ingreso), o nil si no lo dice.

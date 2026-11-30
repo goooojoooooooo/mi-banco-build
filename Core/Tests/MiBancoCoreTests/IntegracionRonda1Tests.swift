@@ -80,11 +80,18 @@ private struct Seeded {
         #expect(fetches(decide(l, .background, nov(20, 7))))
     }
 
-    /// Varias aperturas al día, avisos al azar y segundo plano cada hora (sin pulsaciones a mano): la primera apertura de
-    /// cada día consulta siempre que habría consultado sin ningún aviso (salvo si otra consulta llegó al banco hace menos
-    /// de 120 s: los datos ya son de ese momento). Y nunca más de 4 en 24 h ni más de 3 automáticas.
-    @Test(arguments: [UInt64(2), 17, 101, 4242, 65_537, 9, 31])
-    func theFirstOpenIsServedAsWithoutNotices(seed: UInt64) {
+    /// Una semana al azar: varias aperturas al día, avisos, segundo plano cada hora y, con `manual`, pulsaciones a mano.
+    /// Lo que se comprueba es lo que la regla garantiza (decisión del controlador, ronda 1):
+    /// (a) una primera apertura del día que llega con una consulta por aviso dentro de sus 24 h SIEMPRE consulta (salvo
+    ///     los 120 s tras otra consulta que llegó al banco, y salvo que el dueño gastara a mano en esas 24 h: la cuarta es
+    ///     suya);
+    /// (b) nunca más de 4 consultas en 24 h móviles ni más de 3 automáticas;
+    /// (c) una pulsación a mano nunca se anota ni se cuenta como primera apertura.
+    /// Lo que NO se puede garantizar (igual que sin avisos): una primera apertura puede esperar a que caduque la consulta
+    /// automática más antigua; un aviso nunca empeora eso dentro de sus 24 h. Comparar con la misma semana sin avisos no
+    /// vale como prueba: las dos historias divergen (el aviso mueve la espera de 20 h del segundo plano) y, días después,
+    /// con el aviso ya caducado, aperturas normales llenan las 3 automáticas.
+    private static func week(seed: UInt64, manual: Bool) -> (events: [(Date, SyncTrigger)], firstOpenOfDay: [Int: Date]) {
         var rng = Seeded(state: seed)
         var events: [(Date, SyncTrigger)] = []
         var firstOpenOfDay: [Int: Date] = [:]
@@ -94,43 +101,54 @@ private struct Seeded {
             firstOpenOfDay[day] = opens.min()
             events += opens.map { ($0, .appOpen) }
             for _ in 0..<(1 + rng.next(8)) { events.append((nov(day, rng.next(24), rng.next(60)), .notice)) }
+            if manual {
+                for _ in 0..<rng.next(3) { events.append((nov(day, 8 + rng.next(15), rng.next(60)), .manual)) }
+            }
             for h in 0..<24 { events.append((nov(day, h, 50), .background)) }
         }
         events.sort { $0.0 < $1.0 }
+        return (events, firstOpenOfDay)
+    }
 
-        func run(_ list: [(Date, SyncTrigger)]) -> (served: [Int: Bool], fresh: [Int: Bool], notices: Int) {
-            var l = link(ok: nov(9, 21))
-            var served: [Int: Bool] = [:]
-            var fresh: [Int: Bool] = [:]
-            var notices = 0
-            var reached: [(Date, QuotaKind)] = []
-            for (t, trigger) in list {
-                let day = madrid.component(.day, from: t)
-                let decision = decide(l, trigger, t)
-                if trigger == .appOpen, firstOpenOfDay[day] == t {
-                    served[day] = fetches(decision)
-                    let since = l.lastReachedBank(now: t).map { t.timeIntervalSince($0) } ?? .infinity
-                    fresh[day] = since < SyncPolicy.userPresentSpacing
-                }
-                guard fetches(decision) else { continue }
-                let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
-                if kind == .notice { notices += 1 }
-                l = l.recordingAttempt(at: t, kind: kind).recordingSuccess(at: t)
-                reached.append((t, kind))
+    /// Recorre la semana y devuelve cuántas primeras aperturas con un aviso en su ventana se comprobaron.
+    private static func checkWeek(seed: UInt64, manual: Bool) -> Int {
+        let (events, firstOpenOfDay) = week(seed: seed, manual: manual)
+        var l = link(ok: nov(9, 21))
+        var reached: [(Date, QuotaKind)] = []
+        var checked = 0
+        for (t, trigger) in events {
+            let day = madrid.component(.day, from: t)
+            let decision = decide(l, trigger, t)
+            if trigger == .appOpen, firstOpenOfDay[day] == t {
                 let window = reached.filter { t.timeIntervalSince($0.0) < 86_400 }
-                #expect(window.count <= 4, "más de 4 en 24 h a \(t)")
-                #expect(window.filter { $0.1 != .manual }.count <= 3, "más de 3 automáticas en 24 h a \(t)")
+                let since = l.lastReachedBank(now: t).map { t.timeIntervalSince($0) } ?? .infinity
+                let manualInWindow = window.contains { $0.1 == .manual }
+                if window.contains(where: { $0.1 == .notice }), since >= SyncPolicy.userPresentSpacing, !manualInWindow {
+                    checked += 1
+                    #expect(fetches(decision), "semilla \(seed): la primera apertura de \(t) tenía un aviso en su ventana y no consultó")
+                }
             }
-            return (served, fresh, notices)
+            guard fetches(decision) else { continue }
+            let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
+            if trigger == .manual { #expect(kind == .manual, "una pulsación a mano se anotó como \(kind)") }
+            if kind == .firstOpen { #expect(trigger == .appOpen) }
+            l = l.recordingAttempt(at: t, kind: kind).recordingSuccess(at: t)
+            reached.append((t, kind))
+            let window = reached.filter { t.timeIntervalSince($0.0) < 86_400 }
+            #expect(window.count <= 4, "semilla \(seed): más de 4 en 24 h a \(t)")
+            #expect(window.filter { $0.1 != .manual }.count <= 3, "semilla \(seed): más de 3 automáticas en 24 h a \(t)")
         }
+        return checked
+    }
 
-        let with = run(events)
-        let without = run(events.filter { $0.1 != .notice })
-        for day in 11...17 where without.served[day] == true {
-            #expect(with.served[day] == true || with.fresh[day] == true,
-                    "la primera apertura del día \(day) consultaba sin avisos y con avisos no")
-        }
-        #expect(with.notices > 0)
+    @Test(arguments: [UInt64(2), 17, 101, 4242, 65_537, 9, 31, 3, 5, 7, 11, 13, 19, 23, 29, 37, 41, 43, 47, 53, 59, 61])
+    func aFirstOpenWithANoticeInItsWindowAlwaysQueries(seed: UInt64) {
+        #expect(Self.checkWeek(seed: seed, manual: false) > 0, "la semana no tuvo ninguna primera apertura con aviso")
+    }
+
+    @Test func theSeedsCoverManyFirstOpensWithANotice() {
+        let seeds: [UInt64] = [2, 17, 101, 4242, 65_537, 9, 31, 3, 5, 7, 11, 13, 19, 23, 29, 37, 41, 43, 47, 53, 59, 61]
+        #expect(seeds.map { Self.checkWeek(seed: $0, manual: false) }.reduce(0, +) >= 40)
     }
 
     @Test func aManualPressAfterANoticeMayTakeTheOwnersOwnSlot() {
@@ -141,57 +159,14 @@ private struct Seeded {
         // La pulsación a mano no es la primera apertura: tras ella, la primera de hoy sigue pendiente.
         let pressed = link([(nov(20, 9), .manual)])
         #expect(SyncPolicy.quotaKind(pressed, trigger: .appOpen, now: nov(20, 12), localCalendar: madrid) == .firstOpen)
+        #expect(SyncPolicy.quotaKind(pressed, trigger: .manual, now: nov(20, 12), localCalendar: madrid) == .manual)
     }
 
-    /// Lo mismo con pulsaciones a mano. Una pulsación nunca cuenta como «primera apertura servida» (solo se mira la
-    /// apertura); y si en las 24 h antes de la primera apertura hubo una pulsación a mano, esa apertura queda fuera de la
-    /// comparación (la cuarta es del dueño: si la gastó él tras un aviso, puede quitar el hueco de la mañana).
-    @Test(arguments: [UInt64(6), 23, 808, 1_234])
-    func withManualPressesOnlyTheOwnersSlotIsAtStake(seed: UInt64) {
-        var rng = Seeded(state: seed)
-        var events: [(Date, SyncTrigger)] = []
-        var firstOpenOfDay: [Int: Date] = [:]
-        for day in 10...17 {
-            var opens: [Date] = []
-            for _ in 0..<(2 + rng.next(4)) { opens.append(nov(day, 5 + rng.next(18), rng.next(60))) }
-            firstOpenOfDay[day] = opens.min()
-            events += opens.map { ($0, .appOpen) }
-            for _ in 0..<(1 + rng.next(8)) { events.append((nov(day, rng.next(24), rng.next(60)), .notice)) }
-            for _ in 0..<rng.next(3) { events.append((nov(day, 8 + rng.next(15), rng.next(60)), .manual)) }
-            for h in 0..<24 { events.append((nov(day, h, 50), .background)) }
-        }
-        events.sort { $0.0 < $1.0 }
-
-        func run(_ list: [(Date, SyncTrigger)]) -> (served: [Int: Bool], exempt: [Int: Bool]) {
-            var l = link(ok: nov(9, 21))
-            var served: [Int: Bool] = [:]
-            var exempt: [Int: Bool] = [:]
-            var reached: [(Date, QuotaKind)] = []
-            for (t, trigger) in list {
-                let day = madrid.component(.day, from: t)
-                let decision = decide(l, trigger, t)
-                if trigger == .appOpen, firstOpenOfDay[day] == t {
-                    served[day] = fetches(decision)
-                    let since = l.lastReachedBank(now: t).map { t.timeIntervalSince($0) } ?? .infinity
-                    let manualBefore = reached.contains { $0.1 == .manual && t.timeIntervalSince($0.0) < 86_400 }
-                    exempt[day] = since < SyncPolicy.userPresentSpacing || manualBefore
-                }
-                guard fetches(decision) else { continue }
-                let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
-                l = l.recordingAttempt(at: t, kind: kind).recordingSuccess(at: t)
-                reached.append((t, kind))
-                let window = reached.filter { t.timeIntervalSince($0.0) < 86_400 }
-                #expect(window.count <= 4, "más de 4 en 24 h a \(t)")
-                #expect(window.filter { $0.1 != .manual }.count <= 3, "más de 3 automáticas en 24 h a \(t)")
-            }
-            return (served, exempt)
-        }
-
-        let with = run(events)
-        let without = run(events.filter { $0.1 != .notice })
-        for day in 11...17 where without.served[day] == true && with.exempt[day] != true {
-            #expect(with.served[day] == true, "la primera apertura del día \(day) consultaba sin avisos y con avisos no")
-        }
+    /// Lo mismo con pulsaciones a mano: (a) salvo si el dueño gastó a mano en las 24 h antes de la primera apertura, (b) y
+    /// (c) siempre.
+    @Test(arguments: [UInt64(6), 23, 808, 1_234, 1, 4, 8, 10, 12, 14, 16, 18, 20, 21, 22, 24, 25, 26, 27, 28])
+    func withManualPressesTheInvariantsHold(seed: UInt64) {
+        _ = Self.checkWeek(seed: seed, manual: true)
     }
 }
 

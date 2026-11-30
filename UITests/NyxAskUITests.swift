@@ -195,8 +195,22 @@ final class NyxAskUITests: XCTestCase {
         XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
                       "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
         XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró al pedir el permiso")
+        XCTAssertEqual(mic.label, "Parar de escuchar")
+    }
+
+    /// Ronda 1 (C-1): en el simulador el aviso del permiso no pone la escena en inactiva; aquí se simula lo que hace en
+    /// el iPhone (`-MiBancoDemoNyxMicFakePrompt`: inactiva, se acepta, y la escena vuelve a activa un instante después).
+    /// La hoja no se cierra y Nyx escucha cuando la escena ya está activa.
+    func testLaInactivaDelAvisoDePermisoNoCierraLaHoja() throws {
+        launch(["-MiBancoDemoNyxMicFakePrompt"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
+                      "Tras el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
         XCTAssertFalse(probeValue().contains("inactivas=0"),
-                       "La escena no pasó a inactiva con el aviso del permiso: la prueba no cubrió el camino (\(probeValue()))")
+                       "La escena simulada no pasó a inactiva: la prueba no cubrió el camino (\(probeValue()))")
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La inactiva del aviso del permiso cerró la hoja de Nyx")
         XCTAssertEqual(mic.label, "Parar de escuchar")
     }
 

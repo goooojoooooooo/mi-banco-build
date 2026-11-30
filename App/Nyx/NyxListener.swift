@@ -339,8 +339,11 @@ final class SystemSpeechBackend: NyxSpeechBackend {
 final class DemoSpeechBackend: NyxSpeechBackend {
     var isAvailable: Bool { !DemoMode.nyxSpeechUnavailable }
 
+    private static var fakeGranted = false
+
     var microphonePermission: NyxSpeechPermission {
         if DemoMode.nyxMicDenied { return .denied }
+        if DemoMode.nyxMicFakePrompt { return Self.fakeGranted ? .granted : .undetermined }
         guard DemoMode.nyxMicRealPrompt else { return .granted }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: return .granted
@@ -352,6 +355,18 @@ final class DemoSpeechBackend: NyxSpeechBackend {
     var speechPermission: NyxSpeechPermission { .granted }
 
     func requestMicrophone() async -> Bool {
+        if DemoMode.nyxMicFakePrompt {
+            // Lo que hace el aviso del sistema en el iPhone: inactiva mientras está delante; al aceptar, el permiso
+            // llega un instante ANTES de que la escena vuelva a activa.
+            NyxDemoScene.shared.simulate(.inactive)
+            try? await Task.sleep(for: .seconds(1.2))
+            Self.fakeGranted = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                NyxDemoScene.shared.simulate(.active)
+            }
+            return true
+        }
         guard DemoMode.nyxMicRealPrompt else { return !DemoMode.nyxMicDenied }
         return await AVAudioApplication.requestRecordPermission()
     }
@@ -361,6 +376,22 @@ final class DemoSpeechBackend: NyxSpeechBackend {
     func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool { true }
 
     func stopRecognition() {}
+}
+#endif
+
+#if DEBUG
+/// Solo demo: una fase de escena simulada (el simulador no pasa a inactiva con el aviso del permiso). `RootView` y la
+/// hoja de Nyx la tratan exactamente como la de verdad.
+@MainActor @Observable
+final class NyxDemoScene {
+    static let shared = NyxDemoScene()
+    private(set) var phase: ScenePhase = .active
+    private(set) var tick = 0
+
+    func simulate(_ newPhase: ScenePhase) {
+        phase = newPhase
+        tick += 1
+    }
 }
 #endif
 

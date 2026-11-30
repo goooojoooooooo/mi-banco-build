@@ -37,6 +37,10 @@ extension DemoMode {
     /// el de voz y el reconocedor siguen simulados (ronda 1, C-1 de la revisión B).
     static var nyxMicRealPrompt: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicPrompt") }
 
+    /// `-MiBancoDemoNyxMicFakePrompt`: el permiso de micrófono se pide «de mentira» y simula lo que hace el aviso del
+    /// sistema en el iPhone: la escena pasa a inactiva, se acepta y vuelve a activa (ronda 1, C-1).
+    static var nyxMicFakePrompt: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicFakePrompt") }
+
     /// `-MiBancoDemoHeadphones`: simula salida de audio privada (auriculares conectados) para lectura automática.
     static var nyxHeadphonesConnected: Bool { isActive && arguments.contains("-MiBancoDemoHeadphones") }
 

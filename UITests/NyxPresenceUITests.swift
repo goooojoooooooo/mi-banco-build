@@ -150,7 +150,7 @@ final class NyxPresenceUITests: XCTestCase {
     private func assertNothingUnderNyxButtonAtBottom(_ context: String) {
         let nyx = app.buttons["nyx-button"]
         XCTAssertTrue(nyx.waitForExistence(timeout: 12), "Falta nyx-button en \(context)")
-        for _ in 0..<14 { app.swipeUp() }
+        for _ in 0..<30 { app.swipeUp(velocity: .fast) }
         Thread.sleep(forTimeInterval: 1.0)
         let nyxFrame = nyx.frame
         let tabBar = app.tabBars.firstMatch

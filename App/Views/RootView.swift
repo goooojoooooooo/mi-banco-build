@@ -941,6 +941,9 @@ struct RootView: View {
             .onChange(of: sheet == nil) { _, closed in
                 if closed { consumePendingNyxBannerIfReady() }
             }
+            #if DEBUG
+            .onChange(of: NyxDemoScene.shared.tick) { _, _ in sceneChanged(NyxDemoScene.shared.phase) }
+            #endif
     }
 
     /// Para el motor de Nyx: la app está delante, activa y desbloqueada (en la demo, la inactiva parpadea en CI y no

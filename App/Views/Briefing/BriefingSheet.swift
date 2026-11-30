@@ -277,15 +277,10 @@ struct BriefingSheet: View {
             speaker.stop()
             briefingModel.setSheetVisible(false)
         }
-        .onChange(of: scenePhase) { _, phase in
-            // Ronda 1 (C-1): la inactiva del aviso de permiso que pidió Nyx no para la escucha que lo pidió.
-            if phase != .active && !NyxPermissionPrompt.explains(phase) {
-                questionFocused = false
-                listener.stop()
-                speaker.stop()
-                briefingModel.resetConversation()
-            }
-        }
+        .onChange(of: scenePhase) { _, phase in sceneChanged(phase) }
+        #if DEBUG
+        .onChange(of: NyxDemoScene.shared.tick) { _, _ in sceneChanged(NyxDemoScene.shared.phase) }
+        #endif
         .onChange(of: speaker.isSpeaking) { _, speaking in
             if speaking {
                 waveInLayout = true
@@ -1049,6 +1044,16 @@ struct BriefingSheet: View {
         }
         listener.stop()
         speaker.toggle(spoken, target: .briefing)
+    }
+
+    /// Ronda 1 (C-1): la inactiva del aviso de permiso que pidió Nyx no para la escucha que lo pidió.
+    private func sceneChanged(_ phase: ScenePhase) {
+        if phase != .active && !NyxPermissionPrompt.explains(phase) {
+            questionFocused = false
+            listener.stop()
+            speaker.stop()
+            briefingModel.resetConversation()
+        }
     }
 
     /// Ronda 1 (C-1): tras cada espera del micrófono, solo se escucha si esta hoja sigue abierta (misma generación de

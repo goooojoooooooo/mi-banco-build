@@ -569,7 +569,8 @@ private func makeClient(_ transport: RecordingTransport) -> EnableBankingClient 
     }
 
     @Test func requestGoingWithoutPSURespects3HourSpacing() {
-        var l = sampleLink()
+        // Saldo 2 ronda 1: ya hubo primera apertura hoy; otra apertura espera 4 h desde la última consulta.
+        var l = sampleLink().recordingAttempt(at: baseNow.addingTimeInterval(-600), kind: .firstOpen)
         l.lastSuccessAt = baseNow.addingTimeInterval(-600)
         #expect(SyncPolicy.redecideIfPSUDropped(
             l, trigger: .appOpen, now: baseNow, calendar: madrid,

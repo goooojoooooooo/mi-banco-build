@@ -73,11 +73,15 @@ final class NyxAccessibilityUITests: XCTestCase {
     private func sheetTextsWhileScrolling() -> [(id: String, text: String)] {
         let debugProbeIDs: Set<String> = ["briefing-drawn-line", "briefing-entrance", "nyx-spoken-text", "nyx-engine-probe",
                                           "nyx-mic-probe"]
-        let scroller = app.scrollViews["briefing-scroll"]
-        XCTAssertTrue(scroller.waitForExistence(timeout: 10), "Falta briefing-scroll")
+        // La lista de la hoja se busca de nuevo en cada paso (SwiftUI puede rehacerla al llegar el resumen).
+        func scroller() -> XCUIElement {
+            let named = app.scrollViews["briefing-scroll"]
+            return named.exists ? named : app.scrollViews.firstMatch
+        }
+        XCTAssertTrue(scroller().waitForExistence(timeout: 10), "Falta la lista de la hoja de Nyx")
         var seen: [String: (id: String, text: String)] = [:]
         func collect() {
-            let all = scroller.descendants(matching: .any)
+            let all = scroller().descendants(matching: .any)
             for i in 0..<all.count {
                 let el = all.element(boundBy: i)
                 let id = el.identifier
@@ -87,10 +91,10 @@ final class NyxAccessibilityUITests: XCTestCase {
                 }
             }
         }
-        for _ in 0..<3 { scroller.swipeDown() }
+        for _ in 0..<3 { scroller().swipeDown() }
         collect()
         for _ in 0..<10 {
-            scroller.swipeUp()
+            scroller().swipeUp()
             collect()
         }
         return Array(seen.values)

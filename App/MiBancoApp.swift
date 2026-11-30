@@ -276,7 +276,9 @@ private struct AppShellView: View {
                 let unlocked = !shell.showsLock
                 Task { await BankSync.shared.linkDidChange(bank, isUnlocked: unlocked) }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { previous, phase in
+                // Tirones ronda 1 (I1): al salir de segundo plano el libro se empieza a releer ya, aparte, antes de Face ID.
+                if previous == .background, phase == .inactive { model.sceneWillEnterForeground() }
                 // Conexión bancaria (tarea 9): el conector decide con su propio estado; el bloqueo no interviene.
                 BankConnector.shared.sceneDidChange(to: phase)
                 // El bloqueo al ir a segundo plano, el corte del arranque fuera de primer plano y el vuelo de la marca

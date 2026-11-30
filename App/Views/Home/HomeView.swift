@@ -482,6 +482,8 @@ struct HomeView: View {
         model.demoSimulateOpen()
         model.demoRaceArrival()
         #endif
+        // Lo ya leído del almacén (o el día nuevo) se publica ANTES de la entrada, nunca a mitad (ronda 1, I1).
+        model.prepareForEntrance()
         beginEntrance(.assembly)
         #if DEBUG
         // Solo demo (`-MiBancoDemoEyeOpensMidBuild`): el ojo se abre a mitad del montaje, como con el botón.
@@ -503,8 +505,12 @@ struct HomeView: View {
         let token = entrance.token + 1
         entrance = Entrance(token: token, active: true, scope: scope)
         let window = kit.seconds(1.4)
-        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada.
-        if scope == .assembly { model.holdBackgroundUpdates(for: window) }
+        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada para
+        // publicarse (se lee igual, aparte). Con Reducir movimiento o solo fundidos no hay entrada por capas: no se espera.
+        if scope == .assembly {
+            let fadesOnly = kit.reduce || LaunchTimeline(kit).style == .fade
+            model.holdBackgroundUpdates(for: fadesOnly ? 0 : window)
+        }
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }

@@ -578,8 +578,13 @@ public struct Ledger: Sendable {
             bank = b
             source = .notification
             switch parseNotification(bank: b, title: title, subtitle: subtitle, body: body) {
-            case .ignore, .noAmount:
+            case .ignore:
                 return .ignored
+            case .noAmount:
+                // Un movimiento sin importe nunca se tira: queda sin leer de ese banco, sin tocar el saldo.
+                let text = [title, subtitle, body].compactMap { $0 }.joined(separator: "\n")
+                let stored = storeUnread(bank: b, text: text, now: now)
+                return stored == .unread ? .unreadWithoutAmount(bank: b) : stored
             case .unreadable:
                 return storeUnread(bank: b, text: [title, subtitle, body].compactMap { $0 }.joined(separator: "\n"), now: now)
             case .movement(let m):

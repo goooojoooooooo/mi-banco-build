@@ -79,7 +79,7 @@ extension Ledger {
         case .duplicate: .alreadyRecorded
         case .ignored: .ignored
         case .unread: .unread
-        case .unreadWithoutAmount: .unread
+        case .unreadWithoutAmount: .noAmount
         }
     }
 }
@@ -100,7 +100,7 @@ public func quickNoticeResultText(_ result: QuickNoticeResult) -> String {
     case .unread: "sin entender: guardado para revisarlo"
     case .unidentified: "sin identificar"
     case .empty: "vacío"
-    case .noAmount: ""
+    case .noAmount: "sin importe: guardado para revisarlo"
     }
 }
 

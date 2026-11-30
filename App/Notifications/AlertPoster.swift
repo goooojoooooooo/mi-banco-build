@@ -23,7 +23,8 @@ enum AlertPoster {
     /// `merchantMonth`: compras y gasto de este mes en ese comercio (con este pago). `todaySpentCents`: gastado hoy.
     /// `isTest`: el aviso de «Probar aviso», siempre con el mismo identificador (uno nuevo sustituye al anterior).
     static func post(movement m: Movement, balance: Int?, estimated: Bool, balances: [String: Int], previousBalance: Int?,
-                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil, isTest: Bool = false) async {
+                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil, isTest: Bool = false,
+                     passive: Bool = false) async {
         // Ojo cerrado al componerlo: ni importe ni saldo en el texto plegado ni en `userInfo` (SEC-06).
         let hidden = eyeClosed
         let text = alertText(for: m, balance: balance, estimated: estimated, hidden: hidden)
@@ -33,7 +34,9 @@ enum AlertPoster {
         content.sound = .default
         content.categoryIdentifier = category
         content.threadIdentifier = m.bank.rawValue
-        content.interruptionLevel = .active
+        // Pasivo cuando la Live Activity ya alerta de este movimiento: queda en la lista sin segundo sonido ni banner.
+        content.interruptionLevel = passive ? .passive : .active
+        if passive { content.sound = nil }
         content.userInfo = movementNotificationUserInfo(
             movement: m,
             balances: balances,

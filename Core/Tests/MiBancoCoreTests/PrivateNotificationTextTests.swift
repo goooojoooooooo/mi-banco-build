@@ -199,7 +199,8 @@ private func noDigits(_ text: String) -> Bool { !text.contains { $0.isNumber } }
             #expect(!t.title.contains("Ref"), "\(i.kind): el comercio con cifras sigue en «\(t.title)»")
         }
         let pay = alertText(for: movement(-1250, "Bizum 612345678", .payment, .rev), balance: 100, estimated: false, hidden: true)
-        #expect(pay.title == "Pago" && pay.body == "Revolut")
+        // Un Bizum es un pago a una persona: con el ojo cerrado, sin su nombre ni su número (avisos reales, ronda 1).
+        #expect(pay.title == "Pago a una persona" && pay.body == "Revolut")
         let income = alertText(for: movement(1250, "Ref 4532", .income, .ima), balance: nil, estimated: false, hidden: true)
         #expect(income.title == "Ingreso" && income.body == "imagin")
         let sub = subscriptionReminderText(merchant: "Netflix 4K", amountCents: 1_399, bank: .rev, hidden: true)
@@ -211,7 +212,8 @@ private func noDigits(_ text: String) -> Bool { !text.contains { $0.isNumber } }
         let pay = alertText(for: movement(-1250, "Mercadona", .payment, .rev), balance: 32_770, estimated: false, hidden: true)
         #expect(pay.title == "Pago en Mercadona" && pay.body == "Revolut")
         let income = alertText(for: movement(3500, "Bizum de Carlos", .income, .ima), balance: nil, estimated: false, hidden: true)
-        #expect(income.title == "Ingreso de Bizum de Carlos" && income.body == "imagin")
+        // El nombre de una persona no sale con el ojo cerrado (avisos reales, ronda 1).
+        #expect(income.title == "Ingreso de una persona" && income.body == "imagin")
         #expect(alertText(for: movement(-1250, nil, .payment, .rev), balance: nil, estimated: false, hidden: true).title == "Pago")
         let closed = generatedInsights().map { notificationText(for: $0, hidden: true) }
         let titles = closed.map(\.title)

@@ -15,7 +15,6 @@ struct AlertsGuideRows: View {
     /// Sonda de las pruebas de toque: los avisos de prueba distintos que quedarían en la lista (identificadores
     /// distintos más las alertas propias de la Live Activity, si las hubiera). Debe ser 1 aunque se pruebe varias veces.
     @State private var testNoticeIDs: Set<String> = []
-    @State private var liveActivityAlerts = 0
     #endif
 
     private enum TestState: Equatable { case idle, sending, sent, denied }
@@ -68,7 +67,7 @@ struct AlertsGuideRows: View {
                             .frame(width: 1, height: 1)
                             .accessibilityElement()
                             .accessibilityIdentifier("test-notice-probe")
-                            .accessibilityValue("\(testNoticeIDs.count + liveActivityAlerts)")
+                            .accessibilityValue("\(testNoticeIDs.count)")
                             .allowsHitTesting(false)
                     }
                 }
@@ -138,32 +137,21 @@ struct AlertsGuideRows: View {
         let current = snapshot.balances[.rev]?.cents
         let estimated = snapshot.balances[.rev]?.estimated ?? false
         // Un céntimo más antes del "pago" de prueba: así la vista ampliada anima el río de verdad.
+        // Solo el aviso local (`movementAlertPlan`): con la Live Activity, la pantalla bloqueada enseñaría el mismo pago
+        // de prueba dos veces.
+        let plan = movementAlertPlan(isTest: true, activityAlreadyShowing: false)
         await AlertPoster.post(movement: movement, balance: current, estimated: estimated,
-                               balances: balances, previousBalance: current.map { $0 + 1 }, isTest: true)
+                               balances: balances, previousBalance: current.map { $0 + 1 }, isTest: true,
+                               passive: plan.localPassive)
         #if DEBUG
         testNoticeIDs.insert(movementNotificationIdentifier(movementID: movement.id, isTest: true))
         #endif
-        #if DEBUG
-        // Una actividad que ya estaba en pantalla se actualiza; si la actualización sonara, sería un segundo aviso.
-        let wasLive = LiveActivityController.isShowing
-        #endif
-        let shown = await LiveActivityController.show(movement: movement, balance: current, estimated: estimated, total: snapshot.total)
-        #if DEBUG
-        if shown, wasLive, false { liveActivityAlerts += 1 }
-        #endif
         testState = .sent
         showsCheck = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            showsCheck = false
-        }
-        // La prueba no se queda 15 minutos en la Dynamic Island.
-        guard shown else { return }
-        try? await Task.sleep(for: Self.testActivityLifetime)
-        await LiveActivityController.endTest(merchant: Self.testMerchant, amountCents: Self.testAmountCents)
+        try? await Task.sleep(for: .seconds(2))
+        showsCheck = false
     }
 
     private static let testMerchant = TestNotice.merchant
     private static let testAmountCents = TestNotice.amountCents
-    private static let testActivityLifetime: Duration = .seconds(20)
 }

@@ -82,7 +82,9 @@ public func movementNotificationUserInfo(
         "estimated": estimated,
         SharedPrivacy.key: hidden,
     ]
-    if let merchant = m.merchant { info["merchant"] = merchant }
+    if let merchant = lockScreenMerchant(for: m, hidden: hidden) { info["merchant"] = merchant }
+    // La vista ampliada dice «Ingreso de una persona» / «Pago a una persona» sin el nombre.
+    if hidden && hasPersonCounterparty(m) { info["person"] = true }
     if let merchantMonth, merchantMonth.countThisMonth > 0 {
         info["monthCount"] = merchantMonth.countThisMonth
         if !hidden { info["monthCents"] = merchantMonth.totalThisMonthCents }

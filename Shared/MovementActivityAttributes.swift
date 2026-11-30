@@ -23,5 +23,8 @@ struct MovementActivityAttributes: ActivityAttributes {
         var hidden: Bool? = nil
         /// SEC-06: indica si había saldo configurado cuando `balanceCents` se omite con el ojo cerrado.
         var hasBalance: Bool? = nil
+        /// La contraparte es una persona: con el ojo cerrado no se guarda su nombre (`merchant` = nil) y se dice «Ingreso
+        /// de una persona» / «Pago a una persona». Opcional: un estado viejo sin la clave se sigue leyendo.
+        var person: Bool? = nil
     }
 }

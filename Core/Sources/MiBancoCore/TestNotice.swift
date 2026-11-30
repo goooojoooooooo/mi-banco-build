@@ -28,6 +28,11 @@ public struct MovementAlertPlan: Equatable, Sendable {
 }
 
 /// Una sola alerta por movimiento.
+/// - Prueba: solo el aviso local; sin Live Activity (en la pantalla bloqueada saldría el mismo pago dos veces).
+/// - Real con una actividad ya en pantalla: la actualización lleva su alerta (despliega la isla) y el aviso local va
+///   pasivo (queda en la lista sin segundo sonido ni segundo banner).
+/// - Real sin actividad: se crea la actividad (sin alerta) y el aviso local suena como siempre.
 public func movementAlertPlan(isTest: Bool, activityAlreadyShowing: Bool) -> MovementAlertPlan {
-    MovementAlertPlan(localPassive: false, showsActivity: true, activityAlert: false)
+    if isTest { return MovementAlertPlan(localPassive: false, showsActivity: false, activityAlert: false) }
+    return MovementAlertPlan(localPassive: activityAlreadyShowing, showsActivity: true, activityAlert: activityAlreadyShowing)
 }

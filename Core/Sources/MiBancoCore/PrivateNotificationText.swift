@@ -5,20 +5,32 @@ import Foundation
 // importe ni saldo. Dice lo mínimo: qué ha pasado y dónde. Con el ojo abierto, el texto de siempre, sin cambiar una letra.
 // Sin puntos de máscara dentro del texto del sistema: se quita la cifra y la frase que solo la llevaba a ella.
 
-/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado: «Pago en Mercadona» / «Ingreso de
-/// Nómina» (o «Pago» / «Ingreso» sin comercio) y, de cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un
-/// teléfono, una referencia), sale sin él.
-/// true si la contraparte es una persona: un envío a alguien o un ingreso que alguien te ha enviado.
-public func hasPersonCounterparty(_ m: Movement) -> Bool { false }
+/// true si la contraparte es una persona: un envío a alguien o un ingreso que alguien te ha enviado (el aviso lo marcó,
+/// o el texto lo dice: «Bizum de Carlos», «Transferencia de Ana»), nunca una tienda ni una cuenta propia.
+public func hasPersonCounterparty(_ m: Movement) -> Bool {
+    guard m.kind == .income else { return isPersonPayment(m) }
+    guard !m.isShop, !mentionsOwnAccount(m.merchant) else { return false }
+    return m.personPayment == true || saysPersonPayment(m.merchant)
+}
 
 /// El titular neutro de un movimiento con una persona, sin su nombre.
-public func personHeadline(kind: MovementKind) -> String { "" }
+public func personHeadline(kind: MovementKind) -> String {
+    kind == .income ? "Ingreso de una persona" : "Pago a una persona"
+}
 
-/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity).
-public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? { m.merchant }
+/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity): con el ojo cerrado, nunca
+/// el nombre de una persona (las tiendas, como siempre).
+public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? {
+    hidden && hasPersonCounterparty(m) ? nil : m.merchant
+}
 
+/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado: «Pago en Mercadona» / «Ingreso de
+/// Nómina» (o «Pago» / «Ingreso» sin comercio) y, de cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un
+/// teléfono, una referencia), sale sin él. Con una persona, sin su nombre: «Ingreso de una persona».
 public func alertText(for m: Movement, balance: Int?, estimated: Bool, hidden: Bool) -> (title: String, body: String) {
     guard hidden else { return alertText(for: m, balance: balance, estimated: estimated) }
+    // Con una persona: ni su nombre ni cifras.
+    if hasPersonCounterparty(m) { return (personHeadline(kind: m.kind), m.bank.displayName) }
     let neutral = m.kind == .payment ? "Pago" : "Ingreso"
     let title: String
     switch m.kind {

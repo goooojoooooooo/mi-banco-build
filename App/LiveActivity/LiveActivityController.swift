@@ -36,7 +36,9 @@ enum LiveActivityController {
 
     /// `true` si tras la llamada hay una Live Activity mostrándose (actualizada o recién creada).
     @discardableResult
-    static func show(movement: Movement, balance: Int?, estimated: Bool, total: Int?) async -> Bool {
+    /// `alert`: la actualización de una actividad que ya estaba en pantalla lleva su propia alerta (y entonces el aviso
+    /// local va pasivo: `movementAlertPlan`). Una actividad nueva nunca alerta.
+    static func show(movement: Movement, balance: Int?, estimated: Bool, total: Int?, alert: Bool = false) async -> Bool {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
 
         // La alerta de la Live Activity usa el mismo texto que el aviso: con el ojo cerrado, sin cifras. El texto, el
@@ -49,9 +51,10 @@ enum LiveActivityController {
                 balance: balance, amountCents: movement.amountCents, total: total, hidden: hidden)
             let state = MovementActivityAttributes.ContentState(
                 bank: movement.bank.rawValue, balanceCents: money.balanceCents, estimated: estimated,
-                lastAmountCents: money.lastAmountCents, merchant: movement.merchant, kind: movement.kind.rawValue,
-                totalCents: money.totalCents, title: text.title, logoDomain: movement.logoDomain,
-                hidden: hidden, hasBalance: money.hasBalance)
+                lastAmountCents: money.lastAmountCents, merchant: lockScreenMerchant(for: movement, hidden: hidden),
+                kind: movement.kind.rawValue, totalCents: money.totalCents, title: text.title,
+                logoDomain: hasPersonCounterparty(movement) ? nil : movement.logoDomain,
+                hidden: hidden, hasBalance: money.hasBalance, person: hasPersonCounterparty(movement) ? true : nil)
             return (text, ActivityContent(state: state, staleDate: staleDate))
         }
         var hidden = Self.eyeClosed
@@ -67,14 +70,14 @@ enum LiveActivityController {
         let current = live
         if let first = current.first {
             refreshed()
-            if false {
-                let alert = AlertConfiguration(
+            if alert {
+                // Despliega la isla e ilumina la pantalla; el aviso local de este movimiento va pasivo (una sola alerta).
+                let configuration = AlertConfiguration(
                     title: LocalizedStringResource(stringLiteral: text.title),
                     body: LocalizedStringResource(stringLiteral: text.body),
                     sound: .default)
-                await first.update(content, alertConfiguration: alert)
+                await first.update(content, alertConfiguration: configuration)
             } else {
-                // Sin alerta propia: el aviso local ya sonó y queda en la lista (con alerta salía dos veces).
                 await first.update(content)
             }
             lastShown.record(activityID: first.id, merchant: movement.merchant, amountCents: movement.amountCents)
@@ -113,6 +116,7 @@ enum LiveActivityController {
                 state.totalCents = redacted.totalCents
                 state.hasBalance = redacted.hasBalance
                 state.hidden = true
+                if state.person == true { state.merchant = nil }
                 if let title = title(of: state, hidden: true) { state.title = title }
             } else {
                 if state.bank == bank.rawValue {
@@ -143,10 +147,8 @@ enum LiveActivityController {
         }
     }
 
-    #if DEBUG
-    /// Si hay una Live Activity en pantalla (para la sonda del aviso de prueba).
-    static var isShowing: Bool { !live.isEmpty }
-    #endif
+    /// Si hay una Live Activity en pantalla (para repartir la alerta de un movimiento: `movementAlertPlan`).
+    static var isShowing: Bool { ActivityAuthorizationInfo().areActivitiesEnabled && !live.isEmpty }
 
     /// I-2: el ojo de la app ahora mismo (el mismo que usan los avisos). Interno solo para la sonda DEBUG.
     static var eyeClosed: Bool { AlertPoster.eyeClosed }
@@ -158,7 +160,7 @@ enum LiveActivityController {
         if !hidden, state.lastAmountCents == nil { return nil }
         let amount = state.lastAmountCents ?? (kind == .payment ? -1 : 1)
         let movement = Movement(bank: bank, amountCents: amount, merchant: state.merchant, kind: kind,
-                                source: .notification, date: .now)
+                                source: .notification, date: .now, personPayment: state.person)
         return alertText(for: movement, balance: state.balanceCents, estimated: state.estimated, hidden: hidden).title
     }
 
@@ -169,7 +171,8 @@ enum LiveActivityController {
         for activity in live {
             var state = activity.content.state
             let eyeNow = eyeClosed
-            let needsScrub = eyeNow && (state.balanceCents != nil || state.lastAmountCents != nil || state.totalCents != nil)
+            let needsScrub = eyeNow && (state.balanceCents != nil || state.lastAmountCents != nil || state.totalCents != nil
+                || (state.person == true && state.merchant != nil))
             let reconciled = SharedPrivacy.reconciled(current: state.hidden, eyeNow: eyeNow)
             guard reconciled != nil || needsScrub else { continue }
             let hidden = reconciled ?? eyeNow
@@ -181,6 +184,8 @@ enum LiveActivityController {
                 state.lastAmountCents = redacted.lastAmountCents
                 state.totalCents = redacted.totalCents
                 state.hasBalance = redacted.hasBalance
+                // I-2 (avisos reales): el nombre de una persona no queda encima del bloqueo.
+                if state.person == true { state.merchant = nil }
             }
             // M-2: el título sigue al ojo (al abrirlo vuelve «Has pagado…» si hay cifra; al cerrarlo, «Pago en…»).
             if let title = title(of: state, hidden: hidden) { state.title = title }

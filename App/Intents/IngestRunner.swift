@@ -31,6 +31,10 @@ enum IngestRunner {
         }
     }
 
+    /// Punto de enganche: llegó un aviso de dinero de `bank` sin importe (guardado sin leer, saldo sin tocar). Aquí se
+    /// pedirá a ese banco sus datos al día (lo conecta el controlador al unir con `App/Banking`); hoy no hace nada más.
+    static func movementWithoutAmount(bank: BankID) async {}
+
     private static func bank(of input: IngestInput?) -> BankID? {
         switch input {
         case .notification(let b, _, _, _)?, .wallet(let b, _, _)?: b
@@ -68,19 +72,28 @@ enum IngestRunner {
             // "Cada movimiento" apagado o comercio silenciado: el movimiento queda guardado (e Inicio se actualiza),
             // pero ni aviso básico ni Live Activity.
             if snap.state.alertSettings.everyMovement && !ledger.isMuted(merchant: m.merchant) {
+                // Una sola alerta: si ya hay una actividad en pantalla, alerta ella y el aviso local va pasivo.
+                let plan = movementAlertPlan(isTest: false, activityAlreadyShowing: LiveActivityController.isShowing)
                 let month = m.merchant.map { merchantHistory(for: $0, in: snap.state.movements, now: now, calendar: calendar, notSpending: transfers) }
                 await AlertPoster.post(movement: m, balance: snap.after, estimated: snap.afterEstimated,
                                        balances: snap.balances, previousBalance: snap.before,
                                        merchantMonth: m.kind == .payment ? month : nil,
-                                       todaySpentCents: spentToday(in: snap.state.movements, now: now, calendar: calendar, notSpending: transfers))
-                _ = await LiveActivityController.show(movement: m, balance: snap.after, estimated: snap.afterEstimated,
-                                                      total: snap.total)
+                                       todaySpentCents: spentToday(in: snap.state.movements, now: now, calendar: calendar, notSpending: transfers),
+                                       passive: plan.localPassive)
+                if plan.showsActivity {
+                    _ = await LiveActivityController.show(movement: m, balance: snap.after, estimated: snap.afterEstimated,
+                                                          total: snap.total, alert: plan.activityAlert)
+                }
             }
             // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.
             await InsightNotifier.post(immediateAlerts(afterStoring: m, in: snap.state, now: now, calendar: calendar, notSpending: transfers))
             await AlertScheduler.reschedule(for: snap.state, now: now, calendar: calendar)
-        case .unread, .unreadWithoutAmount:
+        case .unread:
             await AlertPoster.postUnread(bank: bank)
+        case .unreadWithoutAmount(let noticeBank):
+            // Sin importes ni nombres: «no ha entendido un aviso de <banco>».
+            await AlertPoster.postUnread(bank: noticeBank)
+            await movementWithoutAmount(bank: noticeBank)
         case .duplicate:
             // Un duplicado puede traer el saldo del banco: se corrige la Live Activity sin avisar ni sonar.
             if let bank, snap.after != snap.before || snap.afterEstimated != snap.beforeEstimated {

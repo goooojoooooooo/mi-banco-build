@@ -299,7 +299,7 @@ private func quickBankGuideSteps(for track: GuideTrack) -> [GuideStep] {
     add(4, "Elige \(bank) y guarda",
         "En «\(N.bankField)», toca «\(N.detectBank)» y elige «\(bank)». Luego toca «\(N.ok)» arriba a la derecha para guardar.",
         bank, "en la lista que se abre al tocar «\(N.detectBank)»", .quickDone,
-        "Haz una automatización para cada banco: para \(otherBank), repite esta guía eligiendo «\(otherBank)». Si prefieres añadir \(otherBank) a esta misma automatización con «\(N.plus)», deja «\(N.bankField)» en «\(N.detectBank)»: \(guideAppName) intentará saber el banco por el texto del aviso. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso.")
+        "Haz una automatización para cada banco: para \(otherBank), repite esta guía eligiendo «\(otherBank)». Si prefieres añadir \(otherBank) a esta misma automatización con «\(N.plus)», deja «\(N.bankField)» en «\(N.detectBank)»: \(guideAppName) intentará saber el banco por el texto del aviso. Si ya tenías una automatización con varios bancos, deja «\(N.bankField)» en «\(N.detectBank)» o haz una para cada banco. Para saber si funciona, mira «Últimos avisos» en esta pantalla después del próximo aviso.")
 
     return out
 }

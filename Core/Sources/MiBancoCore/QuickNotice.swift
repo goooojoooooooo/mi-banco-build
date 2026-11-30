@@ -255,6 +255,11 @@ nonisolated(unsafe) private let revolutPaidPattern = #/[^\p{L}\p{N}]*paid\s+(?:‚
 private func unattributedQuickNotice(_ contentLines: [String]) -> IngestInput? {
     let text = capQuickScalars(contentLines.joined(separator: "\n"), maxLength: QuickNoticeLimits.fieldMaxLength)
     guard !isBlankQuickText(text) else { return nil }
-    if case .ignore = parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) { return nil }
+    switch parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) {
+    case .ignore: return nil
+    // Sin importe y sin banco: solo si dice que se movi√≥ dinero (si no, es un aviso cualquiera de una app).
+    case .noAmount: if !textSaysMoneyMoved(text) { return nil }
+    case .movement, .unreadable: break
+    }
     return .unattributedNotice(text: text)
 }

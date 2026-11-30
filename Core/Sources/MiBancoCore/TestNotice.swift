@@ -27,7 +27,8 @@ public struct MovementAlertPlan: Equatable, Sendable {
     }
 
     /// Si el aviso local va pasivo sabiendo si la actividad llegó a alertar.
-    public func localPassive(activityAlerted: Bool) -> Bool { localPassive }
+    /// Si la actividad terminó entre medias y no alertó, el aviso local suena normal: el movimiento nunca queda mudo.
+    public func localPassive(activityAlerted: Bool) -> Bool { localPassive && activityAlerted }
 }
 
 /// Una sola alerta por movimiento.
@@ -41,10 +42,18 @@ public func movementAlertPlan(isTest: Bool, activityAlreadyShowing: Bool) -> Mov
 }
 
 /// Como mucho un aviso de «avisos por revisar» por banco y hora.
-public func shouldPostUnreadNotice(lastPosted: Date?, now: Date) -> Bool { true }
+public func shouldPostUnreadNotice(lastPosted: Date?, now: Date) -> Bool {
+    guard let lastPosted else { return true }
+    // Un reloj que va hacia atrás no lo bloquea para siempre.
+    return lastPosted > now || now.timeIntervalSince(lastPosted) >= 3_600
+}
 
 /// El identificador del aviso de «avisos por revisar» de un banco (uno nuevo sustituye al anterior).
-public func unreadNoticeIdentifier(bank: BankID?) -> String { "" }
+public func unreadNoticeIdentifier(bank: BankID?) -> String { "unread-\(bank?.rawValue ?? "none")" }
 
 /// El texto del aviso de «avisos por revisar»: sin importes ni nombres.
-public func unreadNoticeText(bank: BankID?) -> (title: String, body: String) { ("", "") }
+public func unreadNoticeText(bank: BankID?) -> (title: String, body: String) {
+    let from = bank.map { "de \($0.displayName) " } ?? ""
+    let unknown = bank == nil ? " (no se sabe de qué banco son)" : ""
+    return ("Avisos por revisar", "Tienes avisos \(from)por revisar en \(appDisplayName)\(unknown). Ábrelo para verlos.")
+}

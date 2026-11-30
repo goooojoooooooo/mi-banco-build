@@ -58,7 +58,7 @@ private let ignoredWords: Set<Substring> = [
 private let ignoredPhrases = [
     "pendiente de aprob", "pendiente de confirm", "pendiente de autoriz", "pendiente de verific",
     "pending approval", "pending confirmation", "pending authorization", "pending verification",
-    "awaiting approval", "awaiting confirmation", "awaiting authorization",
+    "awaiting approval", "awaiting confirmation", "awaiting authorization", "operacion pendiente",
 ]
 
 /// Raíces de rechazo, fallo, fondos insuficientes o autorización caducada.
@@ -159,8 +159,9 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     }
     guard let pay = payment else {
         if sawForeignAmount { return .unreadable }
-        // Dice que se movió dinero pero sin importe (iOS pudo pasar solo el cuerpo): no se tira.
-        return moneyPhrasesWithoutAmount.contains(where: { everything.contains($0) }) ? .noAmount : .ignore
+        // Sin importe (iOS pudo pasar solo el cuerpo, o es un aviso del banco que no es un pago): no es un movimiento,
+        // pero no se tira. Con el banco conocido se guarda sin leer; sin banco decide `textSaysMoneyMoved`.
+        return lines.isEmpty ? .ignore : .noAmount
     }
 
     // El signo sale de la línea del importe; si no dice nada, de las demás líneas que no son saldo.
@@ -248,8 +249,7 @@ private func senderName(in lines: [String], amountLine: Int, amountRange: Range<
             break
         }
         guard !name.isEmpty, firstAmount(in: name) == nil else { continue }
-        let after = fold(String(line[phrase.upperBound...]))
-        return (name, !businessRefundWords.contains(where: { after.contains($0) }))
+        return (name, !isBusinessRefund(phrase: fold(String(line[phrase])), after: fold(String(line[phrase.upperBound...]))))
     }
     return nil
 }
@@ -257,15 +257,23 @@ private func senderName(in lines: [String], amountLine: Int, amountRange: Range<
 /// Lo que una empresa «te ha enviado» (no una persona): reembolsos, devoluciones, abonos y recompensas.
 private let businessRefundWords = ["reembolso", "devoluci", "refund", "abono", "cashback", "reintegro", "recompensa"]
 
-/// Frases (ya plegadas) de un movimiento de dinero hecho. Sin importe en el aviso, se guarda sin leer en vez de tirarlo.
-/// Solo frases claras: «te ha enviado un mensaje» o «has recibido un mensaje» no son dinero.
-private let moneyPhrasesWithoutAmount = [
-    "te ha enviado dinero", "te han enviado dinero", "te ha mandado dinero", "te ha enviado un bizum",
-    "te ha hecho un bizum", "te ha enviado una transferencia", "te ha transferido",
-    "has recibido dinero", "has recibido una transferencia", "has recibido un bizum", "has recibido un pago",
-    "has recibido un ingreso", "has pagado", "has enviado dinero", "has enviado una transferencia", "has enviado un bizum",
-    "you received money", "you paid", "sent you money", "you sent",
-]
+/// «<empresa> te ha enviado un reembolso / una devolución»: la palabra va JUSTO detrás de la frase. Nunca con «te ha
+/// enviado dinero» ni con un Bizum: «Ana te ha enviado dinero: devolución de la cena» es una persona.
+private func isBusinessRefund(phrase: String, after: String) -> Bool {
+    guard !phrase.contains("bizum") else { return false }
+    var rest = after.trimmingCharacters(in: .whitespaces)
+    guard !rest.hasPrefix("dinero") else { return false }
+    for article in ["un ", "una ", "el ", "la ", "tu ", "su "] where rest.hasPrefix(article) {
+        rest = String(rest.dropFirst(article.count))
+        break
+    }
+    return businessRefundWords.contains { rest.hasPrefix($0) }
+}
+
+/// Sin banco (Detectar): un aviso sin importe solo se guarda si dice que se movió dinero (pago, ingreso o envío).
+func textSaysMoneyMoved(_ text: String) -> Bool {
+    sign(of: fold(text)) != nil
+}
 
 /// Una línea que solo dice la app y/o la hora («Revolut ahora», «ahora», «13:52», «hace 2 min»): nunca es el comercio.
 private func isAppOrTimeLine(_ text: String) -> Bool {

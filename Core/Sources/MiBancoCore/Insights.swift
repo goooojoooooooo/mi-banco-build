@@ -129,6 +129,8 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
     let amount = formatEUR(cents)
     let key = normalizeMerchant(m.merchant ?? "")
     var out: [Insight] = []
+    // Para el aviso con el ojo cerrado: quién es la contraparte (solo se nombra una tienda).
+    let lockFacts = InsightFacts(counterparty: lockScreenCounterparty(for: m))
 
     switch m.kind {
     case .income:
@@ -140,7 +142,8 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
             // Una venta de valores mueve el saldo pero no es un ingreso que avisar (R40).
             let from = m.merchant.map { " de \($0)" } ?? ""
             out.append(make(.largeIncome, .positive, subject: m.id.uuidString, title: "Ingreso grande: \(amount)\(from)",
-                            date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, calendar: calendar))
+                            date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, facts: lockFacts,
+                            calendar: calendar))
         }
     case .payment:
         // Una compra o venta de valores mueve el saldo pero no es un pago: ni pago grande, ni poco habitual, ni cobro
@@ -150,7 +153,8 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
         if settings.largePayment, isLarge {
             out.append(make(.largePayment, .warning, subject: m.id.uuidString,
                             title: "Pago grande: \(amount)\(merchantSuffix(m.merchant))",
-                            date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, calendar: calendar))
+                            date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, facts: lockFacts,
+                            calendar: calendar))
         }
         if settings.largePayment, !isLarge, !key.isEmpty {
             let previous = index.payments(for: key).filter { $0.id != m.id && $0.date <= m.date }.map { abs($0.amountCents) }
@@ -160,7 +164,8 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
                     out.append(make(.unusualPayment, .info, subject: m.id.uuidString,
                                     title: "Pago poco habitual en \(m.merchant ?? key): \(amount)",
                                     detail: "Sueles gastar unos \(formatEUR(usual))",
-                                    date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, calendar: calendar))
+                                    date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, facts: lockFacts,
+                                    calendar: calendar))
                 }
             }
         }
@@ -173,7 +178,8 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
                 out.append(make(.duplicateCharge, .warning, subject: m.id.uuidString,
                                 title: "Posible cobro duplicado: \(amount)\(merchantSuffix(m.merchant))",
                                 detail: duplicateChargeDetail,
-                                date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, calendar: calendar))
+                                date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id, facts: lockFacts,
+                                calendar: calendar))
             }
         }
         if settings.subscriptions, !key.isEmpty,

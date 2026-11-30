@@ -82,14 +82,21 @@ enum AlertPoster {
         AppPreferences.storedPrivateMode
     }
 
-    /// Sin importes ni texto del aviso.
+    /// «Tienes avisos de <banco> por revisar»: sin importes ni texto del aviso, sin Live Activity y como mucho uno por
+    /// banco y hora (`shouldPostUnreadNotice`); uno nuevo sustituye al anterior del mismo banco.
     static func postUnread(bank: BankID?) async {
+        let id = unreadNoticeIdentifier(bank: bank)
+        let key = "unreadNoticePostedAt.\(id)"
+        let defaults = UserDefaults.standard
+        let now = Date()
+        guard shouldPostUnreadNotice(lastPosted: defaults.object(forKey: key) as? Date, now: now) else { return }
+        defaults.set(now, forKey: key)
+        let text = unreadNoticeText(bank: bank)
         let content = UNMutableNotificationContent()
-        content.title = "Aviso sin leer"
-        let from = bank.map { "un aviso de \($0.displayName)" } ?? "un aviso sin saber de qué banco es"
-        content.body = "\(AppIdentity.displayName) no ha entendido \(from). Ábrelo para revisarlo."
+        content.title = text.title
+        content.body = text.body
         content.interruptionLevel = .active
-        await add(content, id: UUID().uuidString)
+        await add(content, id: id)
     }
 
     // Sin permiso el aviso simplemente no sale: el movimiento ya está guardado.

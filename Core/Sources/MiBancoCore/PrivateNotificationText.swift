@@ -23,10 +23,15 @@ public enum LockScreenCounterparty: Equatable, Sendable {
     case unnamed
 }
 
-/// Quién es la contraparte para la pantalla bloqueada.
+/// Quién es la contraparte para la pantalla bloqueada (una sola regla para el aviso, la vista ampliada, la Live
+/// Activity y los avisos extra): el nombre solo con señal positiva de tienda (el aviso dice « en »/« at », o el
+/// directorio la conoce); persona conocida → «una persona»; lo demás, sin nombre. Solo cambia lo que se ve con el ojo
+/// cerrado: ni la categoría ni lo guardado.
 public func lockScreenCounterparty(for m: Movement) -> LockScreenCounterparty {
     if hasPersonCounterparty(m) { return .person }
-    return m.merchant.map { .shop($0) } ?? .unnamed
+    guard let merchant = m.merchant, !merchant.trimmingCharacters(in: .whitespaces).isEmpty else { return .unnamed }
+    if m.isShop || merchantDomain(for: merchant, isShop: true) != nil { return .shop(merchant) }
+    return .unnamed
 }
 
 /// El titular neutro de un movimiento con una persona, sin su nombre.
@@ -34,26 +39,29 @@ public func personHeadline(kind: MovementKind) -> String {
     kind == .income ? "Ingreso de una persona" : "Pago a una persona"
 }
 
-/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity): con el ojo cerrado, nunca
-/// el nombre de una persona (las tiendas, como siempre).
+/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity): con el ojo cerrado, solo
+/// el de una tienda (`lockScreenCounterparty`).
 public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? {
-    hidden && hasPersonCounterparty(m) ? nil : m.merchant
+    guard hidden else { return m.merchant }
+    if case .shop(let name) = lockScreenCounterparty(for: m) { return name }
+    return nil
 }
 
-/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado: «Pago en Mercadona» / «Ingreso de
-/// Nómina» (o «Pago» / «Ingreso» sin comercio) y, de cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un
-/// teléfono, una referencia), sale sin él. Con una persona, sin su nombre: «Ingreso de una persona».
+/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado (`lockScreenCounterparty`): una tienda,
+/// «Pago en Mercadona»; una persona, «Ingreso de una persona» / «Pago a una persona»; lo demás, «Pago» / «Ingreso». De
+/// cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un teléfono, una referencia), sale sin él.
 public func alertText(for m: Movement, balance: Int?, estimated: Bool, hidden: Bool) -> (title: String, body: String) {
     guard hidden else { return alertText(for: m, balance: balance, estimated: estimated) }
-    // Con una persona: ni su nombre ni cifras.
-    if hasPersonCounterparty(m) { return (personHeadline(kind: m.kind), m.bank.displayName) }
     let neutral = m.kind == .payment ? "Pago" : "Ingreso"
-    let title: String
-    switch m.kind {
-    case .payment: title = m.merchant.map { "Pago en \($0)" } ?? neutral
-    case .income: title = m.merchant.map { "Ingreso de \($0)" } ?? neutral
+    switch lockScreenCounterparty(for: m) {
+    case .person:
+        return (personHeadline(kind: m.kind), m.bank.displayName)
+    case .unnamed:
+        return (neutral, m.bank.displayName)
+    case .shop(let name):
+        let title = m.kind == .payment ? "Pago en \(name)" : "Ingreso de \(name)"
+        return withoutDigits((title, m.bank.displayName), else: (neutral, m.bank.displayName))
     }
-    return withoutDigits((title, m.bank.displayName), else: (neutral, m.bank.displayName))
 }
 
 /// El aviso de una idea (`immediateAlerts`). Ojo abierto: su título y su detalle de siempre. Ojo cerrado: la misma idea
@@ -65,19 +73,28 @@ public func notificationText(for insight: Insight, hidden: Bool) -> (title: Stri
     return withoutDigits(closedText(for: insight), else: neutralText(for: insight))
 }
 
-/// La idea sin cifras, con su comercio.
+/// La idea sin cifras. En las de un movimiento (pago grande, poco habitual, ingreso grande, cobro duplicado), la misma
+/// regla que el aviso del movimiento: el nombre solo de una tienda; una persona, «… una persona»; si no, sin nombre
+/// (también una idea sin el dato).
 private func closedText(for insight: Insight) -> (title: String, body: String) {
-    let merchantIn = insight.merchant.map { " en \($0)" } ?? ""
     let facts = insight.facts
+    func counterpartySuffix(shop: String, person: String) -> String {
+        switch facts.counterparty {
+        case .shop(let name)?: return "\(shop)\(name)"
+        case .person?: return person
+        case .unnamed?, nil: return ""
+        }
+    }
+    let paymentSuffix = counterpartySuffix(shop: " en ", person: " a una persona")
     switch insight.kind {
     case .largePayment:
-        return ("Pago grande\(merchantIn)", "")
+        return ("Pago grande\(paymentSuffix)", "")
     case .unusualPayment:
-        return ("Pago poco habitual\(merchantIn)", "")
+        return ("Pago poco habitual\(paymentSuffix)", "")
     case .largeIncome:
-        return ("Ingreso grande\(insight.merchant.map { " de \($0)" } ?? "")", "")
+        return ("Ingreso grande\(counterpartySuffix(shop: " de ", person: " de una persona"))", "")
     case .duplicateCharge:
-        return ("Posible cobro duplicado\(merchantIn)", duplicateChargeDetail)
+        return ("Posible cobro duplicado\(paymentSuffix)", duplicateChargeDetail)
     case .subscriptionPriceChange:
         guard let up = facts.up, let merchant = insight.merchant else { return neutralText(for: insight) }
         return ("\(merchant) ha \(up ? "subido" : "bajado") de precio", "")

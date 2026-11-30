@@ -180,7 +180,8 @@ import Testing
         let text = unreadNoticeText(bank: .rev)
         #expect(text.title == "Avisos por revisar")
         #expect(text.body.contains("Revolut"))
-        #expect(!text.body.contains(where: \.isNumber))
+        let hasDigit = text.body.contains { $0.isNumber }
+        #expect(!hasDigit)
     }
 
     // MARK: Punto 4 — Alerta si la actividad terminó entre medias

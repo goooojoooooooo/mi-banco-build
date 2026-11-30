@@ -25,6 +25,11 @@ targets:
       - path: App/PrivacyInfo.xcprivacy
         buildPhase: resources
       - Shared/MovementActivityAttributes.swift
+      # La vista del aviso ampliado y su medida (de la extension de avisos): la app la monta solo en DEBUG
+      # (`-MiBancoDemoExpandedAlert`) para probarla en CI.
+      - NotificationExt/AlertView.swift
+      - NotificationExt/AlertModel.swift
+      - NotificationExt/AlertSizing.swift
       # Logos de comercios y bancos (tools/fetch_logos.py): carpeta "Logos" dentro del paquete.
       - path: App/Resources/Logos
         type: folder

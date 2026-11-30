@@ -11,7 +11,8 @@ enum LedgerItem: Identifiable, Equatable, Sendable {
         case .unread(let n): return n.id
         }
     }
-    var bank: BankID {
+    /// nil = aviso sin leer del que no se supo el banco (solo sale en la vista de todos los bancos).
+    var bank: BankID? {
         switch self {
         case .movement(let m): return m.bank
         case .unread(let n): return n.bank
@@ -116,6 +117,9 @@ struct LedgerSnapshot: Sendable {
     static let maxRows = 60
 
     var balances: [BankID: BalanceInfo] = [:]
+    /// La cuenta remunerada de Revolut (base + traspasos + intereses estimados); nil si el dueño no la ha puesto.
+    var savings: SavingsBalance?
+    /// Los saldos de los bancos más la cuenta remunerada.
     var total: Int?
     /// Lista de cada tarjeta, agrupada por día, recortada a `maxRows` y ya aplanada.
     var entries: [AccountCard: [ListEntry]] = [:]
@@ -181,7 +185,8 @@ struct LedgerSnapshot: Sendable {
                                              origin: base.origin)
             }
         }
-        total = ledger.total()
+        savings = ledger.savingsBalance(now: now)
+        total = ledger.total(now: now)
         let unconfirmedSet = unconfirmedCaptureIDs(in: state, now: now)
         unconfirmed = unconfirmedSet
         // Lo que no suma como gasto (traspasos entre tus cuentas, capturados sin confirmar y capturados con pareja probable
@@ -369,7 +374,7 @@ struct LedgerSnapshot: Sendable {
             if m.bankStatus == .pending { parts.append("Pendiente") }
             return parts.joined(separator: " · ")
         case .unread(let n):
-            return showsBank ? "\(n.bank.displayName) · \(n.text)" : n.text
+            return showsBank ? "\(n.bank?.displayName ?? "Banco sin identificar") · \(n.text)" : n.text
         }
     }
 

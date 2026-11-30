@@ -34,10 +34,8 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     /// la vista crece hasta lo que pide SwiftUI, en vez de recortar.
     private func fitHeight() {
         let width = view.bounds.width
-        guard width > 0 else { return }
-        let probe = UIHostingController(rootView: AlertView(model: model, measuring: true))
-        let fitted = probe.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-        guard fitted.height > 0, abs(fitted.height - preferredContentSize.height) > 1 else { return }
-        preferredContentSize = CGSize(width: width, height: ceil(fitted.height))
+        guard let height = AlertSizing.fittedHeight(model: model, width: width),
+              abs(height - preferredContentSize.height) > 1 else { return }
+        preferredContentSize = CGSize(width: width, height: height)
     }
 }

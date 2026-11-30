@@ -37,10 +37,14 @@ struct CardFlightLayer: View {
                 CardFlyer(bank: current.bank, card: current.card)
                     .frame(width: current.source.width, height: current.source.height)
                     .modifier(CardFlightEffect(
-                        progress: progress, from: current.source, to: target, distance: Self.reach(current.source, target)))
+                        progress: progress, from: current.source, to: target, distance: Self.reach(current.source, target),
+                        fading: fading))
                     .opacity(fading ? 0 : 1)
                     .accessibilityHidden(true)
             }
+            #if DEBUG
+            if DemoMode.isActive { PantallasProbeView() }
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
@@ -128,6 +132,7 @@ struct CardFlightLayer: View {
         } else {
             LaunchProbe.shared.cardFadesWithoutDestination += 1
         }
+        PantallasProbe.shared.flightsFinished += 1
         #endif
     }
 
@@ -198,6 +203,7 @@ private struct CardFlightEffect: ViewModifier, Animatable {
     let from: CGRect
     let to: CGRect
     let distance: CGFloat
+    let fading: Bool
 
     nonisolated var animatableData: CGFloat {
         get { progress }
@@ -212,11 +218,20 @@ private struct CardFlightEffect: ViewModifier, Animatable {
         let sx = 1 + (to.width / max(from.width, 1) - 1) * k
         let sy = 1 + (to.height / max(from.height, 1) - 1) * k
         let spin = 25 * (0.6 + 0.4 * distance) * arc
+        let _ = probe(CardFlightFace.at(k).front)
         content
             .environment(\.cardFlightFace, CardFlightFace.at(k))
             .rotation3DEffect(.degrees(9 * arc), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotationEffect(.degrees(spin))
             .scaleEffect(x: sx, y: sy)
             .position(x: x, y: y)
+    }
+
+    /// Solo DEBUG (demo): apunta cada fotograma dibujado de la copia y si se le ven el logo y el nombre.
+    private func probe(_ labelOpacity: Double) -> Bool {
+        #if DEBUG
+        if DemoMode.isActive { PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, fading: fading) }
+        #endif
+        return true
     }
 }

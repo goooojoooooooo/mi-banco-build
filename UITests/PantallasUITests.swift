@@ -1,13 +1,13 @@
 import XCTest
 
-/// Tres fallos que el dueño vio en su iPhone (lote «Pantallas»):
-/// - al mantener pulsado un aviso de Onyx (en la app o en la pantalla bloqueada) salía una plataforma VACÍA: la vista del
-///   aviso ampliado tiene que pedir un alto con sentido (`-MiBancoDemoExpandedAlert`, la misma vista y la misma medida
-///   que la extensión);
-/// - al abrir un banco desde «Tus tarjetas», la tarjeta que vuela se quedaba sin cara (en blanco) y había fotogramas sin
-///   nada: se le tienen que ver el logo y el nombre en cada fotograma del vuelo;
+/// Los fallos que el dueño vio en su iPhone (lote «Pantallas») y la ronda 1 de su revisión:
+/// - el aviso ampliado (`-MiBancoDemoExpandedAlert`: la vista de la extensión al alto que ella pide, y debajo el texto
+///   del aviso que pone el sistema): la extensión solo añade lo que el texto no dice, con el ojo cerrado no enseña ni
+///   importes ni el nombre del comercio (puede ser una persona), y si no tiene nada que añadir no ocupa sitio;
+/// - el vuelo de «Tus tarjetas»: vuela la tarjeta tocada, con su rótulo a la vista en cada fotograma; al posarse, su
+///   rótulo cae sobre el de la cabecera y su saldo pequeño ya se ha ido;
 /// - con Reducir movimiento la tarjeta no viaja.
-/// Sondas: `pantallas-probe` («vueloFotogramas=…;vueloEnBlanco=…;vuelosAcabados=…;avisoAlto=…») y `launch-probe`.
+/// Sondas: `pantallas-probe` y `launch-probe`.
 final class PantallasUITests: XCTestCase {
     var app: XCUIApplication!
 
@@ -54,26 +54,56 @@ final class PantallasUITests: XCTestCase {
     private func pantallas() -> [String: String] { read("pantallas-probe") }
     private func shell() -> [String: String] { read("launch-probe") }
 
-    /// La plataforma del aviso ampliado del iPhone se quedaba en la proporción inicial (0,6) y vacía: la extensión no
-    /// llegaba a dibujar. La medida del contenido tiene que ser un alto normal (ni cero, ni infinito, ni disparatado) y
-    /// el aviso tiene que verse con su comercio.
-    func testExpandedAlertAsksForASaneHeight() throws {
-        launch(["-MiBancoDemoExpandedAlert"])
+    // MARK: Aviso ampliado
+
+    /// Abre la vista previa del aviso ampliado y devuelve los textos que dibuja la EXTENSIÓN (no los del sistema).
+    private func extensionTexts(_ extra: [String]) -> [String] {
+        launch(["-MiBancoDemoExpandedAlert"] + extra)
         XCTAssertTrue(element("pantallas-probe").waitForExistence(timeout: 30), "Falta la sonda del aviso ampliado")
         XCTAssertTrue(waitUntil(20) { self.pantallas()["avisoAlto"] != "-" }, "El aviso no se midió: \(pantallas())")
-        let raw = pantallas()["avisoAlto"] ?? ""
-        let height = Double(raw)
-        XCTAssertNotNil(height, "La medida del aviso ampliado no es un alto: «\(raw)»")
-        if let height {
-            XCTAssertGreaterThanOrEqual(height, 150, "El aviso ampliado pide un alto demasiado pequeño: \(raw)")
-            XCTAssertLessThanOrEqual(height, 900, "El aviso ampliado pide un alto disparatado: \(raw)")
+        XCTAssertTrue(element("expanded-alert-default").waitForExistence(timeout: 10), "Falta el texto del aviso")
+        Thread.sleep(forTimeInterval: 1.5)
+        let view = element("expanded-alert")
+        guard view.exists else { return [] }
+        return view.descendants(matching: .any).allElementsBoundByIndex.flatMap { el -> [String] in
+            [el.label, el.value as? String ?? ""].filter { !$0.isEmpty }
         }
-        let merchant = app.staticTexts["Prueba"]
-        XCTAssertTrue(merchant.waitForExistence(timeout: 10), "El aviso ampliado no enseña el comercio")
-        XCTAssertTrue(waitUntil(10) { merchant.isHittable }, "El comercio del aviso ampliado no está a la vista")
     }
 
-    /// Abre «Tus tarjetas» (a ×10) y toca la tarjeta de Revolut.
+    /// Con el ojo abierto, la extensión no repite el título ni el cuerpo del aviso (el importe del pago, «Te quedan» y el
+    /// saldo ya están en el texto del sistema, justo debajo): solo añade el historial del comercio y lo gastado hoy.
+    func testExpandedAlertAddsOnlyWhatTheTextDoesNotSay() throws {
+        let texts = extensionTexts([])
+        XCTAssertFalse(texts.isEmpty, "La extensión no enseña nada aunque tiene qué añadir")
+        let joined = texts.joined(separator: " | ")
+        XCTAssertFalse(joined.contains("Te quedan"), "La extensión repite «Te quedan» del texto del aviso: \(joined)")
+        XCTAssertFalse(joined.contains("327,70"), "La extensión repite el saldo del texto del aviso: \(joined)")
+        XCTAssertFalse(joined.contains("12,50"), "La extensión repite el importe del pago: \(joined)")
+        XCTAssertTrue(joined.contains("Hoy has gastado"), "La extensión no añade lo gastado hoy: \(joined)")
+        XCTAssertTrue(joined.contains("3 compras"), "La extensión no añade el historial del comercio: \(joined)")
+    }
+
+    /// Con el ojo cerrado, la extensión no enseña ningún importe ni el nombre del comercio (puede ser una persona).
+    func testExpandedAlertWithTheEyeClosedShowsNoAmountNorName() throws {
+        let texts = extensionTexts(["-MiBancoDemoPrivate"])
+        let joined = texts.joined(separator: " | ")
+        XCTAssertFalse(joined.contains("Prueba"), "Con el ojo cerrado la extensión enseña el nombre del comercio: \(joined)")
+        XCTAssertNil(joined.range(of: #"\d,\d{2}"#, options: .regularExpression),
+                     "Con el ojo cerrado la extensión enseña un importe: \(joined)")
+    }
+
+    /// Sin historial ni gasto de hoy, la extensión no tiene nada que añadir: pide un alto mínimo (nada de plataforma
+    /// vacía encima del texto).
+    func testExpandedAlertWithNothingToAddTakesNoRoom() throws {
+        _ = extensionTexts(["-MiBancoDemoExpandedAlertBare"])
+        let raw = pantallas()["avisoAlto"] ?? ""
+        let height = Double(raw) ?? .infinity
+        XCTAssertLessThanOrEqual(height, 2, "Sin nada que añadir, la extensión pide un alto de \(raw) pt")
+    }
+
+    // MARK: Vuelo de «Tus tarjetas»
+
+    /// Abre «Tus tarjetas» (a ×10) y toca la franja VISIBLE de la tarjeta de Revolut (la de debajo tapa su centro).
     private func openRevolutFromTheFan(_ extra: [String]) {
         launch(["-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes", "-MiBancoDemoCardMoment", "fan",
                 "-MiBancoMotionScale", "10"] + extra)
@@ -88,14 +118,13 @@ final class PantallasUITests: XCTestCase {
         let card = app.buttons["wallet-card-rev"]
         XCTAssertTrue(card.waitForExistence(timeout: 20), "Falta la tarjeta de Revolut en el abanico")
         XCTAssertTrue(waitUntil(30) { card.isHittable }, "La tarjeta de Revolut no se puede tocar")
-        card.tap()
+        Thread.sleep(forTimeInterval: 2)
+        // Su franja visible es la de arriba (78 pt de 168): se toca a 20 pt del borde, sobre su nombre.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
     }
 
-    /// La copia que vuela enseña su cara (logo y nombre) en TODOS los fotogramas del vuelo: nunca una tarjeta en blanco
-    /// ni un hueco sin nada entre la cara y el fondo. Y sigue aterrizando como antes: la cabecera del banco no se ve
-    /// antes de que se pose la tarjeta y la copia no se funde sin destino.
-    func testFlownCardKeepsItsFaceAllTheWay() throws {
-        openRevolutFromTheFan([])
+    /// Espera al aterrizaje y comprueba lo de siempre: la cabecera no se ve antes y la copia no se funde sin destino.
+    private func landRevolut() -> [String: String] {
         let header = element("bank-header-balance")
         var seenBeforeLanding = false
         let landed = waitUntil(40) {
@@ -107,13 +136,43 @@ final class PantallasUITests: XCTestCase {
         XCTAssertEqual(shell()["vuelosSinDestino"], "0", "La copia se fundió sin llegar a la cabecera: \(shell())")
         XCTAssertTrue(waitUntil(20) { (Int(self.pantallas()["vuelosAcabados"] ?? "") ?? 0) >= 1 },
                       "El vuelo no acabó: \(pantallas())")
-        let p = pantallas()
-        XCTAssertGreaterThan(Int(p["vueloFotogramas"] ?? "") ?? 0, 5, "No se dibujó el vuelo: \(p)")
-        XCTAssertEqual(p["vueloEnBlanco"], "0", "La tarjeta voló sin su cara (en blanco) en algunos fotogramas: \(p)")
         XCTAssertTrue(waitUntil(15) { header.exists && header.isHittable }, "Aterrizada la tarjeta, la cabecera no aparece")
+        return pantallas()
     }
 
-    /// Con Reducir movimiento la tarjeta no viaja: ningún fotograma de vuelo, y el banco se abre igual.
+    /// Vuela la tarjeta tocada (Revolut), con su rótulo (logo y nombre) a la vista en TODOS los fotogramas del vuelo.
+    func testFlownCardKeepsItsFaceAllTheWay() throws {
+        openRevolutFromTheFan([])
+        let p = landRevolut()
+        XCTAssertEqual(p["vueloBanco"], "rev", "No voló (ni se abrió) la tarjeta tocada: \(p)")
+        XCTAssertGreaterThan(Int(p["vueloFotogramas"] ?? "") ?? 0, 5, "No se dibujó el vuelo: \(p)")
+        XCTAssertEqual(p["vueloEnBlanco"], "0", "La tarjeta voló sin su cara (en blanco) en algunos fotogramas: \(p)")
+    }
+
+    /// Al posarse, el rótulo de la copia cae justo sobre el de la cabecera (nunca dos nombres desplazados) y su saldo
+    /// pequeño ya se ha apagado (nunca a la vez que el saldo grande de la cabecera).
+    func testLandingHasNoDoubleExposure() throws {
+        openRevolutFromTheFan([])
+        let p = landRevolut()
+        let offset = Double(p["desfaseRotulo"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
+        XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+    }
+
+    /// La sonda del vuelo puede fallar: con el defecto de antes (`-MiBancoDemoOldFlightFace`, la cara se apaga antes del
+    /// 34 %) la prueba del vuelo tiene que fallar por la cara en blanco, y solo por eso.
+    func testFlightProbeCatchesABlankFace() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("La tarjeta voló sin su cara") }
+        continueAfterFailure = true
+        XCTExpectFailure("Con la cara de antes, el vuelo debe salir en blanco", options: options) {
+            openRevolutFromTheFan(["-MiBancoDemoOldFlightFace"])
+            let p = landRevolut()
+            XCTAssertEqual(p["vueloEnBlanco"], "0", "La tarjeta voló sin su cara (en blanco) en algunos fotogramas: \(p)")
+        }
+    }
+
+    /// Con Reducir movimiento la tarjeta no viaja: ningún fotograma de vuelo, y el banco se abre.
     func testReduceMotionCardDoesNotTravel() throws {
         openRevolutFromTheFan(["-MiBancoReduceMotion"])
         let header = element("bank-header-balance")

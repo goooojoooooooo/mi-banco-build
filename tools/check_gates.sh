@@ -235,6 +235,27 @@ check_privacy_manifests() {
   fi
 }
 
+
+# k) Aviso ampliado (Pantallas): nunca una plataforma vacia. En la extension de avisos, el hueco inicial es minimo
+#    (InitialContentSizeRatio <= 0.05), el texto del aviso lo pone el sistema (DefaultContentHidden: false) y la
+#    extension no depende del grupo de apps (sin application-groups ni ALTAppGroups): todo viaja en el aviso.
+check_aviso_ampliado() {
+  [ -f project.yml ] || return 0
+  local bloque ratio oculto
+  bloque=$(awk '/^  MiBancoNotification:/{d=1; print; next} d && /^  [A-Za-z]/{exit} d{print}' project.yml)
+  [ -n "$bloque" ] || return 0
+  ratio=$(grep -E 'UNNotificationExtensionInitialContentSizeRatio:' <<<"$bloque" | sed -E 's/.*: *//' | tr -d '[:space:]' || true)
+  if [ -z "$ratio" ] || ! awk -v r="$ratio" 'BEGIN { exit !(r + 0 <= 0.05) }'; then
+    fallo "Aviso ampliado: UNNotificationExtensionInitialContentSizeRatio debe ser <= 0.05 (hay: ${ratio:-nada})" "project.yml (MiBancoNotification)"
+  fi
+  oculto=$(grep -E 'UNNotificationExtensionDefaultContentHidden:' <<<"$bloque" | sed -E 's/.*: *//' | tr -d '[:space:]' || true)
+  if [ "$oculto" != "false" ]; then
+    fallo "Aviso ampliado: UNNotificationExtensionDefaultContentHidden debe ser false (hay: ${oculto:-nada})" "project.yml (MiBancoNotification)"
+  fi
+  if grep -qE 'application-groups|ALTAppGroups' <<<"$bloque"; then
+    fallo "Aviso ampliado: la extension de avisos no debe usar el grupo de apps" "project.yml (MiBancoNotification)"
+  fi
+}
 resumen() {
   if [ "$FALLOS" -eq 0 ]; then
     echo "Comprobaciones: OK"
@@ -254,6 +275,7 @@ ejecutar_todo() {
   check_demomode
   check_nombre
   check_privacy_manifests
+  check_aviso_ampliado
 }
 
 # --self-test: cada regla debe detectar su caso en un directorio temporal fuera del repo.

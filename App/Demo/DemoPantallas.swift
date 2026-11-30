@@ -6,23 +6,42 @@ import MiBancoCore
 // Banderas y sondas de demo de «Pantallas» (el aviso ampliado y el vuelo de la tarjeta de «Tus tarjetas»).
 // Cada bandera usa `DemoMode.arguments` (`DemoMode.swift` no se toca).
 extension DemoMode {
-    /// `-MiBancoDemoExpandedAlert`: en vez de la app, la vista del aviso ampliado (la de la extensión de avisos) con un
-    /// pago inventado, del alto que le daría la extensión. Es la forma de ver y probar en CI lo que enseña el iPhone al
-    /// mantener pulsado un aviso de Onyx (la extensión no se puede abrir desde una prueba).
+    /// `-MiBancoDemoExpandedAlert`: en vez de la app, el aviso ampliado como lo enseña el iPhone: arriba la vista de la
+    /// extensión de avisos (la misma `AlertView`, al alto que calcula `AlertSizing`) y debajo el texto del aviso, que dibuja
+    /// el sistema. El aviso es inventado y se compone con las mismas funciones que la app (`alertText`,
+    /// `movementNotificationUserInfo`). Con `-MiBancoDemoPrivate`, con el ojo cerrado. La extensión no se puede abrir
+    /// desde una prueba: así se ve y se prueba en CI lo que enseña.
     static var showsExpandedAlert: Bool { isActive && arguments.contains("-MiBancoDemoExpandedAlert") }
+    /// `-MiBancoDemoExpandedAlertBare`: el mismo aviso sin historial del comercio ni gasto de hoy (la extensión no tiene
+    /// nada que añadir al texto).
+    static var expandedAlertIsBare: Bool { isActive && arguments.contains("-MiBancoDemoExpandedAlertBare") }
+    /// `-MiBancoDemoOldFlightFace` (Pantallas, ronda 1): vuelve el defecto de antes, la cara de la tarjeta que vuela se
+    /// apaga antes del 34 % del vuelo. Solo para ver en rojo la prueba del vuelo.
+    static var oldFlightFace: Bool { isActive && arguments.contains("-MiBancoDemoOldFlightFace") }
+    /// `-MiBancoDemoRealCover` (Pantallas, ronda 1): en la demo la tapa de privacidad sigue a la fase de escena de
+    /// verdad (sin la bandera, la demo la ignora porque parpadea en CI). Para grabar la vuelta a la app con su tapa.
+    static var usesRealCover: Bool { isActive && arguments.contains("-MiBancoDemoRealCover") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
-/// «vueloFotogramas=42;vueloEnBlanco=0;avisoAlto=318».
+/// «vueloFotogramas=42;vueloEnBlanco=0;vuelosAcabados=1;vueloBanco=rev;desfaseRotulo=0.0;saldoPequenoAlPosarse=0;
+/// avisoAlto=96».
 @MainActor @Observable final class PantallasProbe {
     static let shared = PantallasProbe()
 
-    /// Fotogramas dibujados de la copia que vuela y, de ellos, cuántos sin el logo ni el nombre a la vista (la cara de
-    /// la tarjeta apagada sin estar fundiéndose al aterrizar). Los escribe el dibujo: no observados.
+    /// Fotogramas dibujados de la copia que vuela y, de ellos, cuántos con el rótulo (logo y nombre) apagado sin estar
+    /// fundiéndose al aterrizar. Los escribe el dibujo: no observados.
     @ObservationIgnored var flightFrames = 0
     @ObservationIgnored var blankFlightFrames = 0
+    /// Dónde está dibujado ahora el rótulo de la copia (lo apunta la copia). No observado.
+    @ObservationIgnored var copyLabelFrame: CGRect?
     /// Sube al acabar cada vuelo: la sonda se vuelve a leer con los contadores de ese vuelo.
     var flightsFinished = 0
+    /// Del último aterrizaje: el banco, la distancia (pt) entre el rótulo de la copia y el de la cabecera al empezar el
+    /// fundido, y la opacidad (en %) del saldo pequeño de la copia en ese instante.
+    var landedBank = "-"
+    var labelOffset = "-"
+    var smallBalanceAtLanding = "-"
     /// El alto que pediría la extensión para el aviso ampliado («-» sin medir, «nil» si no hay medida).
     var alertHeight = "-"
 
@@ -31,8 +50,22 @@ extension DemoMode {
         if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
     }
 
+    func recordLanding(bank: BankID?, labelDestination: CGRect?, smallBalanceOpacity: Double) {
+        landedBank = bank?.rawValue ?? "-"
+        if let a = copyLabelFrame, let b = labelDestination {
+            labelOffset = String(format: "%.1f", hypot(a.minX - b.minX, a.minY - b.minY))
+        } else {
+            labelOffset = "nil"
+        }
+        smallBalanceAtLanding = String(Int((smallBalanceOpacity * 100).rounded()))
+    }
+
     var summary: String {
-        "vueloFotogramas=\(flightFrames);vueloEnBlanco=\(blankFlightFrames);vuelosAcabados=\(flightsFinished);avisoAlto=\(alertHeight)"
+        [
+            "vueloFotogramas=\(flightFrames)", "vueloEnBlanco=\(blankFlightFrames)", "vuelosAcabados=\(flightsFinished)",
+            "vueloBanco=\(landedBank)", "desfaseRotulo=\(labelOffset)", "saldoPequenoAlPosarse=\(smallBalanceAtLanding)",
+            "avisoAlto=\(alertHeight)",
+        ].joined(separator: ";")
     }
 }
 
@@ -47,23 +80,41 @@ struct PantallasProbeView: View {
     }
 }
 
-/// `-MiBancoDemoExpandedAlert`: el aviso ampliado tal como lo monta la extensión: la misma vista, el mismo modelo leído
-/// de un aviso (inventado) y el alto que calcula `AlertSizing`, dentro de una plataforma como la del sistema.
+/// `-MiBancoDemoExpandedAlert`: el aviso ampliado. Arriba, la vista de la extensión con el alto que ella pediría
+/// (`AlertSizing`; si no hay medida, el hueco inicial del Info.plist, mínimo); debajo, el texto del aviso como lo pone el
+/// sistema (`UNNotificationExtensionDefaultContentHidden: false`). Todo dentro de una plataforma como la del iPhone.
 struct ExpandedAlertPreview: View {
     @State private var model = AlertModel()
     @State private var height: CGFloat?
     @State private var received = false
+
+    private static let hidden = DemoMode.arguments.contains("-MiBancoDemoPrivate")
 
     var body: some View {
         GeometryReader { geo in
             let width = max(geo.size.width - 24, 1)
             VStack(spacing: 0) {
                 if received {
-                    AlertView(model: model)
-                        .frame(width: width, height: min(height ?? width * 0.6, geo.size.height - 40))
-                        .background(Theme.canvas)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .accessibilityIdentifier("expanded-alert")
+                    VStack(alignment: .leading, spacing: 0) {
+                        AlertView(model: model)
+                            .frame(width: width, height: min(height ?? 0, geo.size.height - 200))
+                            .clipped()
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("expanded-alert")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.text.title).font(.subheadline.weight(.semibold))
+                            Text(Self.text.body).font(.subheadline)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("expanded-alert-default")
+                    }
+                    .frame(width: width)
+                    .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255),
+                                in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }
                 Spacer(minLength: 0)
             }
@@ -71,14 +122,14 @@ struct ExpandedAlertPreview: View {
             .padding(.top, 16)
             .task {
                 guard !received else { return }
-                model.receive(Self.sampleContent)
+                model.receive(Self.content)
                 let fitted = AlertSizing.fittedHeight(model: model, width: width)
                 height = fitted
                 PantallasProbe.shared.alertHeight = Self.describe(fitted)
                 received = true
             }
         }
-        .background(Color(white: 0.12).ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
         .overlay(alignment: .topLeading) { PantallasProbeView() }
     }
 
@@ -88,26 +139,33 @@ struct ExpandedAlertPreview: View {
         return height < 100_000 ? String(Int(height)) : "enorme"
     }
 
-    /// Un pago inventado, con saldo, historial del comercio y gasto de hoy (todas las líneas de la vista).
-    private static var sampleContent: UNNotificationContent {
+    /// Un pago inventado en una tienda, con saldo, historial del comercio y gasto de hoy (salvo `-…Bare`).
+    private static var movement: Movement {
+        var m = Movement(bank: .rev, amountCents: -1250, merchant: "Prueba", kind: .payment, source: .notification,
+                         date: .now)
+        m.isShop = true
+        return m
+    }
+
+    private static var text: (title: String, body: String) {
+        alertText(for: movement, balance: 32_770, estimated: false, hidden: hidden)
+    }
+
+    private static var content: UNNotificationContent {
+        let bare = DemoMode.expandedAlertIsBare
         let content = UNMutableNotificationContent()
-        content.title = "Has pagado 12,50 € en Prueba"
-        content.body = "Te quedan 327,70 € en Revolut"
+        content.title = text.title
+        content.body = text.body
         content.categoryIdentifier = AlertCategoryID.movement
-        content.userInfo = [
-            "bank": BankID.rev.rawValue,
-            "amountCents": -1250,
-            "isIncome": false,
-            "isNegative": true,
-            "merchant": "Prueba",
-            "balances": [BankID.rev.rawValue: 32_770],
-            "previousBalance": 34_020,
-            "estimated": false,
-            "monthCount": 3,
-            "monthCents": 3_750,
-            "todaySpent": 1_250,
-            "isShop": false,
-        ]
+        content.userInfo = movementNotificationUserInfo(
+            movement: movement,
+            balances: [BankID.rev.rawValue: 32_770],
+            previousBalance: 34_020,
+            estimated: false,
+            merchantMonth: bare ? nil : MerchantHistory(countThisMonth: 3, totalThisMonthCents: 3_750, countAllTime: 9,
+                                                        firstDate: nil),
+            todaySpentCents: bare ? nil : 4_210,
+            hidden: hidden)
         return content
     }
 }

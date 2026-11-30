@@ -393,6 +393,8 @@ struct BankLinkView: View {
                         .titan(.cardTitle)
                         .foregroundStyle(Theme.label)
                 }
+                // Donde se posa el rótulo de la tarjeta que vuela desde Inicio.
+                .cardFlightLabelDestination()
                 .motionEntrance(0)
 
                 if progress.showsSuccess {

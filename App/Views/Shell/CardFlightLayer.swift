@@ -155,6 +155,12 @@ struct CardFlightLayer: View {
             LaunchProbe.shared.cardFadesWithoutDestination += 1
         }
         PantallasProbe.shared.flightsFinished += 1
+        // Al empezar el fundido de llegada: qué banco, cuánto separa el rótulo de la copia del de la cabecera y cuánto se
+        // ve aún el saldo pequeño de la copia (aquí, entero: no se apaga antes).
+        if onHeader {
+            PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination,
+                                                smallBalanceOpacity: 1)
+        }
         #endif
     }
 
@@ -186,10 +192,13 @@ private struct CardFlyer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                BankLogo(bank: bank, size: 26 + 2 * progress)
-                Text(card.spokenName)
-                    .titan(.cardTitle)
-                    .lineLimit(1)
+                HStack(spacing: 10) {
+                    BankLogo(bank: bank, size: 26 + 2 * progress)
+                    Text(card.spokenName)
+                        .titan(.cardTitle)
+                        .lineLimit(1)
+                }
+                .modifier(CopyLabelProbe())
                 Spacer(minLength: 8)
                 if let cents {
                     MaskedAmountText(formatEUR(cents), masked: maskedEUR(cents, sign: false))
@@ -258,5 +267,23 @@ private struct CardFlightEffect: ViewModifier, Animatable {
         if DemoMode.isActive { PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, fading: fading) }
         #endif
         return true
+    }
+}
+
+/// Solo DEBUG (demo): apunta dónde está dibujado el rótulo (logo y nombre) de la copia, para medir al posarse cuánto
+/// se separa del de la cabecera. En Release no hace nada.
+private struct CopyLabelProbe: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.isActive {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                PantallasProbe.shared.copyLabelFrame = $0
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }

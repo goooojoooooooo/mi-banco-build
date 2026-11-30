@@ -7,8 +7,9 @@ import MiBancoCore
 /// única y del bloqueo (otras capas). Cuando el abanico apunta un vuelo (`CardFlight.request`), la capa:
 /// 1. pone `landed = false` (la cabecera del banco espera) y dibuja, en el mismo instante, una copia de la tarjeta
 ///    tocada justo donde estaba (su material, su rótulo —logo y nombre— y su saldo, como en el abanico);
-/// 2. en cuanto la cabecera apunta su sitio y se asienta, vuela SOLO con transformaciones (nada cambia de tamaño en cada
-///    fotograma): se desplaza hasta que su rótulo cae exactamente sobre el rótulo de la cabecera (los dos marcos medidos,
+/// 2. en cuanto la cabecera apunta su sitio vuela SOLO con transformaciones (nada cambia de tamaño en cada
+///    fotograma): se desplaza hasta que su rótulo cae exactamente sobre el de la cabecera, siguiéndolo mientras este hace
+///    su propia entrada (los dos marcos medidos,
 ///    `CardFlight.labelSources` y `labelDestination`), se eleva 20 pt a mitad de camino, se inclina 9° hacia atrás y gira
 ///    apenas 6° × (0,6 + 0,4·D) (D = lo lejos que va, 0…1); el logo crece de 26 a 28 pt, el de la cabecera. Su saldo
 ///    pequeño se apaga entre el 55 % y el 85 % del vuelo: nunca está a la vez que el saldo grande de la cabecera;
@@ -114,24 +115,17 @@ struct CardFlightLayer: View {
 
     private func fly() async {
         guard let request = current else { return }
-        // Espera a que la cabecera del banco esté puesta, apunte su sitio y se asiente (su entrada la sube unos puntos:
-        // dos lecturas seguidas iguales).
+        // Espera a que la cabecera del banco esté puesta y apunte su sitio.
         let deadline = Date().addingTimeInterval(motion.seconds(Self.destinationPatience))
-        var last: CGPoint?
-        var settled: CGPoint?
-        while Date() < deadline {
-            if let now = travelToHeader(for: request), flight.destination != nil {
-                if let last, abs(last.x - now.x) < 0.5, abs(last.y - now.y) < 0.5 { settled = now; break }
-                last = now
-            }
+        while flight.destination == nil, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(16))
             if Task.isCancelled { return }
         }
-        if settled == nil, flight.destination != nil { settled = last }
+        var first = flight.destination == nil ? nil : travelToHeader(for: request)
         #if DEBUG
-        if DemoMode.flightIgnoresDestination { settled = nil }
+        if DemoMode.flightIgnoresDestination { first = nil }
         #endif
-        guard let settled else {
+        guard let first else {
             // Sin cabecera a la que ir: la copia se funde donde está y la cabecera (si llega) aparece igual.
             withAnimation(motion.fade) { fading = true }
             try? await Task.sleep(for: .seconds(motion.fadeDuration))
@@ -139,19 +133,25 @@ struct CardFlightLayer: View {
             clear()
             return
         }
-        travel = settled
-        distance = Self.reach(settled)
+        travel = first
+        distance = Self.reach(first)
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
-        // Aterriza cuando el muelle se ha posado (una pausa que lee `\.motion`; la `completion` de una animación puede
-        // llegar al instante con la app cargada).
-        try? await Task.sleep(for: .seconds(spec.response))
-        guard !Task.isCancelled else { return }
-        // Fundido cruzado con los dos rótulos en el mismo sitio. Si la cabecera aún se ha movido algo, la copia se
-        // desliza esos puntos mientras se funde (nunca un salto).
-        let finalTravel = travelToHeader(for: request) ?? settled
+        // Mientras vuela, sigue al rótulo de la cabecera: la cabecera hace su propia entrada (sube unos puntos) y la copia
+        // tiene que posarse donde el rótulo ACABA, no donde estaba al despegar. `travel` no se anima: el avance del muelle
+        // lo multiplica, así que cada ajuste es de una fracción de punto por fotograma. Aterriza cuando el muelle se ha
+        // posado (una pausa que lee `\.motion`; la `completion` de una animación puede llegar al instante).
+        let end = Date().addingTimeInterval(spec.response)
+        while Date() < end {
+            try? await Task.sleep(for: .milliseconds(16))
+            if Task.isCancelled { return }
+            if let now = travelToHeader(for: request), abs(now.x - travel.x) > 0.25 || abs(now.y - travel.y) > 0.25 {
+                travel = now
+            }
+        }
+        if let now = travelToHeader(for: request) { travel = now }
+        // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
-            travel = finalTravel
             fading = true
             land(onHeader: true)
         }
@@ -275,20 +275,18 @@ extension EnvironmentValues {
     @Entry var cardFlightFading = false
 }
 
-/// El vuelo de la copia, solo con transformaciones: se desplaza `travel` (con el muelle), sube 20 pt a mitad de camino,
-/// se inclina hacia atrás y gira apenas en el plano. `travel` también se anima (el último ajuste al posarse).
+/// El vuelo de la copia, solo con transformaciones: se desplaza `travel` × el avance del muelle, sube 20 pt a mitad de
+/// camino, se inclina hacia atrás y gira apenas en el plano. Solo se anima el avance: `travel` puede ajustarse en pleno
+/// vuelo (sigue al rótulo de la cabecera) sin cortar el muelle.
 private struct CardFlightEffect: ViewModifier, Animatable {
     var progress: CGFloat
-    var travel: CGPoint
+    let travel: CGPoint
     let distance: CGFloat
     let fading: Bool
 
-    nonisolated var animatableData: AnimatablePair<CGFloat, CGPoint.AnimatableData> {
-        get { AnimatablePair(progress, travel.animatableData) }
-        set {
-            progress = newValue.first
-            travel.animatableData = newValue.second
-        }
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
     }
 
     func body(content: Content) -> some View {

@@ -110,7 +110,8 @@ private func id(_ l: Ledger, _ ref: String) -> UUID? {
     // MARK: Cupo de Revolut limitado
 
     @Test func saveTimeSyncIsAnAutomaticQueryOnALimitedBank() {
-        #expect(SyncPolicy.savingsBaselineTrigger == .appOpen)
+        // Ronda 4: tiene su propia cuenta automática (ya no es una apertura corriente); nunca es la del dueño.
+        #expect(SyncPolicy.savingsBaselineTrigger != .manual)
         var link = BankLinkInfo(connectedAt: nov(1), consentValidUntil: nov(30))
         link.historyLoaded = true
         // Tres automáticas en las últimas 24 h: la que queda es la del dueño («Actualizar ahora»).

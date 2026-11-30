@@ -106,7 +106,7 @@ struct RootView: View {
     var body: some View {
         let warnings = model.snapshot.warningInsightIDs
         let activeRevealToken = revealToken + onboardingRevealToken
-        tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings)
+        withNyxHooks(tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings))
         // Para las pantallas: la hoja única abierta y el estado de la carcasa (bloqueo, montaje por capas).
         .environment(\.singleSheetOpen, sheet != nil)
         .environment(\.shellReveal, ShellReveal(locked: isLocked, token: activeRevealToken))
@@ -158,20 +158,7 @@ struct RootView: View {
             gate.isLocked = isLocked
             gate.isActive = isForeground
         }
-        .onChange(of: scenePhase) { _, phase in
-            gate.isActive = phase == .active || demoKeepsSheet
-            #if DEBUG
-            NyxPermissionPrompt.noteInactive(phase)
-            #endif
-            // Ronda 1 (C-1): el aviso del sistema que pide Nyx (micrófono o voz) pone la escena en inactiva; eso no
-            // cierra la hoja de Nyx. El bloqueo y el segundo plano (`.background`) siguen cerrándolo todo.
-            if NyxPermissionPrompt.explains(phase) { return }
-            if !(phase == .active || demoKeepsSheet) {
-                closeEverything()
-            } else if phase == .active && !isLocked {
-                scheduleBriefingCheck(delay: .milliseconds(600))
-            }
-        }
+        .onChange(of: scenePhase) { _, phase in sceneChanged(phase) }
         #if DEBUG
         .onChange(of: revealToken + onboardingRevealToken) { _, _ in
             guard DemoMode.hidesTabsDuringCurtain else { return }
@@ -215,7 +202,6 @@ struct RootView: View {
             }
         }
         .sensoryFeedback(.error, trigger: deleteErrorTick)
-        .sensoryFeedback(.error, trigger: nyxActionErrorTick)
         // Entrar en Avisos (o ver avisos nuevos estando en ella) los da por vistos: la insignia se va.
         .onChange(of: tab) { old, new in
             if new == .alerts && !isLocked { seen.markSeen(warnings) }
@@ -256,21 +242,6 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nyxDidDecide)) { _ in
             consumePendingNyxBannerIfReady()
-        }
-        // Ronda 1 (I-2): el motor decide con el primer plano de verdad (activa, sin bloqueo, fuera de la bienvenida).
-        .onChange(of: nyxAppOpen, initial: true) { _, open in
-            NyxState.shared.appOpenAndUnlocked = open
-            if !open { NyxState.shared.dropPendingBanner() }
-        }
-        // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
-        .onChange(of: model.state) { _, state in
-            guard !isLocked, scenePhase == .active else { return }
-            briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
-                                             book: accountBook.book, privateMode: preferences.privateMode)
-        }
-        // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
-        .onChange(of: sheet == nil) { _, closed in
-            if closed { consumePendingNyxBannerIfReady() }
         }
         .onChange(of: isLaunching) { _, launching in
             if !launching { consumePendingNyxBannerIfReady() }
@@ -934,6 +905,42 @@ struct RootView: View {
     private var showsNyxButton: Bool {
         !isLocked && !isLaunching && !model.needsOnboarding && sheet == nil
             && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
+    }
+
+    private func sceneChanged(_ phase: ScenePhase) {
+        gate.isActive = phase == .active || demoKeepsSheet
+        #if DEBUG
+        NyxPermissionPrompt.noteInactive(phase)
+        #endif
+        // Ronda 1 (C-1): el aviso del sistema que pide Nyx (micrófono o voz) pone la escena en inactiva; eso no
+        // cierra la hoja de Nyx. El bloqueo y el segundo plano (`.background`) siguen cerrándolo todo.
+        if NyxPermissionPrompt.explains(phase) { return }
+        if !(phase == .active || demoKeepsSheet) {
+            closeEverything()
+        } else if phase == .active && !isLocked {
+            scheduleBriefingCheck(delay: .milliseconds(600))
+        }
+    }
+
+    /// Ronda 1: los enganches de Nyx, aparte de `body` para que el compilador pueda con él (en DEBUG lleva más piezas).
+    private func withNyxHooks(_ content: some View) -> some View {
+        content
+            .sensoryFeedback(.error, trigger: nyxActionErrorTick)
+            // Ronda 1 (I-2): el motor decide con el primer plano de verdad (activa, sin bloqueo, fuera de la bienvenida).
+            .onChange(of: nyxAppOpen, initial: true) { _, open in
+                NyxState.shared.appOpenAndUnlocked = open
+                if !open { NyxState.shared.dropPendingBanner() }
+            }
+            // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
+            .onChange(of: model.state) { _, state in
+                guard !isLocked, scenePhase == .active else { return }
+                briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
+                                                 book: accountBook.book, privateMode: preferences.privateMode)
+            }
+            // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
+            .onChange(of: sheet == nil) { _, closed in
+                if closed { consumePendingNyxBannerIfReady() }
+            }
     }
 
     /// Para el motor de Nyx: la app está delante, activa y desbloqueada (en la demo, la inactiva parpadea en CI y no

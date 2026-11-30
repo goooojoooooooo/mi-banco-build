@@ -64,6 +64,7 @@ struct NyxMessageRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(undoState?.confirmationText ?? accessibleDescription)
         .accessibilityIdentifier(containerID ?? "nyx-message-\(entryID)")
+        .modifier(NyxDismissAccessibilityAction(enabled: showDismiss && undoState == nil, onDismiss: onDismiss))
     }
 
     private func undoContent(_ undo: NyxUndoState) -> some View {
@@ -142,8 +143,6 @@ struct NyxMessageRow: View {
                     .contentTransition(.identity)
                     .privacySensitive()
                     .accessibilityLabel(nyxDisplayText(message, hidden: true))
-                    // Ronda 1 (m-5): la acción «Descartar» de VoiceOver va en el texto, que sí se enfoca (el contenedor no).
-                    .modifier(NyxDismissAccessibilityAction(enabled: showDismiss && undoState == nil, onDismiss: onDismiss))
             } else {
                 Text(BriefingLineView.attributed(parts: message.open, overrideFirstAmount: nil, baseColor: Theme.label2))
                     .titan(.callout)
@@ -151,8 +150,6 @@ struct NyxMessageRow: View {
                     .contentTransition(.identity)
                     .privacySensitive()
                     .accessibilityLabel(nyxDisplayText(message, hidden: false))
-                    // Ronda 1 (m-5): la acción «Descartar» de VoiceOver va en el texto, que sí se enfoca (el contenedor no).
-                    .modifier(NyxDismissAccessibilityAction(enabled: showDismiss && undoState == nil, onDismiss: onDismiss))
             }
 
             if let delivery {

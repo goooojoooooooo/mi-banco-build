@@ -30,13 +30,6 @@ extension DemoMode {
     /// `-MiBancoDemoNyxNoSpeech`: simula que la transcripción local de voz no está disponible en este iPhone.
     static var nyxSpeechUnavailable: Bool { isActive && arguments.contains("-MiBancoDemoNyxNoSpeech") }
 
-    /// `-MiBancoDemoNyxMicDenied`: simula el permiso de micrófono denegado (ronda 1, I-1 de la revisión B).
-    static var nyxMicDenied: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicDenied") }
-
-    /// `-MiBancoDemoNyxMicPrompt`: el permiso de micrófono es el REAL del sistema (su aviso pone la escena en inactiva);
-    /// el de voz y el reconocedor siguen simulados (ronda 1, C-1 de la revisión B).
-    static var nyxMicRealPrompt: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicPrompt") }
-
     /// `-MiBancoDemoHeadphones`: simula salida de audio privada (auriculares conectados) para lectura automática.
     static var nyxHeadphonesConnected: Bool { isActive && arguments.contains("-MiBancoDemoHeadphones") }
 

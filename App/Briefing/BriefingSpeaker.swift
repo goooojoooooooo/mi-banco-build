@@ -20,8 +20,7 @@ final class BriefingSpeaker {
     /// Solo DEBUG: último texto entregado a la voz, para comprobar privacidad con el ojo cerrado sin audio en simulador.
     private(set) var lastSpokenText: String = ""
     #endif
-    /// true solo si la salida de audio activa es privada: auriculares con cable y nada más. Ronda 1 (m-4): ninguna salida
-    /// Bluetooth cuenta como privada, porque iOS no distingue unos auriculares de un altavoz o del manos libres del coche.
+    /// true solo si la salida de audio activa es privada (auriculares con cable o Bluetooth A2DP/HFP/LE) y sin salida pública.
     static var outputIsPrivate: Bool {
         #if DEBUG
         if DemoMode.isActive {
@@ -30,7 +29,7 @@ final class BriefingSpeaker {
         #endif
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         guard !outputs.isEmpty else { return false }
-        let privatePorts: Set<AVAudioSession.Port> = [.headphones]
+        let privatePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
         return outputs.allSatisfy { privatePorts.contains($0.portType) }
     }
     /// B2: la línea del resumen que suena ahora (su `BriefingLine.id`; la frase principal es "headline"), según el

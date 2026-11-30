@@ -185,22 +185,4 @@ final class NyxPresenceUITests: XCTestCase {
             app.terminate()
         }
     }
-
-    /// Ronda 1 (I-2 e I-4 de la revisión A): el aviso dentro de la app solo queda como «Te lo dije en la app» y gasta
-    /// cupo cuando de verdad se enseña.
-    func testElAvisoSoloCuentaCuandoSeEnsena() throws {
-        launch(["-MiBancoDemoNyx", "banner", "-MiBancoMotionScale", "2"])
-        XCTAssertTrue(element("nyx-banner").waitForExistence(timeout: 20), "No apareció nyx-banner")
-        let probe = element("nyx-engine-probe")
-        XCTAssertTrue(probe.waitForExistence(timeout: 6), "Falta la sonda del motor de Nyx")
-        let deadline = Date().addingTimeInterval(8)
-        var value = ""
-        while Date() < deadline {
-            value = (probe.value as? String) ?? ""
-            if value.contains("guardadas=banner") && value.contains("interrupciones=1") { break }
-            Thread.sleep(forTimeInterval: 0.2)
-        }
-        XCTAssertTrue(value.contains("guardadas=banner"), "El aviso enseñado no quedó como «Te lo dije en la app»: \(value)")
-        XCTAssertTrue(value.contains("interrupciones=1"), "El aviso enseñado no gastó exactamente una interrupción: \(value)")
-    }
 }

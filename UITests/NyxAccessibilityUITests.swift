@@ -132,7 +132,10 @@ final class NyxAccessibilityUITests: XCTestCase {
         let seenAndAnswer = sheetTextsWhileScrolling()
         XCTAssertTrue(seenAndAnswer.contains { $0.id.hasPrefix("nyx-message-") || $0.id.hasPrefix("nyx-seen") },
                       "No se inspeccionó «Lo que he visto»")
-        let cardTexts = card.descendants(matching: .any).allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        var cardTexts: [String] = []
+        for el in card.descendants(matching: .any).allElementsBoundByIndex where !el.label.isEmpty {
+            cardTexts.append(el.label)
+        }
         XCTAssertFalse(cardTexts.isEmpty, "La tarjeta de respuesta no tiene texto")
         for text in cardTexts {
             assertNoDigits(text, context: "Tarjeta de respuesta")

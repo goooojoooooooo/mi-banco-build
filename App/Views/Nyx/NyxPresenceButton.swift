@@ -30,14 +30,9 @@ struct NyxPresenceButton: View {
     let hidden: Bool
     let onTap: () -> Void
 
-    /// Distancia del botón al borde inferior de las pestañas (encima de la barra).
-    static let bottomOffset: CGFloat = 84
-    /// Ronda 1 (I-6): lo que el botón ocupa por encima de la zona segura de abajo (su alto, más aire), que las listas
-    /// dejan libre al final para que ningún control quede debajo del círculo.
-    static let contentFootprint: CGFloat = 68
-
     @Environment(\.motion) private var motion
     @State private var pulseTrigger = 0
+    @State private var previousCount = 0
 
     private var accessibilityValueText: String {
         guard newCount > 0 else { return "" }
@@ -45,14 +40,6 @@ struct NyxPresenceButton: View {
             return "cosas nuevas"
         }
         return newCount == 1 ? "1 cosa nueva" : "\(newCount) cosas nuevas"
-    }
-
-    private func pulseIfNew(_ count: Int) {
-        let state = NyxState.shared
-        if count > state.lastPulsedCount && !motion.reduce {
-            pulseTrigger += 1
-        }
-        state.lastPulsedCount = count
     }
 
     var body: some View {
@@ -101,10 +88,18 @@ struct NyxPresenceButton: View {
         }
         .buttonStyle(.pressable)
         .animation(motion.fade, value: newCount > 0)
-        // Ronda 1 (m-2): un solo latido por cada subida del recuento, aunque el botón desaparezca y vuelva (al cerrar
-        // una hoja, al desbloquear...): el último recuento que latió vive en `NyxState`.
-        .onAppear { pulseIfNew(newCount) }
-        .onChange(of: newCount) { _, current in pulseIfNew(current) }
+        .onAppear {
+            previousCount = newCount
+            if newCount > 0 && !motion.reduce {
+                pulseTrigger += 1
+            }
+        }
+        .onChange(of: newCount) { _, current in
+            if current > previousCount && !motion.reduce {
+                pulseTrigger += 1
+            }
+            previousCount = current
+        }
         .accessibilityIdentifier("nyx-button")
         .accessibilityLabel(assistantName)
         .accessibilityValue(accessibilityValueText)

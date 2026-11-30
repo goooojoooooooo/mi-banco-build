@@ -9,25 +9,18 @@ enum InsightNotifier {
     private static let postedKey = "postedInsightIDs"
     private static let postedLimit = 200
 
-    /// Devuelve las ids que Avisos llegó a publicar (o ya había publicado antes): Nyx solo cuenta como «Te avisó
-    /// Avisos» esas (ronda 1, m-1). Sin permiso de avisos del sistema no se publica nada.
-    @discardableResult
-    static func post(_ insights: [Insight]) async -> [String] {
-        guard !insights.isEmpty else { return [] }
+    static func post(_ insights: [Insight]) async {
+        guard !insights.isEmpty else { return }
         let defaults = UserDefaults.standard
         var posted = defaults.stringArray(forKey: postedKey) ?? []
         let already = Set(posted)
         let fresh = insights.filter { !already.contains($0.id) }
-        let earlier = insights.filter { already.contains($0.id) }.map(\.id)
-        guard !fresh.isEmpty else { return earlier }
+        guard !fresh.isEmpty else { return }
         // Se apuntan antes de publicar: si dos ingestas coinciden, la segunda ya no lo repite.
         posted = Array((posted + fresh.map(\.id)).suffix(postedLimit))
         defaults.set(posted, forKey: postedKey)
 
         let center = UNUserNotificationCenter.current()
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional || status == .ephemeral else { return earlier }
-        var published = earlier
         // Ojo cerrado al componerlos: sin cifras (decisión del dueño). Con el ojo abierto, el texto de siempre.
         let hidden = AlertPoster.eyeClosed
         for insight in fresh {
@@ -44,11 +37,8 @@ enum InsightNotifier {
             if let id = insight.movementID { info[AlertRoute.Keys.movementID] = id.uuidString }
             content.userInfo = info
             let request = UNNotificationRequest(identifier: "insight.\(insight.id)", content: content, trigger: nil)
-            if (try? await center.add(request)) != nil {
-                published.append(insight.id)
-            }
+            try? await center.add(request)
         }
-        return published
     }
 }
 

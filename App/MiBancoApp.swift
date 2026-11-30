@@ -338,10 +338,7 @@ private struct AppShellView: View {
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
                 default:
                     speaker.stop()
-                    // Ronda 1 (C-1): el aviso de permiso que pidió Nyx no le hace olvidar la conversación.
-                    if !NyxPermissionPrompt.explains(phase) {
-                        briefing.resetConversation()
-                    }
+                    briefing.resetConversation()
                 }
             }
             // Avisos y voz al cambiar el ojo (SEC-06 y SEC-13):

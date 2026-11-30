@@ -95,8 +95,6 @@ struct RootView: View {
     @State private var nyxBannerDecision: NyxDecision?
     @State private var nyxBannerFor: Int?
     @State private var nyxButtonHiddenByChild = false
-    /// Ronda 1 (I-1 de la revisión A): una acción de fila tocada en el aviso de Nyx no se pudo aplicar.
-    @State private var nyxActionErrorTick = 0
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -160,12 +158,6 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             gate.isActive = phase == .active || demoKeepsSheet
-            #if DEBUG
-            NyxPermissionPrompt.noteInactive(phase)
-            #endif
-            // Ronda 1 (C-1): el aviso del sistema que pide Nyx (micrófono o voz) pone la escena en inactiva; eso no
-            // cierra la hoja de Nyx. El bloqueo y el segundo plano (`.background`) siguen cerrándolo todo.
-            if NyxPermissionPrompt.explains(phase) { return }
             if !(phase == .active || demoKeepsSheet) {
                 closeEverything()
             } else if phase == .active && !isLocked {
@@ -215,7 +207,6 @@ struct RootView: View {
             }
         }
         .sensoryFeedback(.error, trigger: deleteErrorTick)
-        .sensoryFeedback(.error, trigger: nyxActionErrorTick)
         // Entrar en Avisos (o ver avisos nuevos estando en ella) los da por vistos: la insignia se va.
         .onChange(of: tab) { old, new in
             if new == .alerts && !isLocked { seen.markSeen(warnings) }
@@ -256,21 +247,6 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nyxDidDecide)) { _ in
             consumePendingNyxBannerIfReady()
-        }
-        // Ronda 1 (I-2): el motor decide con el primer plano de verdad (activa, sin bloqueo, fuera de la bienvenida).
-        .onChange(of: nyxAppOpen, initial: true) { _, open in
-            NyxState.shared.appOpenAndUnlocked = open
-            if !open { NyxState.shared.dropPendingBanner() }
-        }
-        // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
-        .onChange(of: model.state) { _, state in
-            guard !isLocked, scenePhase == .active else { return }
-            briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
-                                             book: accountBook.book, privateMode: preferences.privateMode)
-        }
-        // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
-        .onChange(of: sheet == nil) { _, closed in
-            if closed { consumePendingNyxBannerIfReady() }
         }
         .onChange(of: isLaunching) { _, launching in
             if !launching { consumePendingNyxBannerIfReady() }
@@ -385,15 +361,8 @@ struct RootView: View {
                 confirmID: "nyx-forget-confirm",
                 cancelID: "nyx-forget-cancel",
                 onConfirm: {
+                    briefing.forgetNyxMemory()
                     sheet = nil
-                    Task { @MainActor in
-                        // Ronda 1 (m-6): si no se pudo borrar, se dice (la lista no se vacía a escondidas).
-                        let forgotten = await briefing.forgetNyxMemory()
-                        if !forgotten {
-                            showImportNotice("No he podido olvidarlo. Inténtalo de nuevo.")
-                            nyxActionErrorTick += 1
-                        }
-                    }
                 },
                 onCancel: { sheet = nil }
             )
@@ -461,9 +430,6 @@ struct RootView: View {
                     }
                 }
                 .modifier(MinimizesTabBarOnScroll(enabled: !keepsTabBarExpanded))
-                // Ronda 1 (I-6): mientras flota el botón de Nyx, el final de cada lista sube por encima de él (también
-                // con letra AX-XXXL): ningún control ni texto se queda debajo del círculo.
-                .contentMargins(.bottom, showsNyxButton ? NyxPresenceButton.contentFootprint : 0, for: .scrollContent)
                 // Para Pantallas (16.1): una pantalla empujada puede pedir que la barra no se encoja al desplazar.
                 .onPreferenceChange(KeepsTabBarExpandedKey.self) { keepsTabBarExpanded = $0 }
                 .onPreferenceChange(NyxButtonHiddenPreferenceKey.self) { nyxButtonHiddenByChild = $0 }
@@ -483,7 +449,7 @@ struct RootView: View {
                             onTap: { openNyx(.ask) }
                         )
                         .padding(.trailing, 16)
-                        .padding(.bottom, NyxPresenceButton.bottomOffset)
+                        .padding(.bottom, 84)
                         .transition(.opacity)
                     }
                 }
@@ -572,7 +538,6 @@ struct RootView: View {
         briefingActionTask = nil
         suppressBriefingForActivation = false
         speaker.stop()
-        NyxState.shared.dropPendingBanner()
         sheet = nil
         bankOverHome = nil
         importing = false
@@ -936,17 +901,6 @@ struct RootView: View {
             && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
     }
 
-    /// Para el motor de Nyx: la app está delante, activa y desbloqueada (en la demo, la inactiva parpadea en CI y no
-    /// cuenta, como en la carcasa).
-    private var nyxAppOpen: Bool {
-        #if DEBUG
-        let foreground = scenePhase == .active || (DemoMode.isActive && scenePhase != .background)
-        #else
-        let foreground = scenePhase == .active
-        #endif
-        return foreground && !isLocked && !model.needsOnboarding
-    }
-
     private func consumePendingNyxBannerIfReady() {
         guard !isLocked, !isLaunching, !model.needsOnboarding, sheet == nil, isForeground,
               let decision = NyxState.shared.consumeBannerDecision() else { return }
@@ -978,18 +932,8 @@ struct RootView: View {
                 nyxBannerDecision = nil
                 nyxBannerFor = nil
                 if let primaryAction {
-                    // Ronda 1 (I-1 de la revisión A): las acciones de fila («No es mío», silenciar, apagar un aviso) se
-                    // aplican también desde el aviso; el mensaje solo queda hecho si la acción se aplicó de verdad.
-                    if NyxActionHandler.isInline(primaryAction) {
-                        if applyInlineNyxAction(primaryAction) {
-                            briefing.markNyxEntry(decision.observation.id, status: .done)
-                        } else {
-                            nyxActionErrorTick += 1
-                        }
-                    } else {
-                        briefing.markNyxEntry(decision.observation.id, status: .done)
-                        handleNyxAction(primaryAction, entryID: decision.observation.id)
-                    }
+                    briefing.markNyxEntry(decision.observation.id, status: .done)
+                    handleNyxAction(primaryAction, entryID: decision.observation.id)
                 } else {
                     openNyx(.message(decision.observation.id))
                 }
@@ -1005,33 +949,6 @@ struct RootView: View {
                 nyxBannerFor = nil
             }
         )
-        // Ronda 1 (I-2, I-4): solo lo que de verdad se enseña cuenta como «Te lo dije en la app» y gasta cupo.
-        .onAppear {
-            let entryID = decision.observation.id
-            Task { await NyxEngine.shared.confirmBannerShown(entryID) }
-        }
-    }
-
-    /// Aplica una acción de fila de Nyx desde el aviso dentro de la app. false si no se pudo (no se marca nada).
-    private func applyInlineNyxAction(_ action: NyxAction) -> Bool {
-        do {
-            switch action {
-            case .markNotMine(let movementID):
-                #if DEBUG
-                if DemoMode.notMineFails { return false }
-                #endif
-                try model.setFlaggedNotMine(true, for: movementID)
-            case .muteMerchant(let merchant):
-                try model.setMuted(true, merchant: merchant)
-            case .turnOffAlert(let alertSwitch):
-                try model.updateAlertSettings { $0 = alertSwitch.turnedOff($0) }
-            default:
-                return false
-            }
-            return true
-        } catch {
-            return false
-        }
     }
 
     private func openNyx(_ entry: NyxSheetEntry) {

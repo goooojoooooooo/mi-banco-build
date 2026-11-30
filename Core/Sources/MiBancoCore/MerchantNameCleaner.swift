@@ -175,10 +175,13 @@ private func prePeelTokens(from text: String) -> [String] {
 /// Abreviaturas de extracto que se escriben enteras: «Fcia» y «Fcia.» son una farmacia.
 private let abbreviations: [String: String] = ["fcia": "farmacia", "fcia.": "farmacia"]
 
-/// «Farm.» solo es una farmacia delante del nombre de su titular («Farm. Ldo. Ruiz», «Farm. del Carmen», «Farm. María
-/// López»): «Farm. Fresh» o «Farm Shop» no.
-private let pharmacyOwnerWords: Set<String> = ["ldo", "lda", "ldos", "ldas", "del", "de", "la", "el", "san", "santa", "sta",
-                                               "dr", "dra", "hnos", "hermanos"]
+/// «Farm.» solo es una farmacia delante de su titular: un «Ldo.», «Lda.» o «Lcdo.» («Farm. Ldo. Ruiz») o un nombre de
+/// pila, también tras un artículo o preposición («Farm. María López», «Farm. del Carmen»). Los artículos solos no bastan:
+/// «Farm. La Granja», «Farm. El Rancho» y «Farm. Fresh» no son farmacias.
+private let pharmacistMarkers: Set<String> = ["ldo", "lda", "ldos", "ldas", "lcdo", "lcda"]
+
+/// Lo que puede ir entre «Farm.» y el nombre de pila del titular.
+private let pharmacyNameLinks: Set<String> = ["del", "de", "la", "el", "los", "las", "san", "santa", "sta", "dr", "dra"]
 
 private func expandAbbreviations(_ text: String) -> String {
     guard text.contains("fcia") || text.contains("farm.") else { return text }
@@ -187,8 +190,15 @@ private func expandAbbreviations(_ text: String) -> String {
         if let whole = abbreviations[words[i]] {
             words[i] = whole
         } else if words[i] == "farm.", i + 1 < words.count {
-            let next = words[i + 1].trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            if pharmacyOwnerWords.contains(next) || firstNames.contains(next) { words[i] = "farmacia" }
+            let dots = CharacterSet(charactersIn: ".")
+            var j = i + 1
+            let next = words[j].trimmingCharacters(in: dots)
+            if pharmacistMarkers.contains(next) {
+                words[i] = "farmacia"
+                continue
+            }
+            while j < words.count, pharmacyNameLinks.contains(words[j].trimmingCharacters(in: dots)) { j += 1 }
+            if j < words.count, firstNames.contains(words[j].trimmingCharacters(in: dots)) { words[i] = "farmacia" }
         }
     }
     return words.joined(separator: " ")
@@ -247,15 +257,17 @@ private func peel(_ input: [String]) -> [String] {
 }
 
 /// true si TODO lo que va detrás de una cadena es de una tienda (números o códigos de tienda, el país, ciudades,
-/// provincias, centros comerciales) y hay al menos un número/código de tienda o un centro comercial: «135 MADRID
-/// PLENILUNIO», «18145», «PARQUESUR», «LA VAGUADA», «GRAN VIA 2». Una ciudad o el país solos no bastan («Zara Toledo»
-/// puede ser una persona), ni nada que no se reconozca («3 López», «Madrid García», «of Thrones»).
+/// provincias, centros comerciales) y hay al menos un número/código de tienda de 2 cifras o más o un centro comercial:
+/// «135 MADRID PLENILUNIO», «18145», «PARQUESUR», «LA VAGUADA», «GRAN VIA 2». Una ciudad, el país o una sola cifra no
+/// bastan («Zara Toledo», «Zara 2», «Rodilla 1 León» pueden ser una persona), ni nada que no se reconozca («3 López»,
+/// «Madrid García», «of Thrones»).
 func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
     var rest = tokens
     var proof = false
     parsing: while let first = rest.first {
         if isStoreNumberOrCode(first) || shoppingCentres.contains(first) {
-            proof = true
+            // Una sola cifra («Zara 2») no prueba nada, pero tampoco lo descarta («Zara 2 Plenilunio»).
+            if first.count >= 2 || shoppingCentres.contains(first) { proof = true }
             rest = rest.dropFirst()
             continue parsing
         }
@@ -275,6 +287,14 @@ func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
         return false
     }
     return proof
+}
+
+/// true si el texto empieza por «día» y un número de 1 o 2 cifras («Día 15», «Dia 3 Madrid»): una fecha escrita como
+/// concepto, no la cadena Dia («DIA 18145», «DIA Madrid 4521» sí lo son). `tokens`: las palabras sin pelar.
+func startsWithDayOfMonth(_ tokens: [String]) -> Bool {
+    guard tokens.count >= 2, tokens[0] == "dia" else { return false }
+    let number = tokens[1]
+    return (1...2).contains(number.count) && number.allSatisfy { $0.isASCII && $0.isNumber }
 }
 
 /// Quita formas jurídicas con puntos (`s.l.u.`, `s.a.u.`, `s.l.`, `s.a.`, `s.r.l.`, `s.a.s.`, `b.v.`, `s.coop.`)

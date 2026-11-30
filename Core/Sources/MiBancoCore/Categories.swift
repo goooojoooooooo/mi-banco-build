@@ -141,19 +141,23 @@ private func containsRun(_ tokens: [String], _ words: [String]) -> Bool {
 /// coleccionables). Ninguna palabra española o inglesa acaba así.
 private let gluedKeywordSuffixes: [(suffix: String, category: SpendingCategory)] = [("tcg", .compras)]
 
-/// Palabras de Supermercado que solo valen como PRIMERA palabra y sin nada de comer fuera en el nombre: «Market
-/// Lavenida» sí; «Time Out Market», «Black Market Pub», «Market Bar» no.
-private let leadingOnlyWords: Set<String> = ["market", "supermarket"]
+/// Palabras de Supermercado que solo valen sin nada de comer fuera en el nombre: «Market Lavenida», «Asia Market»,
+/// «Bio Supermarket» sí; «Time Out Market», «Black Market Pub», «Market Bar» no.
+private let eatingOutSensitiveWords: Set<String> = ["market", "supermarket"]
 
 /// Palabras de comer fuera que no son palabra clave por sí solas («pub»: ver `keywordRules`) pero quitan el «market».
 private let eatingOutHints: Set<String> = ["pub", "food", "foods", "street", "gastro"]
+
+/// Lo mismo, de varias palabras: «Time Out Market» es un mercado de restaurantes.
+private let eatingOutHintRuns: [[String]] = [["time", "out"]]
 
 private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category == .comerFuera }
 
 private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
     guard containsRun(tokens, rule.words) else { return false }
-    guard rule.words.count == 1, leadingOnlyWords.contains(rule.words[0]) else { return true }
-    return tokens.first == rule.words[0] && !tokens.contains(where: { eatingOutHints.contains($0) })
+    guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
+    return !tokens.contains(where: { eatingOutHints.contains($0) })
+        && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
         && !eatingOutRules.contains(where: { containsRun(tokens, $0.words) })
 }
 
@@ -223,7 +227,8 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
         return value
     }
     if !key.isEmpty {
-        var found = merchantDomain(for: merchant, cleaned: names.cleaned, isShop: movement.isShop)
+        var found = merchantDomain(for: merchant, cleaned: names.cleaned, unpeeled: names.unpeeled, isShop: movement.isShop,
+                                   hasMCC: cleanMCC(movement.merchantCategoryCode) != nil)
         if found == nil { found = shopContextDomain(of: movement, unpeeled: names.unpeeled, personPayment: personPayment) }
         if let domain = found {
             // La línea de negocio de la cadena (su gasolinera, su luz) manda sobre la categoría de la cadena.

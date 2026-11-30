@@ -58,7 +58,7 @@ private let ignoredWords: Set<Substring> = [
 private let ignoredPhrases = [
     "pendiente de aprob", "pendiente de confirm", "pendiente de autoriz", "pendiente de verific",
     "pending approval", "pending confirmation", "pending authorization", "pending verification",
-    "awaiting approval", "awaiting confirmation", "awaiting authorization", "operacion pendiente",
+    "awaiting approval", "awaiting confirmation", "awaiting authorization",
 ]
 
 /// Raíces de rechazo, fallo, fondos insuficientes o autorización caducada.
@@ -159,9 +159,11 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     }
     guard let pay = payment else {
         if sawForeignAmount { return .unreadable }
-        // Sin importe (iOS pudo pasar solo el cuerpo, o es un aviso del banco que no es un pago): no es un movimiento,
-        // pero no se tira. Con el banco conocido se guarda sin leer; sin banco decide `textSaysMoneyMoved`.
-        return lines.isEmpty ? .ignore : .noAmount
+        // Sin importe (iOS pudo pasar solo el cuerpo): no es un movimiento, pero si dice que se movió dinero no se tira
+        // (sin leer). Solo el saldo, una operación pendiente sin cifra o publicidad: se ignora.
+        let onlyBalance = balance != nil && signCandidates.isEmpty
+        if onlyBalance || everything.contains("operacion pendiente") { return .ignore }
+        return foldedSaysMoneyMoved(everything) ? .noAmount : .ignore
     }
 
     // El signo sale de la línea del importe; si no dice nada, de las demás líneas que no son saldo.
@@ -270,9 +272,19 @@ private func isBusinessRefund(phrase: String, after: String) -> Bool {
     return businessRefundWords.contains { rest.hasPrefix($0) }
 }
 
-/// Sin banco (Detectar): un aviso sin importe solo se guarda si dice que se movió dinero (pago, ingreso o envío).
+/// Raíces (ya plegadas) de un movimiento de dinero que `sign(of:)` no reconoce.
+private let moneyMovedRoots = [
+    "transfer", "bizum", "pago", "interes", "interest", "dividend", "abonad", "te han hecho", "sent you", "realizad",
+    "recibid", "received", "paid",
+]
+
+/// Un aviso sin importe solo se guarda (sin leer) si dice que se movió dinero: pago, ingreso, envío, intereses…
 func textSaysMoneyMoved(_ text: String) -> Bool {
-    sign(of: fold(text)) != nil
+    foldedSaysMoneyMoved(fold(text))
+}
+
+private func foldedSaysMoneyMoved(_ folded: String) -> Bool {
+    sign(of: folded) != nil || moneyMovedRoots.contains { folded.contains($0) }
 }
 
 /// Una línea que solo dice la app y/o la hora («Revolut ahora», «ahora», «13:52», «hace 2 min»): nunca es el comercio.

@@ -30,7 +30,9 @@ public enum LockScreenCounterparty: Equatable, Sendable {
 public func lockScreenCounterparty(for m: Movement) -> LockScreenCounterparty {
     if hasPersonCounterparty(m) { return .person }
     guard let merchant = m.merchant, !merchant.trimmingCharacters(in: .whitespaces).isEmpty else { return .unnamed }
-    if m.isShop || merchantDomain(for: merchant, isShop: true) != nil { return .shop(merchant) }
+    // Con el `isShop` del propio movimiento: sin « en », los alias ambiguos del directorio («Max», «Zara»…) pueden
+    // ser una persona y no cuentan como tienda.
+    if m.isShop || merchantDomain(for: merchant, isShop: m.isShop) != nil { return .shop(merchant) }
     return .unnamed
 }
 
@@ -96,10 +98,17 @@ private func closedText(for insight: Insight) -> (title: String, body: String) {
     case .duplicateCharge:
         return ("Posible cobro duplicado\(paymentSuffix)", duplicateChargeDetail)
     case .subscriptionPriceChange:
-        guard let up = facts.up, let merchant = insight.merchant else { return neutralText(for: insight) }
+        guard let up = facts.up else { return neutralText(for: insight) }
+        // La misma regla: el nombre solo de una tienda.
+        guard let merchant = subscriptionShopName(insight.merchant, counterparty: facts.counterparty) else {
+            return ("Una suscripción ha \(up ? "subido" : "bajado") de precio", "")
+        }
         return ("\(merchant) ha \(up ? "subido" : "bajado") de precio", "")
     case .subscriptionUpcoming:
-        guard let when = facts.when, let merchant = insight.merchant else { return neutralText(for: insight) }
+        guard let when = facts.when else { return neutralText(for: insight) }
+        guard let merchant = subscriptionShopName(insight.merchant, counterparty: facts.counterparty) else {
+            return (upcomingChargeTitle, "")
+        }
         return ("\(merchant) se cobra \(when)", "")
     case .lowBalance, .salary, .spendingPace, .weeklyDigest, .budgetWarning, .budgetExceeded:
         return neutralText(for: insight)
@@ -155,6 +164,8 @@ public let weeklyDigestNeutralText = (title: "Resumen semanal", body: "Tu resume
 public func subscriptionReminderText(merchant: String, amountCents: Int, bank: BankID, hidden: Bool) -> (title: String, body: String) {
     let body = "En \(bank.displayName)"
     guard hidden else { return ("Mañana se cobra \(merchant): \(formatEUR(amountCents))", body) }
+    // Ojo cerrado: el nombre solo de una tienda que el directorio conoce sin ambigüedad.
+    guard subscriptionShopName(merchant, counterparty: nil) != nil else { return (upcomingChargeTitle, body) }
     return withoutDigits(("Mañana se cobra \(merchant)", body), else: ("Mañana se cobra una suscripción", body))
 }
 
@@ -165,4 +176,18 @@ public func weeklyDigestNotificationText(_ text: (title: String, body: String), 
 
 private extension String {
     var containsDigit: Bool { contains { $0.isNumber } }
+}
+
+/// El aviso de un cobro próximo sin nombrar a quién (no es una tienda segura).
+let upcomingChargeTitle = "Tienes un cobro próximo"
+
+/// El nombre de una suscripción que puede verse con el ojo cerrado: el de una tienda (el dato del movimiento o, si no
+/// lo hay, el directorio sin alias ambiguos); nil si puede ser una persona.
+func subscriptionShopName(_ merchant: String?, counterparty: LockScreenCounterparty?) -> String? {
+    guard let merchant else { return nil }
+    switch counterparty {
+    case .shop?: return merchant
+    case .person?, .unnamed?: return nil
+    case nil: return merchantDomain(for: merchant, isShop: false) != nil ? merchant : nil
+    }
 }

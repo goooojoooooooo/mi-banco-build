@@ -190,7 +190,7 @@ private func movementInsights(_ m: Movement, in state: LedgerState, index: Merch
                             title: "\(sub.merchant) ha \(up ? "subido" : "bajado") \(formatEUR(abs(sub.amountCents - before)))",
                             detail: "Ahora \(formatEUR(sub.amountCents)) al mes",
                             date: m.date, bank: m.bank, merchant: m.merchant, movementID: m.id,
-                            facts: InsightFacts(up: up), calendar: calendar))
+                            facts: InsightFacts(up: up, counterparty: lockScreenCounterparty(for: m)), calendar: calendar))
         }
     }
     return out

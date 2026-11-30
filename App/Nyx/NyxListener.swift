@@ -2,37 +2,92 @@ import AVFoundation
 import Foundation
 import Observation
 import Speech
+import SwiftUI
+import UIKit
+
+/// Permiso del sistema para hablarle a Nyx (micrófono o reconocimiento de voz).
+enum NyxSpeechPermission: Sendable {
+    case granted, denied, undetermined
+}
+
+/// Lo que el oyente necesita del sistema: permisos, y el audio con el reconocedor en el dispositivo (ronda 1, C-1).
+/// Detrás de un protocolo para que DEBUG pueda simular el camino del permiso sin un iPhone de verdad.
+@MainActor
+protocol NyxSpeechBackend: AnyObject {
+    /// true solo si este iPhone puede transcribir español sin red.
+    var isAvailable: Bool { get }
+    var microphonePermission: NyxSpeechPermission { get }
+    var speechPermission: NyxSpeechPermission { get }
+    func requestMicrophone() async -> Bool
+    func requestSpeech() async -> Bool
+    /// Arranca la sesión de audio, el motor y el reconocedor en el dispositivo; false si no pudo (ya lo deja todo parado).
+    /// `onEvent(texto, esFinal, huboError)` llega en el actor principal.
+    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool
+    /// Para el motor, quita la captura, cancela el reconocedor y desactiva la sesión de audio. Se puede llamar siempre.
+    func stopRecognition()
+}
+
+/// Ronda 1 (C-1): Nyx está pidiendo un permiso del sistema. Su aviso pone la escena en `.inactive`; mientras dura, esa
+/// `.inactive` no cierra la hoja de Nyx ni olvida la conversación. El bloqueo y el segundo plano siguen cerrándolo todo.
+@MainActor
+enum NyxPermissionPrompt {
+    private(set) static var isAsking = false
+    #if DEBUG
+    /// Para las pruebas: cuántas veces la escena pasó a inactiva mientras Nyx pedía un permiso.
+    static var inactiveWhileAsking = 0
+    #endif
+
+    static func begin() { isAsking = true }
+    static func end() { isAsking = false }
+
+    /// true si esta fase de escena viene del aviso de permiso que pidió Nyx (solo `.inactive`, nunca `.background`).
+    static func explains(_ phase: ScenePhase) -> Bool {
+        isAsking && phase == .inactive
+    }
+
+    #if DEBUG
+    static func noteInactive(_ phase: ScenePhase) {
+        if explains(phase) { inactiveWhileAsking += 1 }
+    }
+    #endif
+}
 
 /// Transcripción de voz en español estrictamente en el iPhone para «Pregúntame algo…» (diseño §6.9).
 /// Nunca envía audio a la red (`requiresOnDeviceRecognition = true`), nunca guarda audio en disco y desaparece si el
 /// dispositivo no admite transcripción local (`isAvailable == false`).
+/// Ronda 1 (C-1): los permisos se piden ANTES de escuchar, como un paso propio; tras cada espera se comprueba que la hoja
+/// sigue abierta, la app activa y desbloqueada, y si no, se sale parándolo todo (motor y sesión de audio).
 @MainActor @Observable
 final class NyxListener {
-    private static let spanishLocale = Locale(identifier: "es-ES")
-
     private(set) var isListening = false
     private(set) var transcript = ""
+    /// El micrófono o el reconocimiento de voz están denegados: el botón lo enseña y la hoja explica cómo activarlos.
     private(set) var permissionDenied = false
 
-    @ObservationIgnored private let audioEngine = AVAudioEngine()
-    @ObservationIgnored private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    @ObservationIgnored private var recognitionTask: SFSpeechRecognitionTask?
-    @ObservationIgnored private var tapInstalled = false
+    @ObservationIgnored private let backend: any NyxSpeechBackend
     @ObservationIgnored private var updateHandler: (@MainActor (String) -> Void)?
     @ObservationIgnored private var finishHandler: (@MainActor (String) -> Void)?
+    /// Sube con cada `stop()` y cada arranque: un arranque que vuelve de una espera con otra generación no toca el audio.
+    @ObservationIgnored private var generation = 0
 
-    /// true solo si este iPhone puede transcribir español sin red.
-    static var isAvailable: Bool {
-        #if DEBUG
-        if DemoMode.isActive {
-            return !DemoMode.nyxSpeechUnavailable
-        }
-        #endif
-        guard let recognizer = SFSpeechRecognizer(locale: spanishLocale) else { return false }
-        return recognizer.supportsOnDeviceRecognition
+    init(backend: (any NyxSpeechBackend)? = nil) {
+        self.backend = backend ?? Self.makeBackend()
+        permissionDenied = self.backend.microphonePermission == .denied || self.backend.speechPermission == .denied
     }
 
+    /// true solo si este iPhone puede transcribir español sin red.
+    static var isAvailable: Bool { makeBackend().isAvailable }
+
+    private static func makeBackend() -> any NyxSpeechBackend {
+        #if DEBUG
+        if DemoMode.isActive { return DemoSpeechBackend() }
+        #endif
+        return SystemSpeechBackend()
+    }
+
+    /// `canListen`: la hoja sigue abierta, la app activa y desbloqueada (se pregunta tras cada espera).
     func toggle(
+        canListen: @escaping @MainActor () -> Bool,
         onUpdate: @escaping @MainActor (String) -> Void,
         onFinish: @escaping @MainActor (String) -> Void
     ) {
@@ -41,77 +96,169 @@ final class NyxListener {
             return
         }
         Task { @MainActor [weak self] in
-            await self?.start(onUpdate: onUpdate, onFinish: onFinish)
+            await self?.start(canListen: canListen, onUpdate: onUpdate, onFinish: onFinish)
         }
     }
 
     func stop() {
+        generation += 1
         updateHandler = nil
         finishHandler = nil
-        teardownEngine()
+        backend.stopRecognition()
         isListening = false
     }
 
     private func finishAndDeliver() {
         let finalText = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let handler = finishHandler
-        updateHandler = nil
-        finishHandler = nil
-        teardownEngine()
-        isListening = false
+        stop()
         if !finalText.isEmpty {
             handler?(finalText)
         }
     }
 
+    /// Ronda 1 (m-2): si el reconocedor falla, lo oído se queda en el campo (ya lo puso `onUpdate`) y NO se envía.
+    private func finishAfterError() {
+        stop()
+    }
+
     private func start(
+        canListen: @escaping @MainActor () -> Bool,
         onUpdate: @escaping @MainActor (String) -> Void,
         onFinish: @escaping @MainActor (String) -> Void
     ) async {
-        permissionDenied = false
+        generation += 1
+        let myGeneration = generation
         transcript = ""
+        guard backend.isAvailable else { return }
+
+        // 1. Los permisos, como un paso propio y antes de tocar el audio.
+        if backend.microphonePermission == .undetermined || backend.speechPermission == .undetermined {
+            NyxPermissionPrompt.begin()
+            var allowed = backend.microphonePermission == .granted
+            if backend.microphonePermission == .undetermined {
+                allowed = await backend.requestMicrophone()
+            }
+            if allowed && backend.speechPermission != .granted {
+                if backend.speechPermission == .undetermined {
+                    allowed = await backend.requestSpeech()
+                } else {
+                    allowed = false
+                }
+            }
+            NyxPermissionPrompt.end()
+            guard allowed else {
+                permissionDenied = true
+                announceDenied()
+                return
+            }
+            permissionDenied = false
+            // El aviso del sistema se acaba de ir: la escena vuelve a activa un instante después.
+            await waitUntilActive(canListen)
+        } else if backend.microphonePermission == .denied || backend.speechPermission == .denied {
+            permissionDenied = true
+            announceDenied()
+            return
+        }
+        permissionDenied = false
+
+        // 2. Tras la espera: si se paró, se cerró la hoja, se bloqueó o la app no está activa, no se escucha.
+        guard myGeneration == generation, canListen(), UIApplication.shared.applicationState == .active else {
+            backend.stopRecognition()
+            return
+        }
+
         updateHandler = onUpdate
         finishHandler = onFinish
-
-        #if DEBUG
-        if DemoMode.isActive {
-            guard Self.isAvailable else { return }
-            isListening = true
+        let started = backend.startRecognition { [weak self] text, isFinal, hadError in
+            guard let self, self.isListening, myGeneration == self.generation else { return }
+            if let text {
+                self.transcript = text
+                self.updateHandler?(text)
+            }
+            if hadError {
+                self.finishAfterError()
+            } else if isFinal {
+                self.finishAndDeliver()
+            }
+        }
+        guard started else {
+            stop()
             return
         }
-        #endif
+        isListening = true
+    }
 
-        guard let recognizer = SFSpeechRecognizer(locale: Self.spanishLocale),
-              recognizer.supportsOnDeviceRecognition else {
-            updateHandler = nil
-            finishHandler = nil
-            return
+    /// Espera (como mucho 3 s) a que la app vuelva a estar activa tras el aviso del permiso y la hoja lo vea.
+    private func waitUntilActive(_ canListen: @MainActor () -> Bool) async {
+        for _ in 0..<30 {
+            if UIApplication.shared.applicationState == .active && canListen() { return }
+            try? await Task.sleep(for: .milliseconds(100))
         }
+    }
 
-        let micAllowed = await AVAudioApplication.requestRecordPermission()
-        guard micAllowed else {
-            permissionDenied = true
-            updateHandler = nil
-            finishHandler = nil
-            return
-        }
-        let speechStatus = await Self.requestSpeechAuthorization()
-        guard speechStatus == .authorized else {
-            permissionDenied = true
-            updateHandler = nil
-            finishHandler = nil
-            return
-        }
+    private func announceDenied() {
+        AccessibilityNotification.Announcement(Self.deniedExplanation).post()
+    }
 
-        teardownEngine()
+    /// Ronda 1 (I-1 de la revisión B): qué pasa y cómo arreglarlo, en palabras sencillas.
+    static let deniedExplanation =
+        "No puedo oírte: falta el permiso del micrófono o del reconocimiento de voz. Actívalos en Ajustes del iPhone, "
+        + "en Apps, Onyx. Mientras tanto, puedes escribirme."
+}
+
+/// El sistema de verdad: AVAudioEngine con `SFSpeechRecognizer` en el dispositivo (`requiresOnDeviceRecognition`).
+@MainActor
+final class SystemSpeechBackend: NyxSpeechBackend {
+    private static let spanishLocale = Locale(identifier: "es-ES")
+    private lazy var audioEngine = AVAudioEngine()
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var tapInstalled = false
+    private var sessionActive = false
+
+    var isAvailable: Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: Self.spanishLocale) else { return false }
+        return recognizer.supportsOnDeviceRecognition
+    }
+
+    var microphonePermission: NyxSpeechPermission {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: .granted
+        case .denied: .denied
+        default: .undetermined
+        }
+    }
+
+    var speechPermission: NyxSpeechPermission {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: .granted
+        case .notDetermined: .undetermined
+        default: .denied
+        }
+    }
+
+    func requestMicrophone() async -> Bool {
+        await AVAudioApplication.requestRecordPermission()
+    }
+
+    func requestSpeech() async -> Bool {
+        await Self.requestSpeechAuthorization() == .authorized
+    }
+
+    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: Self.spanishLocale), recognizer.supportsOnDeviceRecognition else {
+            return false
+        }
+        stopRecognition()
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
             try session.setActive(true, options: [.notifyOthersOnDeactivation])
+            sessionActive = true
         } catch {
-            updateHandler = nil
-            finishHandler = nil
-            return
+            stopRecognition()
+            return false
         }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -128,28 +275,16 @@ final class NyxListener {
         do {
             try audioEngine.start()
         } catch {
-            teardownEngine()
-            updateHandler = nil
-            finishHandler = nil
-            return
+            stopRecognition()
+            return false
         }
-
-        isListening = true
-        recognitionTask = Self.startRecognitionTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, hadError in
-            Task { @MainActor [weak self] in
-                guard let self, self.isListening else { return }
-                if let text {
-                    self.transcript = text
-                    self.updateHandler?(text)
-                }
-                if isFinal || hadError {
-                    self.finishAndDeliver()
-                }
-            }
+        recognitionTask = Self.startRecognitionTask(recognizer: recognizer, request: request) { text, isFinal, hadError in
+            Task { @MainActor in onEvent(text, isFinal, hadError) }
         }
+        return true
     }
 
-    private func teardownEngine() {
+    func stopRecognition() {
         if audioEngine.isRunning {
             audioEngine.stop()
         }
@@ -161,10 +296,10 @@ final class NyxListener {
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
-        #if DEBUG
-        if DemoMode.isActive { return }
-        #endif
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            sessionActive = false
+        }
     }
 
     private nonisolated static func installAudioTap(
@@ -195,6 +330,39 @@ final class NyxListener {
         }
     }
 }
+
+#if DEBUG
+/// Solo demo: transcripción simulada. `-MiBancoDemoNyxNoSpeech` la quita, `-MiBancoDemoNyxMicDenied` deniega el
+/// micrófono y `-MiBancoDemoNyxMicPrompt` usa el permiso de micrófono REAL del sistema (su aviso pone la escena en
+/// inactiva, como en el iPhone); el reconocedor nunca toca el audio.
+@MainActor
+final class DemoSpeechBackend: NyxSpeechBackend {
+    var isAvailable: Bool { !DemoMode.nyxSpeechUnavailable }
+
+    var microphonePermission: NyxSpeechPermission {
+        if DemoMode.nyxMicDenied { return .denied }
+        guard DemoMode.nyxMicRealPrompt else { return .granted }
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: return .granted
+        case .denied: return .denied
+        default: return .undetermined
+        }
+    }
+
+    var speechPermission: NyxSpeechPermission { .granted }
+
+    func requestMicrophone() async -> Bool {
+        guard DemoMode.nyxMicRealPrompt else { return !DemoMode.nyxMicDenied }
+        return await AVAudioApplication.requestRecordPermission()
+    }
+
+    func requestSpeech() async -> Bool { true }
+
+    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool { true }
+
+    func stopRecognition() {}
+}
+#endif
 
 /// Caja `Sendable` mínima para reenviar búferes de audio desde el hilo de captura al reconocedor en dispositivo.
 private final class SpeechRequestBox: @unchecked Sendable {

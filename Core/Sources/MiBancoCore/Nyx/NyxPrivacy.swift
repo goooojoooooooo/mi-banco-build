@@ -27,7 +27,7 @@ private func nyxReplace(_ text: String, _ pattern: String, _ template: String) -
 
 /// Cambia «25 oct» o «el 25 de octubre» por «en octubre» (con el nombre entero del mes).
 private func nyxReplaceDayMonth(_ text: String) -> String {
-    let pattern = "\\b(?:el\\s+)?(?:día\\s+)?\\d{1,2}(?:\\s+de)?\\s+(\(nyxMonthPattern))\\b\\.?(?:\\s+de\\s+\\d{4})?"
+    let pattern = "\\b(?:el\\s+)?(?:día\\s+)?\\d{1,2}(?:\\s+de)?\\s+(\(nyxMonthPattern))\\b(?:\\s+de\\s+\\d{4})?"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
     var out = text
     let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -46,7 +46,7 @@ public func nyxWithoutDigits(_ text: String) -> String {
     // 1. Horas: «a las 22:10», «22:10 h».
     out = nyxReplace(out, "\\s*(?:a\\s+las|a\\s+la|sobre\\s+las|desde\\s+las|hasta\\s+las)?\\s*\\b\\d{1,2}:\\d{2}\\b(?:\\s*h\\b)?", "")
     // 2. Día de la semana con su número: «Domingo 22» → «Domingo».
-    out = nyxReplace(out, "\\b(\(nyxWeekdayPattern))\\s+(?:día\\s+)?\\d{1,2}\\b(?:\\s+de\\s+(?:\(nyxMonthPattern))\\b\\.?)?", "$1")
+    out = nyxReplace(out, "\\b(\(nyxWeekdayPattern))\\s+(?:día\\s+)?\\d{1,2}\\b(?:\\s+de\\s+(?:\(nyxMonthPattern))\\b)?", "$1")
     // 3. Día y mes: «25 oct» → «en octubre».
     out = nyxReplaceDayMonth(out)
     // 4. Un día suelto: «el 22», «el día 22», «día 22» → «ese día».

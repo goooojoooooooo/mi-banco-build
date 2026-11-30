@@ -56,18 +56,20 @@ struct BriefingLineView: View {
     }
 
     /// Texto pintado en modo privado: conserva «•••» y oculta cualquier importe o porcentaje incrustado en texto libre.
+    /// Ronda 1 (I-2): en Nyx, con el ojo cerrado, tampoco quedan horas, días ni recuentos (`nyxWithoutDigits`).
     static func maskedVisualText(for parts: [BriefingPart]) -> String {
-        render(parts, .masked).replacingOccurrences(
+        nyxWithoutDigits(render(parts, .masked).replacingOccurrences(
             of: "[+\\-\u{2212}]?[0-9][0-9.,]*[ \u{00A0}\u{202F}]*(?:€|%)",
             with: "•••",
             options: .regularExpression
-        )
+        ))
     }
 
-    /// Etiqueta hablada para VoiceOver: en privado sustituye importes, porcentajes y «•••» por «importe oculto» (U36).
+    /// Etiqueta hablada para VoiceOver: en privado sustituye importes, porcentajes y «•••» por «importe oculto» (U36),
+    /// y no dice horas, días ni recuentos (ronda 1, I-2).
     static func accessibleText(for parts: [BriefingPart], hidden: Bool) -> String {
         guard hidden else { return render(parts, .plain) }
-        return privateSpokenText(render(parts, .masked))
+        return privateSpokenText(maskedVisualText(for: parts))
     }
 
     static func attributed(parts: [BriefingPart], overrideFirstAmount: Int?, baseColor: Color) -> AttributedString {

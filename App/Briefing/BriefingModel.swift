@@ -28,11 +28,9 @@ final class BriefingModel {
     private(set) var assistantPreferences: AssistantPreferences
 
     private let preferencesStore: AssistantPreferencesStore
-    private let nyxMemoryStore: NyxMemoryStore
     private let writer: any BriefingWriter
     private var prefetchedChoice: (situation: OpeningSituation, choice: Int)?
     private var prefetchedFocusChoice: (ids: [String], choice: Int)?
-    private var prefetchTask: Task<Void, Never>?
     private var isSheetVisible = false
     private var askGeneration = 0
     #if DEBUG
@@ -40,10 +38,8 @@ final class BriefingModel {
     #endif
 
     init(preferencesStore: AssistantPreferencesStore = SharedStore.makeAssistantPreferencesStore(),
-         nyxMemoryStore: NyxMemoryStore = SharedStore.makeNyxMemoryStore(),
          writer: any BriefingWriter = makeDefaultBriefingWriter()) {
         self.preferencesStore = preferencesStore
-        self.nyxMemoryStore = nyxMemoryStore
         self.writer = writer
         #if DEBUG
         if DemoMode.isActive {
@@ -111,6 +107,9 @@ final class BriefingModel {
         markShown(BriefingRecord(shownAt: now, since: now))
     }
 
+    /// La hoja de Nyx está a la vista (el micrófono lo pregunta tras cada espera, ronda 1 C-1).
+    var sheetIsVisible: Bool { isSheetVisible }
+
     func setSheetVisible(_ visible: Bool) {
         isSheetVisible = visible
         if !visible {
@@ -136,45 +135,108 @@ final class BriefingModel {
         assistantPreferences = preferencesStore.loadRecovering()
     }
 
-    /// Precalienta la elección de frase de apertura en el modelo del dispositivo al pasar a `.active` (antes de mostrar
-    /// la hoja). Nunca enseña nada por adelantado ni cambia la frase mientras la hoja está visible (J21, tarea 10).
+    /// Ronda 1 (I-5): lo pesado de abrir Nyx (resumen, observaciones, foco, tarjetas y fichas), calculado una vez fuera
+    /// del hilo principal y reutilizado mientras no cambien el libro, la memoria ni la hora (al minuto).
+    private struct OpenKey: Equatable, Sendable {
+        let state: LedgerState
+        let portfolio: Portfolio?
+        let book: AccountBook
+        let since: Date
+        let isFirst: Bool
+        let minute: Int
+        let memory: NyxMemory
+        let preferences: AssistantPreferences
+    }
+
+    private struct OpenValue: Sendable {
+        let computation: NyxOpenComputation
+        let cards: [InterestCard]
+        let chips: [AssistantChip]
+    }
+
+    private var openCache: [(key: OpenKey, value: OpenValue)] = []
+    private var prepareGeneration = 0
+    private var prepareTask: Task<Void, Never>?
+    private var warmTask: Task<Void, Never>?
+
+    private static func minuteKey(_ now: Date) -> Int { Int(now.timeIntervalSinceReferenceDate / 60) }
+
+    private func cachedOpen(_ key: OpenKey) -> OpenValue? {
+        openCache.first { $0.key == key }?.value
+    }
+
+    private func storeOpen(_ key: OpenKey, _ value: OpenValue) {
+        openCache.removeAll { $0.key == key }
+        openCache.insert((key, value), at: 0)
+        if openCache.count > 2 { openCache.removeLast(openCache.count - 2) }
+    }
+
+    /// La cuenta de abrir Nyx, fuera del actor principal (misma cuenta que `nyxOpenComputation`, más tarjetas y fichas).
+    private static func computeOpen(_ key: OpenKey, record: BriefingRecord, now: Date) async -> OpenValue {
+        let calendar = DateText.madridCalendar
+        return await Task.detached(priority: .userInitiated) {
+            let computation = nyxOpenComputation(
+                state: key.state, portfolio: key.portfolio, book: key.book, record: record, isFirst: key.isFirst,
+                memory: key.memory, now: now, calendar: calendar
+            )
+            let cards = interestCards(state: key.state, portfolio: key.portfolio, book: key.book, now: now,
+                                      calendar: calendar, preferences: key.preferences)
+            let chips = suggestedAssistantChips(state: key.state, portfolio: key.portfolio, now: now, calendar: calendar)
+            return OpenValue(computation: computation, cards: cards, chips: chips)
+        }.value
+    }
+
+    private func openKey(state: LedgerState, portfolio: Portfolio?, book: AccountBook, record: BriefingRecord,
+                         isFirst: Bool, now: Date) -> OpenKey {
+        OpenKey(state: state, portfolio: portfolio, book: book, since: record.since, isFirst: isFirst,
+                minute: Self.minuteKey(now), memory: NyxState.shared.memory, preferences: assistantPreferences)
+    }
+
+    /// Precalienta (fuera del hilo principal) la cuenta de abrir Nyx con lo que hay ahora, y la elección de frase de
+    /// apertura y de foco en el modelo del dispositivo si hoy toca resumen (J21, tarea 10). Nunca enseña nada por
+    /// adelantado ni cambia la frase mientras la hoja está visible. Ronda 1 (I-5): el hilo principal no calcula nada.
     func prefetchOpeningIfNeeded(state: LedgerState, portfolio: Portfolio?, book: AccountBook,
                                  privateMode: Bool, now: Date = Date()) {
         #if DEBUG
         if DemoMode.isActive { return }
         #endif
-        guard !privateMode, !isSheetVisible, let due = dueRecord(now: now) else { return }
-        let cal = DateText.madridCalendar
-        let computed = briefingInput(
-            state: state, portfolio: portfolio, book: book, record: due,
-            isFirst: record == nil, now: now, calendar: cal
-        )
-        let candidateBriefing = makeNyxBriefing(computed, calendar: cal)
-        let memory = nyxMemoryStore.loadRecovering()
-        let currentObs = nyxMoneyObservations(
-            state: state, book: book,
-            newMovementIDs: nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now),
-            moment: .open, now: now, calendar: cal
-        )
-        let focusCandidates = nyxFocusCandidates(
-            current: currentObs, memory: memory, briefing: candidateBriefing,
-            input: computed, now: now, calendar: cal
-        )
-        let candidateIDs = focusCandidates.map(\.id)
-        let needOpening = prefetchedChoice?.situation != candidateBriefing.situation
-        let needFocus = focusCandidates.count >= 2 && prefetchedFocusChoice?.ids != candidateIDs
-        if !needOpening && !needFocus { return }
-
-        prefetchTask?.cancel()
-        let situation = candidateBriefing.situation
+        guard !isSheetVisible else { return }
+        let due = dueRecord(now: now)
+        let manual = manualRecord(now: now)
+        let isFirst = record == nil
+        let records = [due, manual].compactMap { $0 }
+        let keyed = records.map { (openKey(state: state, portfolio: portfolio, book: book, record: $0, isFirst: isFirst,
+                                           now: now), $0) }
         let currentWriter = writer
-        prefetchTask = Task { [weak self] in
+        warmTask?.cancel()
+        warmTask = Task { [weak self] in
+            var dueValue: OpenValue?
+            for (key, rec) in keyed {
+                guard let self, !Task.isCancelled else { return }
+                let value: OpenValue
+                if let cached = self.cachedOpen(key) {
+                    value = cached
+                } else {
+                    value = await Self.computeOpen(key, record: rec, now: now)
+                    guard !Task.isCancelled else { return }
+                    self.storeOpen(key, value)
+                }
+                if let due, rec == due { dueValue = value }
+            }
+            guard let self, !privateMode, let dueValue else { return }
+            let candidateBriefing = dueValue.computation.briefing
+            let focusCandidates = dueValue.computation.focusCandidates
+            let candidateIDs = focusCandidates.map(\.id)
+            let needOpening = self.prefetchedChoice?.situation != candidateBriefing.situation
+            let needFocus = focusCandidates.count >= 2 && self.prefetchedFocusChoice?.ids != candidateIDs
+            if !needOpening && !needFocus { return }
+            let situation = candidateBriefing.situation
             if needOpening, let chosen = await currentWriter.openingChoice(for: candidateBriefing) {
-                guard !Task.isCancelled, let self, !self.isSheetVisible else { return }
+                guard !Task.isCancelled, !self.isSheetVisible else { return }
                 self.prefetchedChoice = (situation, chosen)
             }
             if needFocus, let focusChosen = await currentWriter.focusChoice(for: focusCandidates) {
-                guard !Task.isCancelled, let self, !self.isSheetVisible else { return }
+                guard !Task.isCancelled, !self.isSheetVisible else { return }
                 self.prefetchedFocusChoice = (candidateIDs, focusChosen)
             }
         }
@@ -182,148 +244,157 @@ final class BriefingModel {
 
     /// Prepara el resumen, las tarjetas de «Te puede interesar» y las fichas de «Pregúntame».
     /// Llamar antes de `markShown` para conservar correctamente `isFirst` en el primer resumen.
+    /// Ronda 1 (I-5): si la cuenta ya está hecha para este libro, se enseña al instante; si no, se hace fuera del hilo
+    /// principal y la hoja la recibe al llegar (como un resumen que llega tarde: la entrada empieza entonces).
     func prepare(record activeRecord: BriefingRecord, isFirst: Bool, state: LedgerState,
                  portfolio: Portfolio?, book: AccountBook, privateMode: Bool, now: Date = Date()) {
+        prepareGeneration += 1
+        prepareTask?.cancel()
+        prepareTask = nil
+        #if DEBUG
+        if DemoMode.isActive {
+            prepareDemo(record: activeRecord, isFirst: isFirst, state: state, portfolio: portfolio, book: book,
+                        privateMode: privateMode, now: now)
+            return
+        }
+        #endif
+        resetForNewSheet()
+        let key = openKey(state: state, portfolio: portfolio, book: book, record: activeRecord, isFirst: isFirst, now: now)
+        if let cached = cachedOpen(key) {
+            finishPrepare(cached, memory: key.memory, privateMode: privateMode)
+            return
+        }
+        input = nil
+        dailyUpdate = nil
+        briefing = nil
+        openingText = ""
+        let generation = prepareGeneration
+        prepareTask = Task { [weak self] in
+            let value = await Self.computeOpen(key, record: activeRecord, now: now)
+            guard let self, !Task.isCancelled, generation == self.prepareGeneration else { return }
+            self.storeOpen(key, value)
+            self.finishPrepare(value, memory: key.memory, privateMode: privateMode)
+        }
+    }
+
+    private func resetForNewSheet() {
+        conversation.reset()
+        lastReply = nil
+        lastAnswer = nil
+        lastQuestion = ""
+        isAnswering = false
+    }
+
+    /// Lo poco que queda en el hilo principal: elegir frase y foco y montar la puesta al día con lo ya calculado.
+    private func finishPrepare(_ value: OpenValue, memory: NyxMemory, privateMode: Bool) {
+        let computation = value.computation
+        let focusCandidates = computation.focusCandidates
+        let candidateCount = openingCandidateCount(for: computation.briefing.situation)
+        let validModelChoice: Int?
+        if !privateMode, let pre = prefetchedChoice, pre.situation == computation.briefing.situation,
+           candidateCount > 0, (1...candidateCount).contains(pre.choice) {
+            validModelChoice = pre.choice
+        } else {
+            validModelChoice = nil
+        }
+        let candidateIDs = focusCandidates.map(\.id)
+        let validFocusChoice: Int?
+        if !privateMode, let preFocus = prefetchedFocusChoice, preFocus.ids == candidateIDs,
+           (1...max(1, focusCandidates.count)).contains(preFocus.choice) {
+            validFocusChoice = preFocus.choice
+        } else {
+            validFocusChoice = nil
+        }
+        let newIDsBeforeOpen = Set(memory.entries.filter { $0.status == .new }.map(\.id))
+        let builtUpdate = nyxDailyUpdate(
+            input: computation.input, briefing: computation.briefing, candidates: focusCandidates,
+            focusChoice: validFocusChoice, openingChoice: validModelChoice,
+            seenSinceLastLook: newIDsBeforeOpen.count, privateMode: privateMode, calendar: DateText.madridCalendar
+        )
+        var shown = memory
+        if !newIDsBeforeOpen.isEmpty {
+            let seenAt = computation.input.now
+            shown.markSeen(newIDsBeforeOpen, now: seenAt)
+            // Ronda 1 (I-3): solo lo enseñado, por la única vía de escritura y fuera del hilo principal.
+            Task { await NyxEngine.shared.updateMemory { $0.markSeen(newIDsBeforeOpen, now: seenAt) } }
+        }
+        input = computation.input
+        dailyUpdate = builtUpdate
+        briefing = builtUpdate.briefing
+        openingText = builtUpdate.opening
+        initialNewEntryIDs = newIDsBeforeOpen
+        seenSinceLastLookCount = newIDsBeforeOpen.count
+        nyxEntries = shown.entries
+        prefetchedChoice = nil
+        prefetchedFocusChoice = nil
+        warmTask?.cancel()
+        warmTask = nil
+        cards = value.cards
+        chips = value.chips
+    }
+
+    #if DEBUG
+    /// Solo demo: la preparación de siempre, en el hilo principal (escenarios y resúmenes de prueba).
+    private func prepareDemo(record activeRecord: BriefingRecord, isFirst: Bool, state: LedgerState,
+                             portfolio: Portfolio?, book: AccountBook, privateMode: Bool, now: Date) {
         let cal = DateText.madridCalendar
         let computedInput: BriefingInput
-        #if DEBUG
-        if DemoMode.isActive, let mode = DemoMode.briefingMode {
-            computedInput = DemoMode.briefingInput(
-                mode: mode,
-                shortfall: DemoMode.briefingShortfall,
-                state: state,
-                now: now
-            )
+        if let mode = DemoMode.briefingMode {
+            computedInput = DemoMode.briefingInput(mode: mode, shortfall: DemoMode.briefingShortfall, state: state, now: now)
         } else {
             computedInput = briefingInput(
                 state: state, portfolio: portfolio, book: book, record: activeRecord,
                 isFirst: isFirst, now: now, calendar: cal
             )
         }
-        #else
-        computedInput = briefingInput(
-            state: state, portfolio: portfolio, book: book, record: activeRecord,
-            isFirst: isFirst, now: now, calendar: cal
-        )
-        #endif
-
         let nyxNow = computedInput.now
         var memory = loadCurrentNyxMemory(state: state, now: nyxNow, calendar: cal)
-        let focusCandidates: [NyxObservation]
-        #if DEBUG
-        if DemoMode.isActive {
-            switch DemoMode.nyxScenario {
-            case .dailyFocus:
-                focusCandidates = [DemoMode.nyxDemoShortfallObservation(now: nyxNow, calendar: cal)]
-            case .seenList:
-                let baseBriefing = makeNyxBriefing(computedInput, calendar: cal)
-                focusCandidates = nyxFocusCandidates(
-                    current: [], memory: memory, briefing: baseBriefing,
-                    input: computedInput, now: nyxNow, calendar: cal
-                )
-            case .shortfall, .shortfallBg, .banner:
-                let baseBriefing = makeNyxBriefing(computedInput, calendar: cal)
-                focusCandidates = nyxFocusCandidates(
-                    current: [], memory: memory, briefing: baseBriefing,
-                    input: computedInput, now: nyxNow, calendar: cal
-                )
-            case nil:
-                focusCandidates = []
-            }
-        } else {
-            let baseBriefing = makeNyxBriefing(computedInput, calendar: cal)
-            let currentObs = nyxMoneyObservations(
-                state: state, book: book,
-                newMovementIDs: nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now),
-                moment: .open, now: now, calendar: cal
-            ) + nyxLearningObservations(
-                memory: memory, alertSettings: state.alertSettings,
-                mutedMerchants: state.mutedMerchants, now: now, calendar: cal
-            )
-            focusCandidates = nyxFocusCandidates(
-                current: currentObs, memory: memory, briefing: baseBriefing,
-                input: computedInput, now: now, calendar: cal
-            )
-        }
-        #else
         let baseBriefing = makeNyxBriefing(computedInput, calendar: cal)
-        let currentObs = nyxMoneyObservations(
-            state: state, book: book,
-            newMovementIDs: nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now),
-            moment: .open, now: now, calendar: cal
-        ) + nyxLearningObservations(
-            memory: memory, alertSettings: state.alertSettings,
-            mutedMerchants: state.mutedMerchants, now: now, calendar: cal
-        )
-        focusCandidates = nyxFocusCandidates(
-            current: currentObs, memory: memory, briefing: baseBriefing,
-            input: computedInput, now: now, calendar: cal
-        )
-        #endif
-
-        let preliminaryBriefing = makeNyxBriefing(computedInput, calendar: cal)
-        let candidateCount = openingCandidateCount(for: preliminaryBriefing.situation)
-        let validModelChoice: Int?
-        if !privateMode, let pre = prefetchedChoice,
-           pre.situation == preliminaryBriefing.situation,
-           candidateCount > 0, (1...candidateCount).contains(pre.choice) {
-            validModelChoice = pre.choice
-        } else {
-            validModelChoice = nil
+        let focusCandidates: [NyxObservation]
+        switch DemoMode.nyxScenario {
+        case .dailyFocus:
+            focusCandidates = [DemoMode.nyxDemoShortfallObservation(now: nyxNow, calendar: cal)]
+        case .seenList, .shortfall, .shortfallBg, .banner:
+            focusCandidates = nyxFocusCandidates(
+                current: [], memory: memory, briefing: baseBriefing,
+                input: computedInput, now: nyxNow, calendar: cal
+            )
+        case nil:
+            focusCandidates = []
         }
-
-        let candidateIDs = focusCandidates.map(\.id)
-        let validFocusChoice: Int?
-        if !privateMode, let preFocus = prefetchedFocusChoice,
-           preFocus.ids == candidateIDs,
-           (1...max(1, focusCandidates.count)).contains(preFocus.choice) {
-            validFocusChoice = preFocus.choice
-        } else {
-            validFocusChoice = nil
-        }
-
         let newIDsBeforeOpen = Set(memory.entries.filter { $0.status == .new }.map(\.id))
-        let newCountBeforeOpen = newIDsBeforeOpen.count
-
         let builtUpdate = nyxDailyUpdate(
-            input: computedInput,
-            candidates: focusCandidates,
-            focusChoice: validFocusChoice,
-            openingChoice: validModelChoice,
-            seenSinceLastLook: newCountBeforeOpen,
-            privateMode: privateMode,
-            calendar: cal
+            input: computedInput, briefing: baseBriefing, candidates: focusCandidates, focusChoice: nil,
+            openingChoice: nil, seenSinceLastLook: newIDsBeforeOpen.count, privateMode: privateMode, calendar: cal
         )
-
-        if newCountBeforeOpen > 0 {
-            memory.markAllSeen(now: nyxNow)
-            persistNyxMemory(memory)
+        if !newIDsBeforeOpen.isEmpty {
+            memory.markSeen(newIDsBeforeOpen, now: nyxNow)
+            if DemoMode.persistsNyxMemory {
+                Task { await NyxEngine.shared.updateMemory { $0.markSeen(newIDsBeforeOpen, now: nyxNow) } }
+            } else {
+                demoNyxMemory = memory
+                NyxState.shared.updateMemory(memory)
+            }
         }
-
-        self.input = computedInput
-        self.dailyUpdate = builtUpdate
-        self.briefing = builtUpdate.briefing
-        self.openingText = builtUpdate.opening
-        self.initialNewEntryIDs = newIDsBeforeOpen
-        self.seenSinceLastLookCount = newCountBeforeOpen
-        self.nyxEntries = memory.entries
-        self.prefetchedChoice = nil
-        self.prefetchedFocusChoice = nil
-        self.prefetchTask?.cancel()
-        self.prefetchTask = nil
-        self.conversation.reset()
-        self.lastReply = nil
-        self.lastAnswer = nil
-        self.lastQuestion = ""
-        self.isAnswering = false
-        self.cards = interestCards(
-            state: state, portfolio: portfolio, book: book, now: now, calendar: cal,
-            preferences: assistantPreferences
+        resetForNewSheet()
+        input = computedInput
+        dailyUpdate = builtUpdate
+        briefing = builtUpdate.briefing
+        openingText = builtUpdate.opening
+        initialNewEntryIDs = newIDsBeforeOpen
+        seenSinceLastLookCount = newIDsBeforeOpen.count
+        nyxEntries = memory.entries
+        prefetchedChoice = nil
+        prefetchedFocusChoice = nil
+        cards = interestCards(
+            state: state, portfolio: portfolio, book: book, now: now, calendar: cal, preferences: assistantPreferences
         )
-        self.chips = suggestedAssistantChips(state: state, portfolio: portfolio, now: now, calendar: cal)
+        chips = suggestedAssistantChips(state: state, portfolio: portfolio, now: now, calendar: cal)
     }
+    #endif
 
     /// Cambia el estado de una entrada de «Lo que he visto» (`dismissed`, `done`, `seen` al deshacer) y lo guarda.
+    /// Ronda 1 (I-3): la lista cambia al instante y la escritura va por la única vía del motor, fuera del hilo principal.
     func markNyxEntry(_ id: String, status: NyxEntryStatus, now: Date = AppClock.now) {
         #if DEBUG
         if DemoMode.isActive && !DemoMode.persistsNyxMemory {
@@ -335,50 +406,38 @@ final class BriefingModel {
             return
         }
         #endif
-        let store = activeNyxMemoryStore()
-        if let updated = try? store.update({ memory -> NyxMemory in
-            memory.mark(id, status, now: now)
-            return memory
-        }) {
-            nyxEntries = updated.entries
-            NyxState.shared.updateMemory(updated)
-        } else {
-            var fallback = store.loadRecovering()
-            fallback.mark(id, status, now: now)
-            nyxEntries = fallback.entries
-            NyxState.shared.updateMemory(fallback)
+        var local = NyxState.shared.memory
+        if !local.entries.contains(where: { $0.id == id }) {
+            local = NyxMemory()
+            local.entries = nyxEntries
+        }
+        local.mark(id, status, now: now)
+        nyxEntries = local.entries
+        Task { [weak self] in
+            guard let saved = await NyxEngine.shared.updateMemory({ $0.mark(id, status, now: now) }) else { return }
+            self?.nyxEntries = saved.entries
         }
     }
 
-    /// Borra por completo la memoria de Nyx («Olvidar lo que he aprendido»).
-    func forgetNyxMemory() {
+    /// Borra por completo la memoria de Nyx («Olvidar lo que he aprendido»). Ronda 1 (m-6): si no se pudo borrar, lo
+    /// dice (false) y la lista no se vacía a escondidas; una pasada del motor en vuelo no vuelve a escribir la vieja.
+    @discardableResult
+    func forgetNyxMemory() async -> Bool {
         #if DEBUG
         if DemoMode.isActive {
             demoNyxMemory = NyxMemory()
-            if DemoMode.persistsNyxMemory {
-                try? NyxMemoryStore(directory: DemoMode.nyxDemoDirectory).delete()
-            }
-            nyxEntries = []
-            initialNewEntryIDs = []
-            seenSinceLastLookCount = 0
-            NyxState.shared.updateMemory(NyxMemory())
-            return
         }
         #endif
-        try? nyxMemoryStore.delete()
+        do {
+            try await NyxEngine.shared.forgetMemory()
+        } catch {
+            return false
+        }
+        openCache.removeAll()
         nyxEntries = []
         initialNewEntryIDs = []
         seenSinceLastLookCount = 0
-        NyxState.shared.updateMemory(NyxMemory())
-    }
-
-    private func activeNyxMemoryStore() -> NyxMemoryStore {
-        #if DEBUG
-        if DemoMode.isActive && DemoMode.persistsNyxMemory {
-            return NyxMemoryStore(directory: DemoMode.nyxDemoDirectory)
-        }
-        #endif
-        return nyxMemoryStore
+        return true
     }
 
     private func loadCurrentNyxMemory(state: LedgerState, now: Date, calendar: Calendar) -> NyxMemory {
@@ -386,7 +445,7 @@ final class BriefingModel {
         if DemoMode.isActive {
             if let existing = demoNyxMemory { return existing }
             if DemoMode.persistsNyxMemory {
-                return NyxMemoryStore(directory: DemoMode.nyxDemoDirectory).loadRecovering()
+                return NyxState.shared.memory
             }
             switch DemoMode.nyxScenario {
             case .seenList:
@@ -401,19 +460,8 @@ final class BriefingModel {
             }
         }
         #endif
-        return nyxMemoryStore.loadRecovering()
-    }
-
-    private func persistNyxMemory(_ memory: NyxMemory) {
-        #if DEBUG
-        if DemoMode.isActive && !DemoMode.persistsNyxMemory {
-            demoNyxMemory = memory
-            NyxState.shared.updateMemory(memory)
-            return
-        }
-        #endif
-        try? activeNyxMemoryStore().save(memory)
-        NyxState.shared.updateMemory(memory)
+        // Ronda 1 (I-5): la memoria viva que mantiene el motor; nada de leer el fichero en el hilo principal.
+        return NyxState.shared.memory
     }
 
     /// Responde a una pregunta con hechos calculados por Core (`nyxAnswer`), recordando la última intención solo en

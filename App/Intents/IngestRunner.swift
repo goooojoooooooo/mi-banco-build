@@ -56,8 +56,8 @@ enum IngestRunner {
             }
             // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.
             let instantAlerts = immediateAlerts(afterStoring: m, in: snap.state, now: now, calendar: calendar, notSpending: transfers)
-            await InsightNotifier.post(instantAlerts)
-            _ = await NyxEngine.shared.run(.notice(movementID: m.id, instantInsightIDs: instantAlerts.map(\.id)))
+            let publishedInsights = await InsightNotifier.post(instantAlerts)
+            _ = await NyxEngine.shared.run(.notice(movementID: m.id, instantInsightIDs: publishedInsights))
             await AlertScheduler.reschedule(for: snap.state, now: now, calendar: calendar)
         case .unread:
             await AlertPoster.postUnread(bank: bank)

@@ -504,6 +504,12 @@ final class LedgerModel {
         guard DemoMode.racesArrival, demoStore != nil else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2_600))
+            // La consulta escribe el almacén (su hora de consulta): lo que lee la relectura es distinto de lo que se ve.
+            if let self, let data = self.demoStore, var synced = try? JSONDecoder().decode(LedgerState.self, from: data) {
+                synced.links[.rev]?.lastAttemptAt = self.clock
+                synced.links[.rev]?.lastSuccessAt = self.clock
+                self.demoStore = try? JSONEncoder().encode(synced)
+            }
             NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
             try? await Task.sleep(for: .milliseconds(50))
             guard let self else { return }

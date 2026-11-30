@@ -8,7 +8,7 @@ final class NyxAskUITests: XCTestCase {
         continueAfterFailure = false
         addUIInterruptionMonitor(withDescription: "Alerta del sistema") { alert in
             for name in ["Permitir", "Allow", "OK", "Aceptar", "Not Now", "Ahora no"] {
-                let b = alert.buttons[name]
+                let b = alert.buttons.matching(identifier: name).firstMatch
                 if b.exists { b.tap(); return true }
             }
             return false
@@ -187,7 +187,7 @@ final class NyxAskUITests: XCTestCase {
         XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró con el aviso del permiso delante")
         var tapped = false
         for name in ["Permitir", "Allow", "OK", "Aceptar"] {
-            let b = alert.buttons[name]
+            let b = alert.buttons.matching(identifier: name).firstMatch
             if b.exists { b.tap(); tapped = true; break }
         }
         if !tapped { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }

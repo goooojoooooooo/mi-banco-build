@@ -94,12 +94,14 @@ private func moved(_ l: Ledger, now: Date) -> Int? {
     }
 
     @Test func answerSurvivesWhenTheBookedRowArrivesInALaterSync() {
+        // Ronda 3 (regla del controlador): por la lista de espera el emparejamiento es solo por importe, así que «Sí, ya
+        // estaba» llega como DUDA: se vuelve a preguntar, nunca se decide en silencio.
         var l = ledger()
         reconcile(&l, [pending()], now: nov(10, 10, 40))
         l.answerSavingsTransfer(id: l.savingsTransfersToConfirm(now: nov(10, 20))[0].id, alreadyIncluded: true)
         reconcile(&l, [], now: nov(10, 14))
         reconcile(&l, [booked(.bookingDay(nov(12)))], now: nov(12, 9))
-        #expect(l.savingsTransfersToConfirm(now: nov(12, 20)).isEmpty)
+        #expect(l.savingsTransfersToConfirm(now: nov(12, 20)).map(\.bankRef) == ["b1"])
         #expect(moved(l, now: nov(12, 20)) == 0)
     }
 

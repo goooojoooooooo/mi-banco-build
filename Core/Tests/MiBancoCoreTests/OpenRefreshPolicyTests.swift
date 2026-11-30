@@ -92,9 +92,33 @@ private func decide(
     }
 
     @Test func automaticNeverTakesTheFourthSlot() {
-        let l = link([(nov(20, 8), .firstOpen), (nov(20, 12), .open), (nov(20, 14), .manual)])
-        #expect(decide(l, .appOpen, nov(20, 18)) == .skip(.budgetUsed(nextAt: nov(21, 8))))
+        let l = link([(nov(20, 8), .firstOpen), (nov(20, 12), .open), (nov(20, 16), .open)])
+        #expect(decide(l, .appOpen, nov(20, 20, 5)) == .skip(.budgetUsed(nextAt: nov(21, 8))))
         #expect(decide(l, .background, nov(21, 7, 30)) == .skip(.budgetUsed(nextAt: nov(21, 8))))
+        #expect(fetches(decide(l, .manual, nov(20, 20, 5))))
+    }
+
+    // Ronda 2 (O1): lo de a mano no deja sin consultas a lo automático; solo cuenta para el tope de 4.
+    @Test func manualPressesDoNotStarveTheAutomaticOnes() {
+        let three = link([(nov(20, 9), .manual), (nov(20, 10), .manual), (nov(20, 11), .manual)])
+        #expect(fetches(decide(three, .appOpen, nov(20, 16))))
+        #expect(SyncPolicy.quotaKind(three, trigger: .appOpen, now: nov(20, 16), localCalendar: madrid) == .firstOpen)
+        let four = three.recordingAttempt(at: nov(20, 16), kind: .firstOpen).recordingSuccess(at: nov(20, 16))
+        #expect(decide(four, .appOpen, nov(20, 20, 30)) == .skip(.budgetUsed(nextAt: nov(21, 9))))
+        #expect(decide(four, .manual, nov(20, 20, 30)) == .skip(.budgetUsed(nextAt: nov(21, 9))))
+        // Dos a mano y una apertura: la siguiente apertura (4 h después) aún cabe.
+        let mixed = link([(nov(20, 8), .firstOpen), (nov(20, 9), .manual), (nov(20, 10), .manual)])
+        #expect(fetches(decide(mixed, .appOpen, nov(20, 14))))
+    }
+
+    // Ronda 2 (O2): «tras conectar» no tiene tope (solo pasa cuando el dueño conecta), pero se anota como a mano.
+    @Test func afterConnectIsUncappedButRecordedAsManual() {
+        let full = link([(nov(20, 8), .firstOpen), (nov(20, 12), .open), (nov(20, 16), .open), (nov(20, 17), .manual)])
+        #expect(fetches(decide(full, .afterConnect, nov(20, 18))))
+        #expect(SyncPolicy.quotaKind(full, trigger: .afterConnect, now: nov(20, 18), localCalendar: madrid) == .manual)
+        let connected = link([(nov(20, 8), .manual)])
+        #expect(connected.quotaWindow(now: nov(20, 9)).map(\.kind) == [.manual])
+        #expect(fetches(decide(connected, .appOpen, nov(20, 9))))  // la primera apertura del día sigue libre
     }
 
     @Test func theComplaintCase() {
@@ -313,7 +337,7 @@ private func decide(
             let decision = decide(l, trigger, t)
             let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
             // La primera apertura del día consulta siempre que haya hueco automático.
-            if trigger == .appOpen, kind == .firstOpen, window.count < 3,
+            if trigger == .appOpen, kind == .firstOpen, window.count < 4, window.filter({ $0.1 != .manual }).count < 3,
                t.timeIntervalSince(window.map(\.0).max() ?? .distantPast) >= 120 {
                 #expect(fetches(decision), "la primera apertura de \(t) debía consultar")
             }
@@ -452,9 +476,15 @@ private func decide(
     }
 
     @Test func limitedWithTheFourUsed() {
+        let l = link([(nov(20, 9), .manual), (nov(20, 10), .firstOpen), (nov(20, 14), .open), (nov(20, 18, 30), .open)])
+        #expect(note(l, .dailyQuota, nov(20, 19))
+            == "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano a partir de mañana a las 09:00; al abrir la app, a partir de mañana a las 10:00.")
+    }
+
+    @Test func limitedWithTheFourUsedAndBothFreeAtOnce() {
         let l = link([(nov(20, 8), .firstOpen), (nov(20, 12), .open), (nov(20, 16), .open), (nov(20, 17), .manual)])
         #expect(note(l, .dailyQuota, nov(20, 18))
-            == "Este banco solo deja 4 consultas al día y ya se han hecho las 4. Podrás actualizar a mano a partir de mañana a las 08:00; al abrir la app, a partir de mañana a las 12:00.")
+            == "Este banco solo deja 4 consultas al día y ya se han hecho las 4. La próxima, a partir de mañana a las 08:00, al abrir la app o a mano.")
     }
 
     @Test func nothingWhenWaitingUnknownNotConnectedOrToRenew() {
@@ -484,5 +514,123 @@ private func decide(
                 #expect(!s.localizedCaseInsensitiveContains(word), "«\(s)» lleva «\(word)»")
             }
         }
+    }
+}
+
+// MARK: - Ronda 2 (N1): una consulta solo se olvida si nunca salió del iPhone
+
+private actor ScriptedTransport: HTTPTransport {
+    private var script: [Result<HTTPResponse, URLError>]
+    init(_ script: [Result<HTTPResponse, URLError>]) { self.script = script }
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        guard !script.isEmpty else { return HTTPResponse(status: 200, body: Data()) }
+        return try script.removeFirst().get()
+    }
+}
+
+@Suite struct QueryReachTests {
+    private let request = HTTPRequest(method: "GET", url: URL(string: "https://example.invalid/x")!)
+    private let ok = HTTPResponse(status: 200, body: Data())
+
+    @Test func errorsThatNeverLeaveTheIPhone() {
+        for code in [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                     .internationalRoamingOff, .dataNotAllowed] {
+            #expect(errorNeverLeftDevice(URLError(code)), "\(code) no sale del iPhone")
+        }
+        // En la duda, cuenta: puede haber llegado.
+        for code in [URLError.Code.timedOut, .networkConnectionLost, .secureConnectionFailed, .badServerResponse,
+                     .cancelled, .unknown] {
+            #expect(!errorNeverLeftDevice(URLError(code)), "\(code) puede haber llegado")
+        }
+        #expect(!errorNeverLeftDevice(BankingClientError.offline))
+        #expect(!errorNeverLeftDevice(CancellationError()))
+    }
+
+    private func run(_ script: [Result<HTTPResponse, URLError>], requests: Int) async -> Bool {
+        let recorder = ReachRecorder(ScriptedTransport(script))
+        for _ in 0..<requests {
+            do { _ = try await recorder.send(request) } catch { break }
+        }
+        return await recorder.mayHaveReachedBank
+    }
+
+    @Test func balancesAnsweredThenTransactionsTimeOutCounts() async {
+        #expect(await run([.success(ok), .failure(URLError(.timedOut))], requests: 2))
+    }
+
+    @Test func balancesAnsweredThenNoNetworkStillCounts() async {
+        #expect(await run([.success(ok), .failure(URLError(.notConnectedToInternet))], requests: 2))
+    }
+
+    @Test func aTimeoutOnTheFirstRequestCounts() async {
+        #expect(await run([.failure(URLError(.timedOut))], requests: 2))
+    }
+
+    @Test func connectionLostCounts() async {
+        #expect(await run([.failure(URLError(.networkConnectionLost))], requests: 2))
+    }
+
+    @Test func noNetworkOnTheFirstRequestDoesNotCount() async {
+        #expect(!(await run([.failure(URLError(.notConnectedToInternet))], requests: 2)))
+        #expect(!(await run([.failure(URLError(.cannotFindHost))], requests: 2)))
+    }
+
+    @Test func anHTTPErrorAnswerCounts() async {
+        #expect(await run([.success(HTTPResponse(status: 503, body: Data()))], requests: 1))
+    }
+
+    @Test func nothingSentYetDoesNotCount() async {
+        #expect(!(await run([], requests: 0)))
+    }
+
+    @Test func aWeekWithFlakyNetworkNeverPassesFourForTheBank() {
+        var rng: UInt64 = 2026
+        func roll(_ n: UInt64) -> UInt64 {
+            rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return (rng >> 33) % n
+        }
+        var l = link(ok: nov(9, 21))
+        var seenByBank: [Date] = []
+        var t = nov(10, 6)
+        while t < nov(17, 0) {
+            let trigger: SyncTrigger = roll(6) == 0 ? .manual : (roll(8) == 0 ? .background : .appOpen)
+            if fetches(decide(l, trigger, t)) {
+                let kind = SyncPolicy.quotaKind(l, trigger: trigger, now: t, localCalendar: madrid)
+                l = l.recordingAttempt(at: t, kind: kind)
+                // 0: bien; 1: sin red antes de salir; 2: saldos bien y movimientos con timeout; 3: timeout al empezar.
+                switch roll(4) {
+                case 0:
+                    seenByBank.append(t)
+                    l = l.recordingSuccess(at: t)
+                case 1:
+                    l = l.recordingFailure(.offline, at: t)
+                    if !queryReachedBank(answered: false, failure: URLError(.notConnectedToInternet)) {
+                        l = l.recordingUnreachedAttempt(at: t)
+                    }
+                default:
+                    seenByBank.append(t)
+                    l = l.recordingFailure(.offline, at: t)
+                    let answered = roll(2) == 0  // saldos respondidos, o timeout ya en la primera petición
+                    if !queryReachedBank(answered: answered, failure: URLError(.timedOut)) {
+                        l = l.recordingUnreachedAttempt(at: t)
+                    }
+                }
+                let window = seenByBank.filter { t.timeIntervalSince($0) < 86_400 }
+                #expect(window.count <= 4, "el banco vio \(window.count) en 24 h a \(t)")
+            }
+            t = t.addingTimeInterval(Double(5 + roll(90)) * 60)
+        }
+        #expect(seenByBank.count > 7)
+    }
+}
+
+@Suite struct QueryReachedBankRuleTests {
+    @Test func cases() {
+        #expect(queryReachedBank(answered: false, failure: nil))  // sin fallo: llegó
+        #expect(!queryReachedBank(answered: false, failure: URLError(.notConnectedToInternet)))
+        #expect(queryReachedBank(answered: true, failure: URLError(.notConnectedToInternet)))
+        #expect(queryReachedBank(answered: true, failure: URLError(.timedOut)))
+        #expect(queryReachedBank(answered: false, failure: URLError(.timedOut)))
+        #expect(queryReachedBank(answered: false, failure: URLError(.networkConnectionLost)))
     }
 }

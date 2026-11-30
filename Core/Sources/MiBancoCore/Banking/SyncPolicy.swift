@@ -99,7 +99,9 @@ public enum SyncPolicy {
         let since = lastReached.map { now.timeIntervalSince($0) } ?? .infinity
         switch trigger {
         case .manual:
-            if since < manualSpacing { return .fresh }
+            // 120 s desde la última que llegó al banco y, contra pulsaciones seguidas, desde el último intento.
+            let lastTry = SyncPolicy.saneDate(link.lastAttemptAt, now: now).map { now.timeIntervalSince($0) } ?? .infinity
+            if min(since, lastTry) < manualSpacing { return .fresh }
         case .afterConnect:
             break
         case .appOpen, .background:

@@ -75,15 +75,17 @@ struct SettingsView: View {
         ).primary
     }
 
-    /// «Se actualiza al abrir la app», «Este banco solo deja 4 consultas al día: la próxima, a las 13:00» o «El banco ha
-    /// pedido esperar hasta las 07:28». Decide Core; aquí solo se le pasa lo que se sabe del banco.
+    /// «Se actualiza al abrir la app» o «Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas;
+    /// la próxima, a partir de las 16:30…». Decide Core; aquí solo se le pasa lo que se sabe del banco.
     private func bankRefreshNote(for bank: BankID, now: Date) -> String? {
+        #if DEBUG
+        if let demo = DemoMode.refreshNoteDemo { return DemoMode.refreshNote(for: bank, demo: demo) }
+        #endif
         guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
-        // Con una espera en marcha, la línea de estado de encima ya la dice («El banco ha pedido esperar · vuelve a las…»).
-        if let until = model.state.links[bank]?.backoffUntil, until > now { return nil }
+        // Con una espera en marcha no hay nota: la línea de estado de encima ya la dice. Las horas, del iPhone.
         return bankOpenRefreshNote(
             link: model.state.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
-            calendar: DateText.madridCalendar)
+            calendar: .autoupdatingCurrent)
     }
 
     var body: some View {

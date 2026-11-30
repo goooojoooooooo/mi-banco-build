@@ -61,7 +61,7 @@ final class BankSyncStatus {
         var refused: Set<BankID> = []
         for bank in BankID.allCases {
             if let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil {
-                if session.isPSURejected(now: Date()) { refused.insert(bank) }
+                if session.isPresenceRefused(now: Date()) { refused.insert(bank) }
                 if let req = session.requiredPSUHeaders {
                     next[bank] = req
                 } else if let list = cachedASPSPs,
@@ -117,19 +117,40 @@ actor BankSync {
     /// Saldo 2: la fase de escena de SwiftUI y `applicationState` no cambian en el mismo instante (arranque en frío, vuelta
     /// del Face ID): si aún no está `.active`, se espera un poco (hasta 3 s) en vez de perder la consulta. Si la app se va
     /// a segundo plano mientras tanto, no se hace.
+    /// Ronda 1 (m1): en cada vuelta de la espera se vuelve a mirar también el bloqueo.
     @MainActor
     static func refreshOnOpen(isUnlocked: Bool) {
+        isUnlockedNow = isUnlocked
         guard isUnlocked else { return }
         Task { @MainActor in
             var waited = 0
-            while UIApplication.shared.applicationState != .active {
-                guard UIApplication.shared.applicationState == .inactive, waited < 12, !Task.isCancelled else { return }
+            while !ownerIsPresent {
+                guard isUnlockedNow, UIApplication.shared.applicationState == .inactive, waited < 12, !Task.isCancelled else {
+                    return
+                }
                 try? await Task.sleep(for: .milliseconds(250))
                 waited += 1
             }
             _ = await BankSync.shared.refresh(trigger: .appOpen, isUnlocked: true)
         }
     }
+
+    /// Lo último que dijo la carcasa sobre el bloqueo (`MiBancoApp` lo pone al cambiar). Sin bloqueo activado, `true`.
+    @MainActor static var isUnlockedNow = false
+
+    /// El dueño está delante AHORA: app en primer plano y bloqueo superado.
+    @MainActor static var ownerIsPresent: Bool {
+        isUnlockedNow && UIApplication.shared.applicationState == .active
+    }
+
+    /// La carcasa avisa de que se ha puesto el bloqueo o la app se va a segundo plano: fuera la apertura apuntada.
+    @MainActor
+    static func ownerLeft() {
+        isUnlockedNow = false
+        Task { await BankSync.shared.dropQueuedOpen() }
+    }
+
+    func dropQueuedOpen() { queuedOpen = false }
 
     /// Un banco se conectó, renovó o desconectó: se rehacen los avisos de caducidad y, si sigue conectado, se consulta.
     func linkDidChange(_ bank: BankID?, isUnlocked: Bool = true) async {
@@ -170,7 +191,8 @@ actor BankSync {
             }
         }
         queuedAfterConnect = [:]
-        // La apertura que llegó mientras tanto (una sola vez; `runBanks` vuelve a exigir primer plano).
+        // La apertura que llegó mientras tanto: una sola (`queuedOpen` es un sí o no) y solo si el dueño sigue delante
+        // (primer plano y sin bloqueo); si se fue, `ownerLeft` la quitó y `runBanks` lo vuelve a comprobar.
         if queuedOpen, !Task.isCancelled {
             queuedOpen = false
             runningTrigger = .appOpen
@@ -209,6 +231,11 @@ actor BankSync {
         let loaded = (try? store.load()) ?? LedgerState()
         var links = loaded.links
         let calendar = bankingCalendar
+        // La hora del iPhone: con ella empieza el día de los bancos limitados (05:00) y la franja del segundo plano.
+        let local = Calendar.autoupdatingCurrent
+
+        // Ronda 1 (I3): una apertura (también la apuntada) solo consulta con el dueño delante AHORA; nada de red antes.
+        if trigger == .appOpen, !(await MainActor.run { BankSync.ownerIsPresent }) { return [:] }
 
         // En segundo plano NUNCA se construyen ni se envían cabeceras PSU; con usuario presente, solo en primer plano
         // y con el bloqueo superado.
@@ -241,7 +268,7 @@ actor BankSync {
         let hasPSUByBank = Dictionary(uniqueKeysWithValues: banks.map { ($0, psuByBank[$0] != nil) })
 
         let plans = banksToFetch(
-            links: links.filter { banks.contains($0.key) }, trigger: trigger, now: Date(), calendar: calendar,
+            links: links.filter { banks.contains($0.key) }, trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
             oldestPending: oldestPending(in: loaded, calendar: calendar),
             hasPSUHeaders: hasPSUByBank)
         let planned = Dictionary(uniqueKeysWithValues: plans.map { ($0.bank, $0) })
@@ -252,7 +279,8 @@ actor BankSync {
             // Un banco que falla nunca frena a los demás: cada uno devuelve su propio resultado.
             guard planned[bank] != nil else {
                 if case let .skip(reason) = SyncPolicy.decide(
-                    links[bank], trigger: trigger, now: Date(), calendar: calendar, hasPSUHeaders: bankPSU != nil) {
+                    links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
+                    hasPSUHeaders: bankPSU != nil) {
                     results[bank] = .skipped(reason)
                 }
                 continue
@@ -261,7 +289,7 @@ actor BankSync {
             let live = (try? store.load()) ?? loaded
             links = live.links
             let decision = SyncPolicy.decide(
-                links[bank], trigger: trigger, now: Date(), calendar: calendar,
+                links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
                 oldestPending: Ledger(state: live).oldestPendingBankRow(bank, now: Date(), calendar: calendar),
                 hasPSUHeaders: bankPSU != nil)
             guard case let .fetch(dateFrom, strategy) = decision else {
@@ -288,7 +316,7 @@ actor BankSync {
         guard let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil else {
             return nil
         }
-        guard !session.isPSURejected(now: Date()) else { return nil }
+        guard !session.isPresenceRefused(now: Date()) else { return nil }
         let required: [String]?
         if let stored = session.requiredPSUHeaders {
             required = stored
@@ -346,26 +374,31 @@ actor BankSync {
     /// Cambia la sesión guardada en el Llavero (mismo elemento, campos opcionales) solo si sigue siendo la misma sesión.
     /// m3/n1: la lectura, la comparación y la escritura van juntas en el `MainActor`, donde también escribe
     /// `BankConnector` al (re)conectar: una reconexión no puede colarse en medio y quedar pisada por la sesión vieja.
+    /// Devuelve la sesión ya cambiada, o `nil` si no se tocó (otra sesión o sin sesión).
+    @discardableResult
     private func updateStoredSession(
         _ bank: BankID, expectedSessionID: String, _ change: @escaping @Sendable (inout StoredSession) -> Void
-    ) async {
+    ) async -> StoredSession? {
         await MainActor.run {
             let item = KeychainVault.session(for: bank)
             guard var current = (try? KeychainVault.codable(StoredSession.self, for: item)) ?? nil,
-                  current.sessionID == expectedSessionID else { return }
+                  current.sessionID == expectedSessionID else { return nil }
             change(&current)
-            try? KeychainVault.setCodable(current, for: item)
+            guard (try? KeychainVault.setCodable(current, for: item)) != nil else { return nil }
+            return current
         }
     }
 
-    /// Anota en la sesión del Llavero que el banco no aceptó como «dueño delante» lo que enviamos (422 de cabeceras PSU,
-    /// o 429 con ellas): la marca sobrevive a un arranque en frío y caduca sola (`SyncPolicy.psuRejectionTTL`); hasta
-    /// entonces ese banco va por el cupo y Ajustes lo dice.
-    private func persistPresenceRefused(for bank: BankID, expectedSessionID: String, at: Date) async {
-        await updateStoredSession(bank, expectedSessionID: expectedSessionID) { $0.psuRejectedAt = at }
-        await BankSyncStatus.shared.setPresenceRefused(bank, true)
+    /// Anota en la sesión del Llavero un 429 del banco recibido con cabeceras PSU (`StoredSession.recordingPSURateLimit`):
+    /// al segundo en 24 h el banco pasa a limitado 7 días. El estado en memoria solo cambia si la sesión era la misma (m6).
+    private func recordPSURateLimitStrike(for bank: BankID, expectedSessionID: String, at: Date) async {
+        let updated = await updateStoredSession(bank, expectedSessionID: expectedSessionID) {
+            $0 = $0.recordingPSURateLimit(at: at)
+        }
+        if let updated, updated.isPresenceRefused(now: at) {
+            await BankSyncStatus.shared.setPresenceRefused(bank, true)
+        }
     }
-
 
     /// `nil` = cancelada: ni éxito ni fallo, no se anota nada más y el banco no aparece en el resultado.
     private func sync(
@@ -399,7 +432,7 @@ actor BankSync {
 
         // Revalidamos las cabeceras PSU contra la sesión viva (por si hubo una reconexión entre medias).
         let effectivePSU: [String: String]?
-        if let activePSU, !session.isPSURejected(now: Date()), let required = session.requiredPSUHeaders {
+        if let activePSU, !session.isPresenceRefused(now: Date()), let required = session.requiredPSUHeaders {
             effectivePSU = psuHeaders(for: trigger, required: required, available: activePSU)
         } else {
             effectivePSU = nil
@@ -413,10 +446,10 @@ actor BankSync {
         do {
             let prepared = try store.update { ledger -> (link: BankLinkInfo, skip: SkipReason?, plan: (Date, TransactionStrategy)?)? in
                 guard let link = ledger.state.links[bank] else { return nil }
-                // Si la petición va a salir sin cabeceras PSU aunque se planificó con ellas, se decide otra vez como
-                // consulta de segundo plano (cupo de 4/24 h y 3 h) y se carga a ese cupo.
+                // Si la petición va a salir sin cabeceras PSU aunque se planificó con ellas, se decide otra vez como banco
+                // limitado (tope de 4/24 h, 3 automáticas, primera apertura o 4 h) y se carga a ese límite.
                 let redo = SyncPolicy.redecideIfPSUDropped(
-                    link, trigger: trigger, now: attemptAt, calendar: calendar,
+                    link, trigger: trigger, now: attemptAt, calendar: calendar, localCalendar: Calendar.autoupdatingCurrent,
                     oldestPending: Ledger(state: ledger.state).oldestPendingBankRow(bank, now: attemptAt, calendar: calendar),
                     plannedWithPSU: activePSU != nil, actualWithPSU: effectivePSU != nil)
                 var plan: (Date, TransactionStrategy)?
@@ -425,7 +458,9 @@ actor BankSync {
                 case .fetch(let from, let how)?: plan = (from, how)
                 case nil: break
                 }
-                ledger.setLink(bank, link.recordingAttempt(at: attemptAt, countsTowardDailyBudget: effectivePSU == nil))
+                let kind = SyncPolicy.quotaKind(link, trigger: trigger, now: attemptAt, localCalendar: .autoupdatingCurrent)
+                ledger.setLink(bank, link.recordingAttempt(
+                    at: attemptAt, countsTowardDailyBudget: effectivePSU == nil, kind: kind))
                 return (link, nil, plan)
             }
             if let skip = prepared?.skip { return .skipped(skip) }
@@ -451,10 +486,10 @@ actor BankSync {
                     linkBeforeAttempt: linkBeforeAttempt, availablePSU: availablePSU,
                     store: store, calendar: calendar)
             }
-            // Saldo 2: un 429 de una consulta que SÍ llevaba cabeceras dice que el banco la contó en su límite diario
-            // igual: desde ahora ese banco va por el cupo (y Ajustes lo dice), además de las 6 h de espera.
-            if marksPresenceRefused(error, sentWithPSU: effectivePSU != nil) {
-                await persistPresenceRefused(for: bank, expectedSessionID: session.sessionID, at: Date())
+            // Saldo 2 ronda 1 (I4): un 429 del propio banco a una consulta que SÍ llevaba cabeceras se anota; el segundo
+            // en menos de 24 h dice que el banco las cuenta igual en su límite y pasa a limitado 7 días (Ajustes lo dice).
+            if countsAsPSURateLimitStrike(error, sentWithPSU: effectivePSU != nil) {
+                await recordPSURateLimitStrike(for: bank, expectedSessionID: session.sessionID, at: Date())
             }
             return await recordFailure(bank, error, startedSession: session.sessionID, attemptAt: attemptAt, store: store)
         }
@@ -521,10 +556,11 @@ actor BankSync {
         let stillSatisfiable = refreshed.map { psuHeaders(for: trigger, required: $0, available: availablePSU) != nil }
         let markRefused = stillSatisfiable ?? true
         let rejectedAt = Date()
-        await updateStoredSession(bank, expectedSessionID: session.sessionID) { stored in
+        let written = await updateStoredSession(bank, expectedSessionID: session.sessionID) { stored in
             stored.requiredPSUHeaders = refreshed
             if markRefused { stored.psuRejectedAt = rejectedAt }
         }
+        guard written != nil else { return nil }  // otra sesión entre medias: nada de esta consulta se anota
         if refreshed == nil { await BankSyncStatus.shared.updateRequiredPSUHeaders(bank, nil) }
         if markRefused { await BankSyncStatus.shared.setPresenceRefused(bank, true) }
         let liveSession = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
@@ -538,6 +574,7 @@ actor BankSync {
             trigger: trigger,
             now: now,
             calendar: calendar,
+            localCalendar: .autoupdatingCurrent,
             oldestPending: Ledger(state: liveState).oldestPendingBankRow(bank, now: now, calendar: calendar),
             hasPSUHeaders: false
         )
@@ -551,7 +588,9 @@ actor BankSync {
         do {
             stillConnected = try store.update { ledger -> Bool in
                 guard let link = ledger.state.links[bank] else { return false }
-                ledger.setLink(bank, link.recordingAttempt(at: fallbackAttemptAt, countsTowardDailyBudget: true))
+                let kind = SyncPolicy.quotaKind(
+                    linkBeforeAttempt, trigger: trigger, now: fallbackAttemptAt, localCalendar: .autoupdatingCurrent)
+                ledger.setLink(bank, link.recordingAttempt(at: fallbackAttemptAt, countsTowardDailyBudget: true, kind: kind))
                 return true
             }
         } catch {
@@ -599,7 +638,9 @@ actor BankSync {
                 problem: problem, startedSessionID: startedSession, currentSessionID: current?.sessionID,
                 link: ledger.state.links[bank], attemptAt: attemptAt)
             if case .record = action, let link = ledger.state.links[bank] {
-                ledger.setLink(bank, link.applying(.failure(error), at: Date()))
+                // Ronda 1: sin red la consulta no llegó al banco: no gasta de su límite ni cuenta para la separación.
+                let failed = link.applying(.failure(error), at: Date())
+                ledger.setLink(bank, problem == .offline ? failed.recordingUnreachedAttempt(at: attemptAt) : failed)
             }
             return action
         }) ?? .drop

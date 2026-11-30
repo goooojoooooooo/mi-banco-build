@@ -37,6 +37,9 @@ public struct StoredSession: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// El banco no trata lo que enviamos como «dueño delante» (422 o dos 429 con cabeceras): va por el límite de 4 al día.
+    public func isPresenceRefused(now: Date) -> Bool { isPSURejected(now: now) || isPresenceIgnored(now: now) }
+
     /// `true` mientras la marca de los dos 429 siga vigente (menos de 7 días y no anotada en el futuro).
     public func isPresenceIgnored(now: Date) -> Bool {
         guard let at = presenceIgnoredAt else { return false }

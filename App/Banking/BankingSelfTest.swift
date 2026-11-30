@@ -530,9 +530,10 @@ enum BankingSelfTest {
             return "L1 (429 no falló)"
         } catch let error as BankingClientError {
             guard error == .api(.rateLimited, code: "ASPSP_RATE_LIMIT_EXCEEDED") else { return "L1 (429 mal clasificado)" }
-            // Saldo 2: un 429 con cabeceras hace que ese banco vaya por el cupo; sin cabeceras, no.
-            guard marksPresenceRefused(error, sentWithPSU: true), !marksPresenceRefused(error, sentWithPSU: false) else {
-                return "Saldo 2 (429 con cabeceras no pasa el banco al cupo)"
+            // Saldo 2 ronda 1: un 429 del banco con cabeceras cuenta como aviso (dos en 24 h lo pasan a limitado); sin cabeceras, no.
+            guard countsAsPSURateLimitStrike(error, sentWithPSU: true),
+                  !countsAsPSURateLimitStrike(error, sentWithPSU: false) else {
+                return "Saldo 2 (429 con cabeceras no cuenta como aviso)"
             }
         } catch {
             return "L1 (429 mal clasificado)"

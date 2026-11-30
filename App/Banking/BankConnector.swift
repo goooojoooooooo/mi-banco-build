@@ -353,6 +353,8 @@ final class BankConnector {
             _ = AccountBookStore.fillIBANIfEmpty(iban, for: bank)
         }
         flow.handle(.succeeded(bank))
+        // Sesión nueva: sin marcas de «no acepta las cabeceras» (Saldo 2 ronda 1, también en memoria).
+        BankSyncStatus.shared.setPresenceRefused(bank, false)
         NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
         NotificationCenter.default.post(name: .bankLinkDidChange, object: nil, userInfo: ["bank": bank.rawValue])
         // Reconexión: la sesión remota vieja ya no hace falta (mejor esfuerzo).
@@ -389,6 +391,7 @@ final class BankConnector {
                 }
                 await MainActor.run {
                     BankSyncStatus.shared.updateRequiredPSUHeaders(bank, nil)
+                    BankSyncStatus.shared.setPresenceRefused(bank, false)
                     NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
                     NotificationCenter.default.post(name: .bankLinkDidChange, object: nil, userInfo: ["bank": bank.rawValue])
                 }

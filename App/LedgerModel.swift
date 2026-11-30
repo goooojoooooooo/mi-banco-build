@@ -257,11 +257,11 @@ final class LedgerModel {
         if DemoMode.isActive {
             // Con `-MiBancoDemoOpenSync` la demo tiene «almacén»: se lee tal como está AHORA (como `ledger.json`).
             if let data = demoStore {
-                // `-MiBancoDemoRaceArrival`: la lectura tarda 0,4 s más (un almacén lento), así la llegada cae siempre
+                // `-MiBancoDemoRaceArrival`: la lectura tarda 0,15 s más (un almacén lento), así la llegada cae siempre
                 // en plena lectura y la carrera se ve igual en cada ejecución.
                 let slow = DemoMode.racesArrival
                 return {
-                    if slow { Thread.sleep(forTimeInterval: 0.4) }
+                    if slow { Thread.sleep(forTimeInterval: 0.15) }
                     return try? JSONDecoder().decode(LedgerState.self, from: data)
                 }
             }

@@ -56,7 +56,7 @@ public enum SyncPolicy {
     /// ella empieza el día de las consultas limitadas (05:00) y la franja del segundo plano (`nil` = `calendar`).
     public static func decide(
         _ link: BankLinkInfo?, trigger: SyncTrigger, now: Date, calendar: Calendar, localCalendar: Calendar? = nil,
-        oldestPending: Date? = nil, hasPSUHeaders: Bool = false
+        oldestPending: Date? = nil, hasPSUHeaders: Bool = false, presenceAccepted: Bool = false
     ) -> SyncDecision {
         guard let link else { return .skip(.notConnected) }
         if now >= link.consentValidUntil || link.problem == .consentExpired || link.problem == .keyRejected {
@@ -332,7 +332,8 @@ public struct BankFetchPlan: Equatable, Sendable {
 public func banksToFetch(
     links: [BankID: BankLinkInfo], trigger: SyncTrigger, now: Date, calendar: Calendar, localCalendar: Calendar? = nil,
     oldestPending: [BankID: Date] = [:],
-    hasPSUHeaders: [BankID: Bool] = [:]
+    hasPSUHeaders: [BankID: Bool] = [:],
+    presenceAccepted: [BankID: Bool] = [:]
 ) -> [BankFetchPlan] {
     BankID.allCases.compactMap { bank in
         guard case let .fetch(dateFrom, strategy) = SyncPolicy.decide(

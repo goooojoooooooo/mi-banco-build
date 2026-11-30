@@ -45,6 +45,7 @@ public func combineBalanceReadings(_ readings: [BalanceReading?]) -> BalanceRead
 public struct BankFetchApplied: Equatable, Sendable {
     public let report: ReconcileReport
     public let balanceAdopted: Bool
+    public var resolvedNotices: Int = 0
 }
 
 extension Ledger {

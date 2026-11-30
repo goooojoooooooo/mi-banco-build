@@ -67,19 +67,36 @@ public func detectQuickNoticeBank(_ raw: String) -> BankID? {
     return detectBankFromContent(contentLines)
 }
 
-/// Convierte el texto entero de una notificación (variable «Notificación» de Atajos) en un `IngestInput.notification`
-/// listo para `IngestRunner.run(...)` y `Ledger.ingest(...)`.
+/// Lo que sale de leer el texto de «Pasar aviso a Onyx».
+public enum QuickNoticeDecision: Sendable {
+    /// Vacío tras sanearlo (o solo el nombre de la app): no hay nada que apuntar.
+    case empty
+    /// Sin banco y el lector lo ignora (código, aprobación, sin importe): no hay ningún pago que perder.
+    case ignoredWithoutBank
+    case input(IngestInput)
+}
+
+/// Convierte el texto entero de una notificación (lo que Atajos pase como «Entrada de atajo»: título y cuerpo en
+/// cualquier orden, en una o varias líneas, con o sin el nombre de la app delante) en un `IngestInput.notification`
+/// listo para `Ledger.ingest(...)`.
+/// `pinned`: el banco elegido en «Banco» de la acción; si lo hay, se usa ese y no se deduce nada.
 /// Si el banco no se puede deducir devuelve `.unattributedNotice` (se guarda como aviso sin leer, nunca se tira en silencio),
 /// salvo que el lector lo ignore (código, aprobación, rechazo o sin importe). `nil` si el texto queda vacío tras sanearlo.
-public func parseQuickNotice(_ raw: String) -> IngestInput? {
-    let clean = sanitizeQuickNoticeText(raw)
+public func parseQuickNotice(_ raw: String, bank pinned: BankID? = nil) -> IngestInput? {
+    if case .input(let input) = quickNoticeDecision(raw, bank: pinned) { return input }
+    return nil
+}
+
+/// Como `parseQuickNotice`, pero distingue un texto vacío de uno sin banco que no es un movimiento (para el registro).
+public func quickNoticeDecision(_ raw: String?, bank pinned: BankID? = nil) -> QuickNoticeDecision {
+    let clean = sanitizeQuickNoticeText(raw ?? "")
     let lines = splitQuickLines(clean)
-    guard !lines.isEmpty else { return nil }
+    guard !lines.isEmpty else { return .empty }
 
     let (headerBank, contentLines) = extractBankHeader(from: lines)
-    guard !contentLines.isEmpty else { return nil }
-    guard let bank = headerBank ?? detectBankFromContent(contentLines) else {
-        return unattributedQuickNotice(contentLines)
+    guard !contentLines.isEmpty else { return .empty }
+    guard let bank = pinned ?? headerBank ?? detectBankFromContent(contentLines) else {
+        return unattributedQuickNotice(contentLines).map { QuickNoticeDecision.input($0) } ?? .ignoredWithoutBank
     }
 
     let rawTitle: String?
@@ -95,8 +112,8 @@ public func parseQuickNotice(_ raw: String) -> IngestInput? {
     let title = rawTitle.map { capQuickScalars($0, maxLength: QuickNoticeLimits.fieldMaxLength) }
         .flatMap { isBlankQuickText($0) ? nil : $0 }
     let body = capQuickScalars(rawBody, maxLength: QuickNoticeLimits.fieldMaxLength)
-    guard !isBlankQuickText(body) else { return nil }
-    return .notification(bank: bank, title: title, subtitle: nil, body: body)
+    guard !isBlankQuickText(body) else { return .empty }
+    return .input(.notification(bank: bank, title: title, subtitle: nil, body: body))
 }
 
 // MARK: Helpers internos
@@ -238,6 +255,11 @@ nonisolated(unsafe) private let revolutPaidPattern = #/[^\p{L}\p{N}]*paid\s+(?:�
 private func unattributedQuickNotice(_ contentLines: [String]) -> IngestInput? {
     let text = capQuickScalars(contentLines.joined(separator: "\n"), maxLength: QuickNoticeLimits.fieldMaxLength)
     guard !isBlankQuickText(text) else { return nil }
-    if case .ignore = parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) { return nil }
+    switch parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) {
+    case .ignore: return nil
+    // Sin importe y sin banco: solo si dice que se movió dinero (si no, es un aviso cualquiera de una app).
+    case .noAmount: if !textSaysMoneyMoved(text) { return nil }
+    case .movement, .unreadable: break
+    }
     return .unattributedNotice(text: text)
 }

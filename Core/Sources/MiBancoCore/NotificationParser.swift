@@ -36,6 +36,9 @@ public enum ParseResult: Equatable, Sendable {
     case ignore
     /// Hay un importe pero no se sabe si es pago o ingreso, o no está en euros.
     case unreadable
+    /// Dice que se movió dinero («te ha enviado dinero», «has pagado en…») pero no trae importe: no se puede apuntar,
+    /// pero tampoco se tira (se guarda sin leer).
+    case noAmount
 }
 
 private func fold(_ s: String) -> String {
@@ -154,7 +157,14 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
             payment = (index, line, a.cents, a.range)
         }
     }
-    guard let pay = payment else { return sawForeignAmount ? .unreadable : .ignore }
+    guard let pay = payment else {
+        if sawForeignAmount { return .unreadable }
+        // Sin importe (iOS pudo pasar solo el cuerpo): no es un movimiento, pero si dice que se movió dinero no se tira
+        // (sin leer). Solo el saldo, una operación pendiente sin cifra o publicidad: se ignora.
+        let onlyBalance = balance != nil && signCandidates.isEmpty
+        if onlyBalance || everything.contains("operacion pendiente") { return .ignore }
+        return foldedSaysMoneyMoved(everything) ? .noAmount : .ignore
+    }
 
     // El signo sale de la línea del importe; si no dice nada, de las demás líneas que no son saldo.
     // El título solo cuenta si es la línea del importe.
@@ -187,17 +197,105 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         merchant = name.isEmpty ? nil : name
         isShop = merchant != nil && kind == .payment && !isTransfer && (hit.0 == " en " || hit.0 == " at ")
     }
-    if merchant == nil, let t = title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, firstAmount(in: t) == nil {
+    if merchant == nil, let t = title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, firstAmount(in: t) == nil,
+       !isAppOrTimeLine(t) {
         merchant = t
         // Título de un pago con tarjeta ("Mercadona" + "Has pagado 12,50 €"): tienda solo si el directorio la conoce.
         // Un título puede ser una persona ("Aitziber Zubizarreta"): de un título nunca se adivina una web.
         isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil
     }
 
+    // «Lucía Prados te ha enviado dinero» (el aviso real de Revolut, en cualquier línea y orden): quien envía es una
+    // persona y es la contraparte del ingreso.
+    var fromPerson = false
+    if kind == .income, let sender = senderName(in: lines, amountLine: pay.index, amountRange: pay.range) {
+        merchant = sender.name
+        isShop = false
+        // «te ha enviado un reembolso/una devolución»: es una empresa, no una persona.
+        fromPerson = sender.isPerson
+    }
+
     // Pagar CON Bizum o transferencia EN un comercio («… con Bizum en Bar Pepe») no es pagar a una persona.
     let paidAtShop = hit.map { $0.0 == " en " || $0.0 == " at " } ?? false
-    let personPayment = kind == .payment && isTransfer && !paidAtShop && !mentionsOwnAccount(merchant)
+    let personPayment = (kind == .payment && isTransfer && !paidAtShop && !mentionsOwnAccount(merchant)) || fromPerson
     return .movement(ParsedMovement(kind: kind, amountCents: pay.cents, merchant: merchant, reportedBalanceCents: balance,
                                     merchantIsShop: isShop, personPayment: personPayment,
                                     isPending: words.contains { $0 == "pendiente" || $0 == "pending" }))
+}
+
+/// Frases con las que un aviso dice que alguien te ha mandado dinero («Lucía Prados te ha enviado dinero»).
+private let senderPhrases = ["te ha enviado", "te ha mandado", "te ha transferido", "te ha hecho un bizum"]
+
+/// Nombres de las apps que pueden ir delante del texto (si iOS los añade): no son parte del nombre de quien envía.
+private let appNamePrefixes = ["trade republic", "traderepublic", "imaginbank", "imagin", "revolut"]
+
+private let senderTrim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".,:;·-—–|•"))
+
+/// Quien envía el dinero: lo que va delante de «te ha enviado» en su línea (si el importe va antes en esa misma línea,
+/// lo que hay entre el importe y la frase), sin el nombre de la app ni signos sueltos. nil si no lo dice.
+private func senderName(in lines: [String], amountLine: Int, amountRange: Range<String.Index>) -> (name: String, isPerson: Bool)? {
+    for (index, line) in lines.enumerated() {
+        let found = senderPhrases.lazy
+            .compactMap { line.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) }
+            .first
+        guard let phrase = found else { continue }
+        var start = line.startIndex
+        if index == amountLine, amountRange.upperBound <= phrase.lowerBound { start = amountRange.upperBound }
+        var name = line[start..<phrase.lowerBound].trimmingCharacters(in: senderTrim)
+        let folded = fold(name)
+        for app in appNamePrefixes where folded.hasPrefix(app) {
+            let rest = name.dropFirst(app.count)
+            // Solo una palabra entera: «Revolution Bar» no empieza por la app.
+            guard rest.first.map({ !$0.isLetter && !$0.isNumber }) ?? true else { continue }
+            name = rest.trimmingCharacters(in: senderTrim)
+            break
+        }
+        guard !name.isEmpty, firstAmount(in: name) == nil else { continue }
+        return (name, !isBusinessRefund(phrase: fold(String(line[phrase])), after: fold(String(line[phrase.upperBound...]))))
+    }
+    return nil
+}
+
+/// Lo que una empresa «te ha enviado» (no una persona): reembolsos, devoluciones, abonos y recompensas.
+private let businessRefundWords = ["reembolso", "devoluci", "refund", "abono", "cashback", "reintegro", "recompensa"]
+
+/// «<empresa> te ha enviado un reembolso / una devolución»: la palabra va JUSTO detrás de la frase. Nunca con «te ha
+/// enviado dinero» ni con un Bizum: «Ana te ha enviado dinero: devolución de la cena» es una persona.
+private func isBusinessRefund(phrase: String, after: String) -> Bool {
+    guard !phrase.contains("bizum") else { return false }
+    var rest = after.trimmingCharacters(in: .whitespaces)
+    guard !rest.hasPrefix("dinero") else { return false }
+    for article in ["un ", "una ", "el ", "la ", "tu ", "su "] where rest.hasPrefix(article) {
+        rest = String(rest.dropFirst(article.count))
+        break
+    }
+    return businessRefundWords.contains { rest.hasPrefix($0) }
+}
+
+/// Raíces (ya plegadas) de un movimiento de dinero que `sign(of:)` no reconoce.
+private let moneyMovedRoots = [
+    "transfer", "bizum", "pago", "interes", "interest", "dividend", "abonad", "te han hecho", "sent you", "realizad",
+    "recibid", "received", "paid",
+]
+
+/// Un aviso sin importe solo se guarda (sin leer) si dice que se movió dinero: pago, ingreso, envío, intereses…
+func textSaysMoneyMoved(_ text: String) -> Bool {
+    foldedSaysMoneyMoved(fold(text))
+}
+
+private func foldedSaysMoneyMoved(_ folded: String) -> Bool {
+    sign(of: folded) != nil || moneyMovedRoots.contains { folded.contains($0) }
+}
+
+/// Una línea que solo dice la app y/o la hora («Revolut ahora», «ahora», «13:52», «hace 2 min»): nunca es el comercio.
+private func isAppOrTimeLine(_ text: String) -> Bool {
+    var rest = fold(text).trimmingCharacters(in: senderTrim)
+    for app in appNamePrefixes where rest.hasPrefix(app) {
+        rest = String(rest.dropFirst(app.count)).trimmingCharacters(in: senderTrim)
+        break
+    }
+    if rest.isEmpty || ["ahora", "now", "justo ahora", "just now", "ayer", "yesterday"].contains(rest) { return true }
+    // «13:52», «hace 2 min», «hace 1 h», «2m ago», «5 min»
+    let time = #/^(?:\d{1,2}:\d{2}|(?:hace\s+)?\d+\s*(?:s|seg|min|m|h|d)\.?(?:\s+ago)?)$/#
+    return rest.wholeMatch(of: time) != nil
 }

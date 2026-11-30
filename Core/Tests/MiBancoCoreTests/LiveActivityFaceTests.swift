@@ -55,6 +55,21 @@ import Testing
         #expect(payment.headline == "Pago")
     }
 
+    /// Una persona con el ojo cerrado (regla de plan-1): «Pago a una persona» / «Ingreso de una persona», nunca su
+    /// nombre ni un importe; aunque el estado traiga un nombre.
+    @Test func personWithTheEyeClosedIsNeverNamed() {
+        let paid = LiveActivityFace(bank: "rev", merchant: nil, isIncome: false, lastAmountCents: nil, balanceCents: nil,
+                                    hasBalance: true, hidden: true, person: true)
+        #expect(paid.headline == "Pago a una persona")
+        #expect(!hasDigit(paid.amount) && !hasDigit(paid.balance))
+        let received = LiveActivityFace(bank: "ima", merchant: "Nombre Inventado", isIncome: true, lastAmountCents: nil,
+                                        balanceCents: nil, hasBalance: nil, hidden: true, person: true)
+        #expect(received.headline == "Ingreso de una persona")
+        let open = LiveActivityFace(bank: "ima", merchant: "Nombre Inventado", isIncome: true, lastAmountCents: 2_000,
+                                    balanceCents: nil, hasBalance: nil, hidden: false, person: true)
+        #expect(open.headline == "Nombre Inventado", "con el ojo abierto, el nombre como siempre")
+    }
+
     /// Una actividad de un banco que la app no conoce no tiene nada que enseñar: se termina.
     @Test func onlyKnownBanksAreShowable() {
         for bank in BankID.allCases { #expect(LiveActivityFace.isShowable(bank: bank.rawValue)) }

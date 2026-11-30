@@ -37,8 +37,12 @@ public func merchantDomain(for merchant: String) -> String? {
 /// no casan nunca: pueden ser una persona o una "HM Hospitales". Con `isShop` true casan si lo que sigue
 /// solo parece tienda/ciudad/número ("ZARA ES 1234 MADRID"), no otro negocio ("Mango Bar", "Shell Mercado").
 public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
+    merchantDomain(for: merchant, cleaned: cleanedMerchantTokens(merchant).cleaned, isShop: isShop)
+}
+
+/// Igual, con el nombre limpio ya calculado (`cleanedMerchantTokens(merchant).cleaned`): `spendingCategory` limpia una vez.
+func merchantDomain(for merchant: String, cleaned: [String], isShop: Bool) -> String? {
     // Primero sobre el nombre limpio (sin pasarelas, formas jurídicas, ciudades ni códigos de tienda).
-    let cleaned = cleanMerchantName(merchant).split(separator: " ").map(String.init)
     if !cleaned.isEmpty, let hit = longestAlias(in: cleaned, isShop: isShop) { return hit }
 
     // Respaldo sobre el nombre normalizado (cubre p. ej. «GOOGLE *Play» -> google.com, «PAYPAL *1234» -> paypal.com, «Uber BV»).
@@ -49,6 +53,35 @@ public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
     if start > 0, let hit = longestAlias(in: Array(tokens[start...]), isShop: isShop) { return hit }
     return longestAlias(in: tokens, isShop: isShop)
 }
+
+/// El dominio de una cadena de alias corto o ambiguo («Game», «Dia», «Zara») cuando el texto es la cadena y, detrás,
+/// SOLO lo que trae el extracto de una tienda, con al menos un número de tienda o un centro comercial («GAME 135 MADRID
+/// PLENILUNIO», «MP**DIA 18145», «MANGO PARQUESUR»; ver `isShopTail`). Una persona no casa: «Zara 3 López», «Dia Madrid
+/// García», «Zara Toledo», «Game of Thrones Tour», «Juan Game». Nunca da una entrada de suscripción («Max 24 Horas»).
+/// Quien llama comprueba que no hay señal de pago a persona ni MCC. `unpeeled` son las palabras sin pelar de
+/// `cleanedMerchantTokens`. Solo mira los alias ambiguos por su primera palabra (tabla precalculada).
+func shopContextDomain(unpeeled: [String]) -> String? {
+    guard let first = unpeeled.first, let entries = shopContextAliases[first] else { return nil }
+    var best: AliasEntry?
+    for entry in entries {
+        let alias = entry.tokens
+        guard unpeeled.count > alias.count, unpeeled.starts(with: alias),
+              isShopTail(unpeeled.dropFirst(alias.count)) else { continue }
+        if alias.count > (best?.tokens.count ?? 0) { best = entry }
+    }
+    return best?.domain
+}
+
+/// Alias ambiguos por su primera palabra, sin los de suscripción ni los de nombre exacto (para `shopContextDomain`).
+private let shopContextAliases: [String: [AliasEntry]] = {
+    var table: [String: [AliasEntry]] = [:]
+    for entry in aliasTable where entry.ambiguous && !entry.exactOnly
+        && merchantDomainCategories[entry.domain] != .suscripciones {
+        guard let first = entry.tokens.first else { continue }
+        table[first, default: []].append(entry)
+    }
+    return table
+}()
 
 /// El dominio cuyo logo (de la app) puede llevar un movimiento. Un ingreso que no es de una tienda
 /// ("de Carlos", "Nómina") solo lleva logo si es de un servicio de pagos (Bizum, PayPal), nunca una marca.
@@ -140,7 +173,7 @@ private let otherBusinessWords: Set<String> = [
 private let paymentServiceDomains: Set<String> = ["bizum.es", "paypal.com"]
 
 /// Nombres de pila frecuentes en España (sin tildes): nunca se buscan como web.
-private let firstNames: Set<String> = [
+let firstNames: Set<String> = [
     "maria", "carmen", "ana", "isabel", "laura", "lucia", "cristina", "marta", "elena", "sara", "paula", "raquel",
     "rosa", "pilar", "dolores", "lola", "teresa", "angela", "beatriz", "julia", "alba", "irene", "silvia", "patricia",
     "nuria", "andrea", "sandra", "monica", "eva", "rocio", "sofia", "claudia", "carla", "marina", "noelia", "alicia",
@@ -248,6 +281,8 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     ("tmb.cat", ["TMB", "Transports Metropolitans"]),
     ("blablacar.es", ["BlaBlaCar", "Bla Bla Car"]),
     ("free-now.com", ["FreeNow", "Free Now", "Mytaxi"]),
+    // Consorcio Regional de Transportes de Madrid (abono y su app de recarga, «APP CRTM»).
+    ("crtm.es", ["CRTM", "App CRTM", "Consorcio Regional de Transportes", "Consorcio de Transportes de Madrid"]),
     // Combustible (gasolineras de supermercado como alias de varias palabras: ganan a la cadena de supermercado)
     ("repsol.es", ["Repsol", "Waylet", "Repsol E S", "E S Repsol"]),
     ("moeveglobal.com", ["Cepsa", "Moeve", "E S Cepsa", "E S Moeve"]),
@@ -315,7 +350,9 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     ("playstation.com", ["PlayStation", "PlayStation Network", "PSN", "Sony PlayStation"]),
     ("xbox.com", ["Xbox"]),
     ("nintendo.com", ["Nintendo", "Nintendo eShop"]),
-    ("steampowered.com", ["Steam", "Steampowered", "Valve Steam"]),
+    // «WL *STEAM PURCHASE» (WL es la pasarela de Valve): una compra en la tienda, que `chainLineRules` pasa a Compras.
+    ("steampowered.com", ["Steam", "Steampowered", "Valve Steam", "Steam Purchase"]),
+    ("patreon.com", ["Patreon"]),
     ("adobe.com", ["Adobe"]),
     ("microsoft.com", ["Microsoft", "MSFT"]),
     ("dropbox.com", ["Dropbox"]),
@@ -326,6 +363,10 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     ("game.es", ["GAME", "Game Store", "Game Stores", "Game Stores Iberia", "Game Espana"]),
     ("mediamarkt.es", ["MediaMarkt", "Media Markt"]),
     ("pccomponentes.com", ["PcComponentes", "PC Componentes"]),
+    // Tiendas de claves de juegos y la editora de juegos (Battle.net es su tienda): Compras, como GAME.
+    ("gamivo.com", ["Gamivo"]),
+    ("instant-gaming.com", ["Instant Gaming", "InstantGaming"]),
+    ("blizzard.com", ["Blizzard", "Blizzard Entertainment", "Battle.net"]),
     ("fnac.es", ["Fnac", "Fnac Espana"]),
     ("es.webuy.com", ["CeX", "CeX Webuy", "Webuy"]),
     ("worten.es", ["Worten"]),
@@ -367,7 +408,7 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     ("aliexpress.com", ["AliExpress", "Alibaba AliExpress"]),
     ("shein.com", ["Shein"]),
     ("temu.com", ["Temu"]),
-    ("zalando.es", ["Zalando"]),
+    ("zalando.es", ["Zalando", "Zala Ndo"]), // «ZALA NDO PAY»: así parte el nombre algún extracto
     ("nike.com", ["Nike", "Nike Retail"]), // «NIKE RETAIL B.V.», la entidad europea de Nike
     ("adidas.es", ["Adidas"]),
     ("druni.es", ["Druni"]),
@@ -422,7 +463,7 @@ let merchantDomainCategories: [String: SpendingCategory] = [
     "alsa.es": .transporte, "metromadrid.es": .transporte, "tmb.cat": .transporte, "blablacar.es": .transporte,
     "free-now.com": .transporte, "repsol.es": .transporte, "moeveglobal.com": .transporte, "bp.com": .transporte,
     "shell.es": .transporte, "galp.com": .transporte, "plenoil.es": .transporte, "ballenoil.es": .transporte,
-    "petroprix.com": .transporte,
+    "petroprix.com": .transporte, "crtm.es": .transporte,
     // Viajes
     "iberia.com": .viajes, "vueling.com": .viajes, "ryanair.com": .viajes, "aireuropa.com": .viajes,
     "easyjet.com": .viajes, "volotea.com": .viajes, "bintercanarias.com": .viajes,
@@ -444,7 +485,7 @@ let merchantDomainCategories: [String: SpendingCategory] = [
     "icloud.com": .suscripciones, "playstation.com": .suscripciones, "xbox.com": .suscripciones,
     "nintendo.com": .suscripciones, "steampowered.com": .suscripciones, "adobe.com": .suscripciones,
     "microsoft.com": .suscripciones, "dropbox.com": .suscripciones, "openai.com": .suscripciones,
-    "anthropic.com": .suscripciones,
+    "anthropic.com": .suscripciones, "patreon.com": .suscripciones,
     // Casa y facturas (telefonía, luz, agua, gas, alquiler)
     "movistar.es": .casa, "vodafone.es": .casa, "orange.es": .casa, "masmovil.es": .casa, "yoigo.com": .casa,
     "digimobil.es": .casa, "pepephone.com": .casa, "lowi.es": .casa, "o2online.es": .casa, "simyo.es": .casa,
@@ -465,7 +506,8 @@ let merchantDomainCategories: [String: SpendingCategory] = [
     "flyingtiger.com": .compras, "ale-hop.org": .compras, "aliexpress.com": .compras, "shein.com": .compras,
     "temu.com": .compras, "zalando.es": .compras, "nike.com": .compras, "adidas.es": .compras,
     "druni.es": .compras, "primor.eu": .compras, "sephora.com": .compras, "wallapop.com": .compras,
-    "vinted.es": .compras, "correos.es": .compras,
+    "vinted.es": .compras, "correos.es": .compras, "gamivo.com": .compras, "instant-gaming.com": .compras,
+    "blizzard.com": .compras,
     // Salud
     "promofarma.com": .salud, "atida.com": .salud, "dosfarma.com": .salud,
     // Ocio

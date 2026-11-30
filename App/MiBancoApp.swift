@@ -321,6 +321,7 @@ private struct AppShellView: View {
                 case .background:
                     speaker.stop()
                     BackgroundRefresh.schedule() // tarea 10
+                    BankSync.ownerLeft() // Saldo 2 ronda 1: fuera la apertura apuntada
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
                 default:
                     speaker.stop()
@@ -370,8 +371,10 @@ private struct AppShellView: View {
             .onChange(of: shell.showsLock) { _, isLocked in
                 if isLocked {
                     speaker.stop()
-                } else if scenePhase == .active {
-                    BankSync.refreshOnOpen(isUnlocked: true)
+                    BankSync.ownerLeft()
+                } else {
+                    BankSync.isUnlockedNow = true
+                    if scenePhase == .active { BankSync.refreshOnOpen(isUnlocked: true) }
                 }
             }
             // La marca de la barra de Inicio se esconde mientras vuela la del arranque (`LaunchAnchor.flying`, que ponen

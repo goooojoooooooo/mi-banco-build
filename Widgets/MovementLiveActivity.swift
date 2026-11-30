@@ -15,7 +15,7 @@ private extension MovementActivityAttributes.ContentState {
     /// Pantallas: los textos de la pantalla bloqueada salen de `LiveActivityFace` (Core), que nunca deja uno vacío.
     var face: LiveActivityFace {
         LiveActivityFace(bank: bank, merchant: merchant, isIncome: isIncome, lastAmountCents: lastAmountCents,
-                         balanceCents: balanceCents, hasBalance: hasBalance, hidden: isHidden)
+                         balanceCents: balanceCents, hasBalance: hasBalance, hidden: isHidden, person: person ?? false)
     }
     var signedAmount: String { face.amount }
     /// Con el ojo cerrado (o sin cifra en el estado) la cifra no rueda: sin transición numérica.
@@ -36,6 +36,7 @@ private extension MovementActivityAttributes.ContentState {
         return sign + text
     }
     /// Lo que pasó, sin repetir el importe: el comercio o, si no hay, "Pago"/"Ingreso".
+    /// Con el ojo cerrado y una persona (`person`), «Pago a una persona» / «Ingreso de una persona», sin su nombre.
     var headline: String { face.headline }
     var amountColor: Color { isIncome ? Theme.income : Theme.label }
     var balanceText: String { face.balance }

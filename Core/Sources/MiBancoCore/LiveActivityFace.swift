@@ -1,7 +1,8 @@
 import Foundation
 
 /// Los textos de la Live Activity en la pantalla bloqueada (y en la Dynamic Island), sacados del estado de la actividad.
-/// Ninguno sale vacío: sin comercio, «Pago» o «Ingreso»; sin cifra o con el ojo cerrado, la máscara; sin saldo
+/// Ninguno sale vacío: sin comercio, «Pago» o «Ingreso» (con una persona, «Pago a una persona» / «Ingreso de una
+/// persona», sin su nombre); sin cifra o con el ojo cerrado, la máscara; sin saldo
 /// configurado, «Saldo sin configurar». Con el ojo cerrado no hay ningún dígito.
 public struct LiveActivityFace: Equatable, Sendable {
     /// Lo que pasó: el comercio o, si no hay, «Pago»/«Ingreso».
@@ -15,9 +16,15 @@ public struct LiveActivityFace: Equatable, Sendable {
     public let showsBalance: Bool
 
     public init(bank: String, merchant: String?, isIncome: Bool, lastAmountCents: Int?, balanceCents: Int?,
-                hasBalance: Bool?, hidden: Bool) {
+                hasBalance: Bool?, hidden: Bool, person: Bool = false) {
         let name = merchant?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        headline = name.isEmpty ? (isIncome ? "Ingreso" : "Pago") : name
+        let kind: MovementKind = isIncome ? .income : .payment
+        if person && (hidden || name.isEmpty) {
+            // Una persona con el ojo cerrado: nunca su nombre (plan-1, avisos reales).
+            headline = personHeadline(kind: kind)
+        } else {
+            headline = name.isEmpty ? (isIncome ? "Ingreso" : "Pago") : name
+        }
         let negative = lastAmountCents.map { $0 < 0 } ?? !isIncome
         let positive = lastAmountCents.map { $0 > 0 } ?? isIncome
         if !hidden, let cents = lastAmountCents {

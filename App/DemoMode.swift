@@ -369,6 +369,10 @@ enum DemoMode {
     static var resetsGuideProgress: Bool { arguments.contains("-MiBancoDemoGuideReset") }
     /// `-MiBancoDemoGuideHelpOpen`: abre el paso de la guía con «¿No te sale esto?» desplegado (captura de G28).
     static var opensGuideHelp: Bool { arguments.contains("-MiBancoDemoGuideHelpOpen") }
+    /// `-MiBancoDemoTestNoticeProbe`: «Probar aviso» publica cuántos avisos de prueba distintos quedarían en la lista.
+    static var exposesTestNoticeProbe: Bool { isActive && arguments.contains("-MiBancoDemoTestNoticeProbe") }
+    /// `-MiBancoDemoNoticeLog`: «Últimos avisos» con un aviso apuntado de Revolut y uno sin identificar (hace 5 min).
+    static var seedsNoticeLog: Bool { arguments.contains("-MiBancoDemoNoticeLog") }
 
     /// `-MiBancoDemoMonth <n>`: en Gasto, desplazamiento de meses respecto al actual (p. ej. `-1` = el mes anterior).
     static var monthOffset: Int { value(after: "-MiBancoDemoMonth").flatMap(Int.init) ?? 0 }
@@ -616,9 +620,13 @@ enum DemoMode {
                                       source: .notification, date: now.addingTimeInterval(-120)))
         }
 
+        let noticeLog: [String: QuickNoticeSighting]? = seedsNoticeLog
+            ? [quickNoticeLogKey(.rev): QuickNoticeSighting(date: now.addingTimeInterval(-300), result: .recorded),
+               quickNoticeLogKey(nil): QuickNoticeSighting(date: now.addingTimeInterval(-300), result: .unidentified)]
+            : nil
         return LedgerState(balances: balances, movements: movements, unread: [],
                            budgets: Budgets(monthlyCents: 70_000, byCategory: [.comerFuera: 9_000]),
-                           links: links, savings: savings)
+                           links: links, savings: savings, quickNoticeLog: noticeLog)
     }
 }
 #endif

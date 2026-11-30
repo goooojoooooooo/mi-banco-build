@@ -124,8 +124,9 @@ actor BankSync {
         guard isUnlocked else { return }
         Task { @MainActor in
             var waited = 0
-            while !ownerIsPresent {
-                guard isUnlockedNow, UIApplication.shared.applicationState == .inactive, waited < 12, !Task.isCancelled else {
+            while !BankSync.ownerIsPresent {
+                guard BankSync.isUnlockedNow, UIApplication.shared.applicationState == .inactive, waited < 12,
+                      !Task.isCancelled else {
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(250))

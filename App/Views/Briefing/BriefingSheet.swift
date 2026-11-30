@@ -724,6 +724,7 @@ struct BriefingSheet: View {
                 Image(systemName: card.topic.symbol)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(card.topic == .shortfall ? Theme.warning : Theme.label2)
+                    .accessibilityLabel(Text(verbatim: ""))
                     .accessibilityHidden(true)
                 Text(card.title)
                     .titan(.cardTitle)

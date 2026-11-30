@@ -87,6 +87,9 @@ final class NyxAccessibilityUITests: XCTestCase {
                 let el = all.element(boundBy: i)
                 let id = el.identifier
                 if debugProbeIDs.contains(id) || id.hasPrefix("assistant-chip") { continue }
+                // Los símbolos decorativos (ocultos para VoiceOver con `accessibilityHidden`) siguen en el árbol de
+                // XCUITest con su descripción automática; VoiceOver no los lee.
+                if el.elementType == .image && id.contains(".") { continue }
                 for text in [el.label, (el.value as? String) ?? ""] where !text.isEmpty {
                     seen["\(id)|\(text)"] = (id, text)
                 }

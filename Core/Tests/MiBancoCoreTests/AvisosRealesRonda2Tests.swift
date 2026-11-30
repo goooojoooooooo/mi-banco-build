@@ -139,7 +139,7 @@ import Testing
 
     @Test func conBancoConocidoNadaSeIgnoraSalvoCodigos() {
         for text in ["Bizum recibido", "Transferencia recibida", "Te han devuelto tu compra", "Pedro te ha pagado",
-                     "Compra con tarjeta en Kiosco Mar", "Has recibido 20…", "Gana un 2 % TAE", "Orden de compra ejecutada",
+                     "Compra con tarjeta en Kiosco Mar", "Has recibido 20…", "Orden de compra ejecutada",
                      "Payment received"] {
             var ledger = Ledger()
             let pass = ledger.passQuickNotice(text, bank: .tr, now: t0)
@@ -147,8 +147,9 @@ import Testing
             #expect(pass.result == .noAmount, "\(text)")
             #expect(ledger.state.unread.first?.bank == .tr, "\(text)")
         }
+        // Ronda 3: la publicidad sin importe («Gana un 2 % TAE») también se ignora.
         for text in ["Tu código es 482913", "Confirma el pago en la app", "Pago rechazado", "Tienes una operación pendiente",
-                     "Pending verification"] {
+                     "Pending verification", "Gana un 2 % TAE"] {
             var ledger = Ledger()
             #expect(ledger.passQuickNotice(text, bank: .tr, now: t0).result == .ignored, "\(text)")
             #expect(ledger.state.unread.isEmpty, "\(text)")

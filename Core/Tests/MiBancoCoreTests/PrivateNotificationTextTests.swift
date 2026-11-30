@@ -218,7 +218,8 @@ private func noDigits(_ text: String) -> Bool { !text.contains { $0.isNumber } }
         let closed = generatedInsights().map { notificationText(for: $0, hidden: true) }
         let titles = closed.map(\.title)
         for expected in [
-            "Saldo bajo en Revolut", "Pago grande en MediaMarkt", "Pago poco habitual en Zara", "Has recibido tu nómina",
+            // Avisos reales ronda 3: «Zara» sin « en » puede ser una persona: sin nombre con el ojo cerrado.
+            "Saldo bajo en Revolut", "Pago grande en MediaMarkt", "Pago poco habitual", "Has recibido tu nómina",
             "Ingreso grande de una persona", "Posible cobro duplicado en Mercadona", "Spotify ha subido de precio",
             "Spotify ha bajado de precio", "Netflix se cobra el domingo", "Netflix se cobra mañana", "Netflix se cobra hoy",
             "Vas por encima del mes pasado", "Vas por debajo del mes pasado", "Cerca del límite de tu presupuesto del mes",

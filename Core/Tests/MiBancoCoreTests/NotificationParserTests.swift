@@ -55,9 +55,15 @@ import Testing
         #expect(parse("Barcode Café", "Has pagado 4,20 €") == mov(.payment, 420, "Barcode Café", shop: false))
     }
 
-    // Avisos reales ronda 2 (sustituye a I5): sin importe no es un movimiento, pero tampoco se tira (sin leer).
+    // Avisos reales ronda 3: sin importe y sin decir que se movió dinero (publicidad, solo el saldo): se ignora.
     @Test(arguments: ["Gana un 2 % TAE en tu cuenta", "Tu tarjeta ya está activada", "Saldo: 300,00 €"])
-    func sinImporteNoSeTira(_ body: String) {
+    func sinImporteNiDineroSeIgnora(_ body: String) {
+        #expect(parse(nil, body) == .ignore)
+    }
+
+    // Avisos reales ronda 3: sin importe pero diciendo que se movió dinero: no se tira (sin leer).
+    @Test(arguments: ["Bizum recibido", "Te han hecho una transferencia", "Pago realizado"])
+    func sinImportePeroConDineroNoSeTira(_ body: String) {
         #expect(parse(nil, body) == .noAmount)
     }
 

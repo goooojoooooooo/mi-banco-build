@@ -120,7 +120,9 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationViewController
           NSExtensionAttributes:
             UNNotificationExtensionCategory: MOVEMENT
-            UNNotificationExtensionDefaultContentHidden: true
+            # Pantallas: el texto del aviso (ya sin cifras con el ojo cerrado) se ve SIEMPRE bajo la tarjeta. Con `true`, si
+            # la extension no llega a dibujar, el iPhone deja la plataforma del aviso ampliado vacia (lo que vio el dueno).
+            UNNotificationExtensionDefaultContentHidden: false
             UNNotificationExtensionUserInteractionEnabled: false
             UNNotificationExtensionInitialContentSizeRatio: 0.6
     entitlements:

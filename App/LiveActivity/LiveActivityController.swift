@@ -178,7 +178,9 @@ enum LiveActivityController {
         }
     }
 
-    /// Cierra las actividades caducadas: las que el sistema ya marcó .stale y las .active con staleDate pasada.
+    /// Cierra las actividades caducadas: las que el sistema ya marcó .stale y las .active con staleDate pasada. También
+    /// las que no tienen nada que enseñar (un estado de un banco que la app no conoce): nunca se quedan en la pantalla
+    /// bloqueada sin sentido.
     static func endStale() async {
         let now = Date.now
         for activity in Live.activities {
@@ -188,7 +190,9 @@ enum LiveActivityController {
             case .active: expired = activity.content.staleDate.map { $0 < now } ?? false
             default: expired = false
             }
-            if expired { await activity.end(nil, dismissalPolicy: .immediate) }
+            let showable = LiveActivityFace.isShowable(bank: activity.content.state.bank)
+            let live = activity.activityState == .active || activity.activityState == .stale
+            if expired || (live && !showable) { await activity.end(nil, dismissalPolicy: .immediate) }
         }
     }
 }

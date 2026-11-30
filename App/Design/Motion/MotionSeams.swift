@@ -45,6 +45,8 @@ import MiBancoCore
         let bank: BankID
         let card: AccountCard
         let source: CGRect
+        /// El saldo que enseña la tarjeta tocada (la copia que vuela lo lleva igual, con su máscara si el ojo está cerrado).
+        var cents: Int? = nil
     }
 
     /// Qué tarjeta apuntó su marco con `.cardFlightSource(bank:card:)`.
@@ -61,9 +63,9 @@ import MiBancoCore
     @ObservationIgnored var sources: [Source: CGRect] = [:]
 
     /// Una petición de vuelo con el último marco apuntado de esa tarjeta; `nil` si no está en pantalla.
-    func makeRequest(bank: BankID, card: AccountCard) -> Request? {
+    func makeRequest(bank: BankID, card: AccountCard, cents: Int? = nil) -> Request? {
         guard let frame = sources[Source(bank: bank, card: card)] else { return nil }
-        return Request(bank: bank, card: card, source: frame)
+        return Request(bank: bank, card: card, source: frame, cents: cents)
     }
 }
 

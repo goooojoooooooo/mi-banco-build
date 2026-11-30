@@ -73,39 +73,51 @@ final class PantallasUITests: XCTestCase {
         XCTAssertTrue(waitUntil(10) { merchant.isHittable }, "El comercio del aviso ampliado no está a la vista")
     }
 
-    /// Abre «Tus tarjetas» (a ×10) y toca la tarjeta de Revolut. Devuelve cuando el vuelo ha acabado.
+    /// Abre «Tus tarjetas» (a ×10) y toca la tarjeta de Revolut.
     private func openRevolutFromTheFan(_ extra: [String]) {
-        launch(["-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes", "-MiBancoMotionScale", "10"] + extra)
+        launch(["-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes", "-MiBancoDemoCardMoment", "fan",
+                "-MiBancoMotionScale", "10"] + extra)
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
         XCTAssertTrue(waitUntil(90) { !self.element("launch-layer").exists }, "El arranque no terminó")
-        let carousel = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH %@", " de 4")).firstMatch
-        XCTAssertTrue(carousel.waitForExistence(timeout: 20), "Falta el carrusel")
-        carousel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 1.6)
+        // `-MiBancoDemoCardMoment fan`: tocar el segmento ya elegido («Todo») abre «Tus tarjetas» (también con Reducir
+        // movimiento, donde mantener pulsada la tarjeta no la levanta).
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        todo.tap()
         XCTAssertTrue(app.staticTexts["Tus tarjetas"].waitForExistence(timeout: 30), "No se abrió el abanico")
         let card = app.buttons["wallet-card-rev"]
         XCTAssertTrue(card.waitForExistence(timeout: 20), "Falta la tarjeta de Revolut en el abanico")
         XCTAssertTrue(waitUntil(30) { card.isHittable }, "La tarjeta de Revolut no se puede tocar")
         card.tap()
-        XCTAssertTrue(element("bank-header-balance").waitForExistence(timeout: 40), "No se abrió la pantalla del banco")
     }
 
     /// La copia que vuela enseña su cara (logo y nombre) en TODOS los fotogramas del vuelo: nunca una tarjeta en blanco
-    /// ni un hueco sin nada entre la cara y el fondo.
+    /// ni un hueco sin nada entre la cara y el fondo. Y sigue aterrizando como antes: la cabecera del banco no se ve
+    /// antes de que se pose la tarjeta y la copia no se funde sin destino.
     func testFlownCardKeepsItsFaceAllTheWay() throws {
         openRevolutFromTheFan([])
-        XCTAssertTrue(waitUntil(40) { self.shell()["aterrizajesTarjeta"] == "1" },
-                      "La tarjeta no aterrizó en la cabecera: \(shell())")
+        let header = element("bank-header-balance")
+        var seenBeforeLanding = false
+        let landed = waitUntil(40) {
+            if header.exists, header.isHittable, self.shell()["aterrizajesTarjeta"] == "0" { seenBeforeLanding = true }
+            return self.shell()["aterrizajesTarjeta"] == "1"
+        }
+        XCTAssertTrue(landed, "La tarjeta no aterrizó en la cabecera: \(shell())")
+        XCTAssertFalse(seenBeforeLanding, "La cabecera del banco se vio antes de que aterrizara la tarjeta")
+        XCTAssertEqual(shell()["vuelosSinDestino"], "0", "La copia se fundió sin llegar a la cabecera: \(shell())")
         XCTAssertTrue(waitUntil(20) { (Int(self.pantallas()["vuelosAcabados"] ?? "") ?? 0) >= 1 },
                       "El vuelo no acabó: \(pantallas())")
         let p = pantallas()
         XCTAssertGreaterThan(Int(p["vueloFotogramas"] ?? "") ?? 0, 5, "No se dibujó el vuelo: \(p)")
         XCTAssertEqual(p["vueloEnBlanco"], "0", "La tarjeta voló sin su cara (en blanco) en algunos fotogramas: \(p)")
+        XCTAssertTrue(waitUntil(15) { header.exists && header.isHittable }, "Aterrizada la tarjeta, la cabecera no aparece")
     }
 
     /// Con Reducir movimiento la tarjeta no viaja: ningún fotograma de vuelo, y el banco se abre igual.
     func testReduceMotionCardDoesNotTravel() throws {
         openRevolutFromTheFan(["-MiBancoReduceMotion"])
-        Thread.sleep(forTimeInterval: 2)
+        let header = element("bank-header-balance")
+        XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "Con Reducir movimiento no se abrió el banco")
         XCTAssertEqual(pantallas()["vueloFotogramas"], "0", "Con Reducir movimiento la tarjeta voló: \(pantallas())")
     }
 }

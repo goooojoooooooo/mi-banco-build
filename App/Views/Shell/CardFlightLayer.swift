@@ -5,15 +5,19 @@ import MiBancoCore
 ///
 /// Va en `RootView`, por encima de las pestañas y de la pantalla del banco abierta sobre Inicio, y por debajo de la hoja
 /// única y del bloqueo (otras capas). Cuando el abanico apunta un vuelo (`CardFlight.request`), la capa:
-/// 1. pone `landed = false` (la cabecera del banco espera) y dibuja una copia de la tarjeta donde estaba;
-/// 2. espera a que la cabecera apunte su sitio (`CardFlight.destination`) y vuela hasta él: sube, gira 25° × (0,6 +
-///    0,4·D) (D = lo lejos que va, 0…1), se inclina 9° hacia atrás y se eleva 20 pt a mitad de camino; la cara de la
-///    tarjeta se va antes del 34 % y la cara oscura de titanio (la de la cabecera) entra desde el 44 %: nunca se ven
-///    las dos a la vez;
-/// 3. al aterrizar: `landed = true` (la cabecera entra en ese instante), la petición se limpia y la copia se quita.
+/// 1. pone `landed = false` (la cabecera del banco espera) y dibuja, en el mismo instante, una copia de la tarjeta
+///    tocada justo donde estaba (su material, su logo, su nombre y su saldo, como en el abanico);
+/// 2. en cuanto la cabecera apunta su sitio (`CardFlight.destination`) vuela hasta él: su marco va del de la tarjeta al
+///    de la cabecera (con el logo y el nombre llegando encima del logo y el nombre de la cabecera), se eleva 20 pt a
+///    mitad de camino, se inclina 9° hacia atrás y gira apenas 6° × (0,6 + 0,4·D) (D = lo lejos que va, 0…1);
+/// 3. al aterrizar: `landed = true` y, a la vez, la copia se funde mientras la cabecera entra (un fundido cruzado con
+///    `\.motion`): ningún fotograma sin la tarjeta ni sin la cabecera.
+/// La cara de la tarjeta se ve en TODO el vuelo (Pantallas: antes se apagaba al 34 % y entraba una cara oscura vacía
+/// desde el 44 %; entre medias no se veía nada y después, una tarjeta en blanco).
 /// Si la cabecera no apunta su sitio a tiempo, la copia se funde donde está y la cabecera aparece igual.
-/// Con Reducir movimiento no hay vuelo: la cabecera se ve en el acto. Se cancela al bloquear, al salir de primer plano
-/// o si se abre la hoja única (`cancel`). La copia no lleva importes: nada que ocultar con el ojo.
+/// Con Reducir movimiento no hay vuelo: la pantalla del banco entra con un fundido y la cabecera se ve en el acto.
+/// Se cancela al bloquear, al salir de primer plano o si se abre la hoja única (`cancel`). El saldo de la copia sigue
+/// al ojo (máscara con el ojo cerrado), como en el abanico.
 struct CardFlightLayer: View {
     let flight: CardFlight
     /// Ya no se puede volar (bloqueo, fuera de primer plano, hoja abierta): se deja todo como si hubiera aterrizado.
@@ -34,8 +38,7 @@ struct CardFlightLayer: View {
     var body: some View {
         ZStack {
             if let current, let target {
-                CardFlyer(bank: current.bank, card: current.card)
-                    .frame(width: current.source.width, height: current.source.height)
+                CardFlyer(bank: current.bank, card: current.card, cents: current.cents)
                     .modifier(CardFlightEffect(
                         progress: progress, from: current.source, to: target, distance: Self.reach(current.source, target),
                         fading: fading))
@@ -67,6 +70,13 @@ struct CardFlightLayer: View {
         return min(1, d / 800)
     }
 
+    /// Dónde se posa la copia para que su logo y su nombre (dentro, a 20 pt del borde y en una fila de 34 pt que empieza
+    /// a 16 pt) caigan sobre el logo y el nombre de la cabecera, que empiezan en la esquina de `destination`.
+    static func landing(on destination: CGRect) -> CGRect {
+        CGRect(x: destination.minX - 20, y: destination.minY - 19,
+               width: destination.width + 40, height: destination.height + 19 + 16)
+    }
+
     private func start(_ request: CardFlight.Request) {
         // Una petición sin marco de origen (la de la demo `-MiBancoDemoFlightRequest`) no vuela: la cabecera espera y
         // aparece por su respaldo, como cuando un vuelo no llega.
@@ -83,7 +93,9 @@ struct CardFlightLayer: View {
         }
         flight.landed = false
         current = request
-        target = nil
+        // La copia se dibuja YA, encima de la tarjeta tocada: así sigue a la vista cuando el abanico se va y la pantalla
+        // del banco aún no ha apuntado su cabecera (antes, en ese hueco, no había ni tarjeta ni cabecera).
+        target = request.source
         progress = 0
         fading = false
         run += 1
@@ -107,24 +119,30 @@ struct CardFlightLayer: View {
             withAnimation(motion.fade) { fading = true }
             try? await Task.sleep(for: .seconds(motion.fadeDuration))
             land(onHeader: false)
+            clear()
             return
         }
-        target = destination
+        target = Self.landing(on: destination)
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
         // Aterriza cuando el muelle se ha posado (una pausa que lee `\.motion`; la `completion` de una animación puede
         // llegar al instante con la app cargada).
         try? await Task.sleep(for: .seconds(spec.response))
         guard !Task.isCancelled else { return }
-        land(onHeader: true)
+        // Fundido cruzado: la cabecera entra mientras la copia se va, con el mismo fundido.
+        withAnimation(motion.fade) {
+            fading = true
+            land(onHeader: true)
+        }
+        try? await Task.sleep(for: .seconds(motion.fadeDuration))
+        guard !Task.isCancelled else { return }
+        clear()
     }
 
     /// `onHeader`: la copia voló hasta el sitio de la cabecera; si no, se fundió donde estaba (respaldo sin destino).
     private func land(onHeader: Bool) {
         flight.landed = true
         flight.request = nil
-        current = nil
-        target = nil
         #if DEBUG
         // Ronda 1 (I-4): aparte, los aterrizajes en la cabecera y los fundidos sin destino.
         if onHeader {
@@ -136,68 +154,65 @@ struct CardFlightLayer: View {
         #endif
     }
 
+    /// Quita la copia (ya fundida).
+    private func clear() {
+        current = nil
+        target = nil
+        fading = false
+    }
+
     private func cancel() {
         guard current != nil || flight.request != nil else { return }
         run += 1
         flight.landed = true
         flight.request = nil
-        current = nil
-        target = nil
+        clear()
     }
 }
 
-/// La copia que vuela: la cara de la tarjeta (material del banco, logo y nombre; sin importes) y, detrás, la cara oscura
-/// de titanio en diagonal que es el fondo de la cabecera del banco. Cuál se ve lo decide `CardFlightEffect`.
+/// La copia que vuela: la misma tarjeta del abanico (material del banco, logo, nombre y saldo con su máscara), con el
+/// logo creciendo de 26 a 28 pt, el tamaño del de la cabecera donde aterriza.
 private struct CardFlyer: View {
     let bank: BankID
     let card: AccountCard
+    let cents: Int?
 
-    @Environment(\.cardFlightFace) private var face
+    @Environment(\.cardFlightProgress) private var progress
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-        ZStack {
-            ZStack(alignment: .topLeading) {
-                CardSurface(material: card.material, moves: false)
-                HStack(spacing: 8) {
-                    BankLogo(bank: bank, size: 22)
-                    Text(bank.displayName)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                BankLogo(bank: bank, size: 26 + 2 * progress)
+                Text(card.spokenName)
+                    .titan(.cardTitle)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let cents {
+                    MaskedAmountText(formatEUR(cents), masked: maskedEUR(cents, sign: false))
                         .titan(.cardTitle)
-                        .foregroundStyle(Theme.label)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                .padding(16)
             }
-            .opacity(face.front)
-            shape
-                .fill(LinearGradient(
-                    colors: [Color(white: 0.16), Color(white: 0.07), Color(white: 0.12)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                .opacity(face.back)
+            .frame(minHeight: 34)
+            Spacer(minLength: 0)
         }
-        .clipShape(shape)
-    }
-}
-
-/// Qué cara de la copia se ve (0…1 cada una). Nunca las dos a la vez: la de delante se va antes del 34 % del vuelo y la
-/// de detrás entra desde el 44 %.
-struct CardFlightFace: Equatable {
-    var front: Double = 1
-    var back: Double = 0
-
-    static func at(_ k: CGFloat) -> CardFlightFace {
-        let front = max(0, min(1, 1 - Double(k) / 0.34))
-        let back = max(0, min(1, (Double(k) - 0.44) / 0.3))
-        return CardFlightFace(front: front, back: back)
+        .foregroundStyle(Theme.label)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(CardSurface(material: card.material, moves: false))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 }
 
 extension EnvironmentValues {
-    @Entry var cardFlightFace = CardFlightFace()
+    /// Lo avanzado del vuelo (0…1) para la copia que vuela.
+    @Entry var cardFlightProgress: CGFloat = 0
 }
 
-/// El vuelo de la copia, solo con transformaciones: va del marco de origen al de la cabecera (posición y escala en los
-/// dos ejes), sube 20 pt a mitad de camino, gira en el plano y se inclina hacia atrás; y elige la cara que se ve.
+/// El vuelo de la copia: su marco va del de origen al de llegada (posición y tamaño; el contenido se recoloca, no se
+/// estira), sube 20 pt a mitad de camino, se inclina hacia atrás y gira apenas en el plano.
 private struct CardFlightEffect: ViewModifier, Animatable {
     var progress: CGFloat
     let from: CGRect
@@ -215,15 +230,16 @@ private struct CardFlightEffect: ViewModifier, Animatable {
         let arc = sin(.pi * min(k, 1))
         let x = from.midX + (to.midX - from.midX) * k
         let y = from.midY + (to.midY - from.midY) * k - 20 * arc
-        let sx = 1 + (to.width / max(from.width, 1) - 1) * k
-        let sy = 1 + (to.height / max(from.height, 1) - 1) * k
-        let spin = 25 * (0.6 + 0.4 * distance) * arc
-        let _ = probe(CardFlightFace.at(k).front)
+        let width = max(1, from.width + (to.width - from.width) * k)
+        let height = max(1, from.height + (to.height - from.height) * k)
+        let spin = 6 * (0.6 + 0.4 * distance) * arc
+        // La cara (logo y nombre) se dibuja siempre, a opacidad plena: solo se apaga con el fundido del aterrizaje.
+        let _ = probe(1)
         content
-            .environment(\.cardFlightFace, CardFlightFace.at(k))
+            .environment(\.cardFlightProgress, min(k, 1))
+            .frame(width: width, height: height)
             .rotation3DEffect(.degrees(9 * arc), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotationEffect(.degrees(spin))
-            .scaleEffect(x: sx, y: sy)
             .position(x: x, y: y)
     }
 

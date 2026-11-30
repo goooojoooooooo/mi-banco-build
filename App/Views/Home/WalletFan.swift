@@ -150,7 +150,9 @@ struct WalletFan: View {
     /// de detrás (su escalón de 60 ms más lo que tarda el muelle en abrir ese tramo). Antes, solo la tarjeta: los textos
     /// de varias tarjetas nunca se ven montados unos sobre otros.
     private func labelDelay(_ index: Int, step: CGFloat) -> Double {
-        guard !motion.reduce else { return 0 }
+        // La de delante del montón (la última) no la tapa ninguna: su nombre y su saldo se ven desde el primer fotograma
+        // (Pantallas: antes el abanico empezaba con una tarjeta en blanco).
+        guard !motion.reduce, index < cards.count - 1 else { return 0 }
         let share = step > 6 ? min(1, (30 - 6) / (step - 6)) : 1
         return motion.stagger(index, firstGap: 0.06, decay: 1) + motion.seconds(0.30 * share)
     }
@@ -200,7 +202,8 @@ struct WalletFan: View {
         #if DEBUG
         HomeProbe.shared.fanPicked = card.rawValue
         #endif
-        if let bank = card.bank, let flight, let flightRequest = flight.makeRequest(bank: bank, card: card) {
+        if let bank = card.bank, let flight,
+           let flightRequest = flight.makeRequest(bank: bank, card: card, cents: cents(for: card)) {
             // Mientras no exista la capa que hace volar la tarjeta, la cabecera del banco se ve en el acto (`landed`):
             // abrir el banco funciona como siempre. La capa del vuelo pondrá `landed = false` al despegar.
             flight.landed = true
@@ -247,8 +250,8 @@ private struct FlightSource: ViewModifier {
 }
 
 /// Dónde está cada tarjeta del abanico. Recogida: bajo la tarjeta levantada, algo más pequeña e inclinada hacia atrás.
-/// Abierta: en su escalón. Elegida: en su escalón, un 4 % más grande. Las demás, al elegir: caen 300 pt, al 88 %,
-/// inclinadas y al 20 %. Cada tarjeta se abre con su retraso (60 ms × su puesto).
+/// Abierta: en su escalón. Elegida: en su escalón, a su tamaño (la copia que vuela sale encima, justo sobre ella).
+/// Las demás, al elegir: caen 300 pt, al 88 %, inclinadas y al 20 %. Cada tarjeta se abre con su retraso (60 ms × su puesto).
 private struct FanPlacement: ViewModifier {
     enum Phase { case fanned, chosen, dropped }
 
@@ -277,7 +280,7 @@ private struct FanPlacement: ViewModifier {
         let open = placed || reduce
         let dropped = state == .dropped
         let y: CGFloat = open ? slotY + (dropped && !reduce ? 300 : 0) : startY + CGFloat(index) * 6
-        let scale: CGFloat = !open ? 0.94 : (state == .chosen && !reduce ? 1.04 : (dropped && !reduce ? 0.88 : 1))
+        let scale: CGFloat = !open ? 0.94 : (dropped && !reduce ? 0.88 : 1)
         let lean: Double = reduce ? 0 : (!open ? 14 : (dropped ? 12 : 0))
         content
             .rotation3DEffect(.degrees(lean), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.5)

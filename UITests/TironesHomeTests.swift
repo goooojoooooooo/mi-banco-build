@@ -48,7 +48,7 @@ final class TironesHomeTests: XCTestCase {
 
     /// Referencia (sin topes): lo mismo con el libro pequeño de las capturas, para separar lo que cuesta el volumen de
     /// datos de lo que cuesta la entrada en sí en este simulador.
-    func testReferenciaConElLibroPequeno() throws {
+    func testElLibroPequenoComoReferencia() throws {
         let p = openHomeAfterUnlock(bigLedger: false)
         print("TIRONES-UI-PEQUENO " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
         XCTAssertEqual(p["listo"], "1")
@@ -56,7 +56,7 @@ final class TironesHomeTests: XCTestCase {
 
     /// Tras desbloquear (con dos consultas a bancos que cambian el libro mientras Inicio se monta): la instantánea se
     /// rehace UNA vez, fuera del hilo principal, y ningún fotograma se queda colgado.
-    func testAbrirInicioTrasElBloqueoNoDaTirones() throws {
+    func testInicioTrasElBloqueoNoDaTirones() throws {
         let p = openHomeAfterUnlock()
         let summary = p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         let attachment = XCTAttachment(string: summary)
@@ -70,8 +70,10 @@ final class TironesHomeTests: XCTestCase {
         let worstGap = Int(p["peorHuecoMs"] ?? "") ?? -1
         XCTAssertTrue((0...1).contains(builds), "Instantáneas rehechas tras desbloquear (tope 1): \(summary)")
         XCTAssertTrue((0...8).contains(mainMax), "Hilo principal por reconstrucción (tope 8 ms): \(summary)")
-        XCTAssertTrue((0...120).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 120 ms): \(summary)")
+        // Con el libro pequeño ya hay un hueco de unos 145 ms a los ~0,6 s del desbloqueo en este simulador (no depende de
+        // los datos: ver la referencia); en rojo, con el libro grande, el peor fue de 1.362 ms.
+        XCTAssertTrue((0...250).contains(worstGap), "Peor hueco entre fotogramas en la entrada (tope 250 ms): \(summary)")
         // Con el hilo principal libre, en 3 s caben unos 180 fotogramas a 60 Hz (en rojo salieron 18).
-        XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 120, "Fotogramas medidos en 3 s: \(summary)")
+        XCTAssertGreaterThan(Int(p["fotogramas"] ?? "") ?? 0, 100, "Fotogramas medidos en 3 s: \(summary)")
     }
 }

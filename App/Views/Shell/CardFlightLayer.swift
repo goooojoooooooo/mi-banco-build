@@ -141,7 +141,9 @@ struct CardFlightLayer: View {
         // tiene que posarse donde el rótulo ACABA, no donde estaba al despegar. `travel` no se anima: el avance del muelle
         // lo multiplica, así que cada ajuste es de una fracción de punto por fotograma. Aterriza cuando el muelle se ha
         // posado (una pausa que lee `\.motion`; la `completion` de una animación puede llegar al instante).
-        let end = Date().addingTimeInterval(spec.response)
+        // A 1,25 × la respuesta el muelle está a menos de un punto: los dos rótulos coinciden al empezar el fundido (a 1 ×
+        // quedaban casi 2 pt, medido en la sonda `desfaseRotulo`).
+        let end = Date().addingTimeInterval(spec.response * 1.25)
         while Date() < end {
             try? await Task.sleep(for: .milliseconds(16))
             if Task.isCancelled { return }

@@ -32,10 +32,11 @@ final class TironesHomeTests: XCTestCase {
     }
 
     /// Bloqueo → Inicio con el libro grande y las consultas de la apertura; devuelve la sonda ya cerrada.
-    private func openHomeAfterUnlock() -> [String: String] {
+    private func openHomeAfterUnlock(bigLedger: Bool = true) -> [String: String] {
         app = XCUIApplication()
-        app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoBigLedger", "-MiBancoDemoPerfProbe", "-MiBancoDemoOpenSync",
+        app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoPerfProbe", "-MiBancoDemoOpenSync",
                                "-MiBancoDemoLock", "-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+            + (bigLedger ? ["-MiBancoDemoBigLedger"] : [])
         app.launch()
         // El bloqueo de demo se quita solo a los ~4 s y la sonda se cierra 3 s después del montaje.
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 40), "Inicio no aparece tras el bloqueo")
@@ -43,6 +44,14 @@ final class TironesHomeTests: XCTestCase {
         XCTAssertTrue(waitUntil(60) { probe.exists && ((probe.value as? String) ?? "").hasPrefix("listo=1") },
                       "La sonda de tirones no se cerró: «\((probe.value as? String) ?? "-")»")
         return pairs((probe.value as? String) ?? "")
+    }
+
+    /// Referencia (sin topes): lo mismo con el libro pequeño de las capturas, para separar lo que cuesta el volumen de
+    /// datos de lo que cuesta la entrada en sí en este simulador.
+    func testReferenciaConElLibroPequeno() throws {
+        let p = openHomeAfterUnlock(bigLedger: false)
+        print("TIRONES-UI-PEQUENO " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        XCTAssertEqual(p["listo"], "1")
     }
 
     /// Tras desbloquear (con dos consultas a bancos que cambian el libro mientras Inicio se monta): la instantánea se
@@ -54,6 +63,8 @@ final class TironesHomeTests: XCTestCase {
         attachment.name = "Sonda de tirones"
         attachment.lifetime = .keepAlways
         add(attachment)
+        // Las cifras también en el registro de CI (pase o no la prueba), para comparar antes y después.
+        print("TIRONES-UI " + summary)
         let builds = Int(p["reconstrucciones"] ?? "") ?? -1
         let mainMax = Int(p["principalMaxMs"] ?? "") ?? -1
         let worstGap = Int(p["peorHuecoMs"] ?? "") ?? -1

@@ -38,6 +38,8 @@ extension DemoMode {
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastFrame: CFTimeInterval?
     @ObservationIgnored private var gaps: [Double] = []
+    /// Dónde cae cada hueco: milisegundos desde el desbloqueo hasta el fotograma que lo cierra.
+    @ObservationIgnored private var gapEnds: [Double] = []
     @ObservationIgnored private var builds: [(at: CFTimeInterval, mainMs: Double, totalMs: Double)] = []
     @ObservationIgnored private var launchBuilds = 0
     @ObservationIgnored private var launchMainMs = 0.0
@@ -75,7 +77,10 @@ extension DemoMode {
     private func frame(_ link: CADisplayLink) {
         guard let revealAt else { return }
         let t = link.timestamp
-        if let lastFrame, t - revealAt <= Self.window { gaps.append((t - lastFrame) * 1_000) }
+        if let lastFrame, t - revealAt <= Self.window {
+            gaps.append((t - lastFrame) * 1_000)
+            gapEnds.append((t - revealAt) * 1_000)
+        }
         lastFrame = t
     }
 
@@ -86,7 +91,13 @@ extension DemoMode {
         link = nil
         let worst = gaps.max() ?? 0
         let frame = gaps.sorted().dropLast(gaps.count / 2).last ?? 0
-        let hitches = gaps.filter { $0 > 2.5 * max(frame, 8) }.count
+        let limit = 2.5 * max(frame, 8)
+        let hitches = gaps.filter { $0 > limit }.count
+        // Los ocho peores, «hueco@momento» (ms; el momento, desde el desbloqueo), en orden de tiempo.
+        let worstEight = gaps.indices.filter { gaps[$0] > limit }.sorted { gaps[$0] > gaps[$1] }.prefix(8).sorted()
+        let gapList = worstEight.map { "\(Int(gaps[$0].rounded()))@\(Int(gapEnds[$0].rounded()))" }.joined(separator: ",")
+        let reveal = revealAt ?? 0
+        let publishedAt = builds.map { String(Int((($0.at - reveal) * 1_000).rounded())) }.joined(separator: ",")
         let mainMax = builds.map(\.mainMs).max() ?? 0
         let mainSum = builds.reduce(0) { $0 + $1.mainMs }
         let totalMax = builds.map(\.totalMs).max() ?? 0
@@ -94,7 +105,8 @@ extension DemoMode {
         summary = [
             "listo=1", "reconstrucciones=\(builds.count)", "principalMaxMs=\(r(mainMax))", "principalSumaMs=\(r(mainSum))",
             "totalMaxMs=\(r(totalMax))", "peorHuecoMs=\(r(worst))", "fotogramaMs=\(r(frame))", "tirones=\(hitches)",
-            "fotogramas=\(gaps.count)", "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
+            "fotogramas=\(gaps.count)", "huecos=\(gapList.isEmpty ? "-" : gapList)",
+            "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)", "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
         ].joined(separator: ";")
     }
 

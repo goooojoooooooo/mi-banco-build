@@ -29,31 +29,34 @@ import Testing
 
     struct Notice: Sendable, CustomTestStringConvertible {
         let title: String?
+        var subtitle: String?
         let body: String
         let outcome: Outcome
-        var testDescription: String { (title.map { $0 + " | " } ?? "") + body }
+        var testDescription: String {
+            [title, subtitle.map { "(" + $0 + ")" }, body].compactMap { $0 }.joined(separator: " | ")
+        }
     }
 
-    private static func pay(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil) -> Notice {
-        Notice(title: title, body: body, outcome: .record(.payment, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
+    private static func pay(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil, subtitle: String? = nil) -> Notice {
+        Notice(title: title, subtitle: subtitle, body: body, outcome: .record(.payment, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
     }
 
-    private static func income(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil) -> Notice {
-        Notice(title: title, body: body, outcome: .record(.income, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
+    private static func income(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil, subtitle: String? = nil) -> Notice {
+        Notice(title: title, subtitle: subtitle, body: body, outcome: .record(.income, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
     }
 
     /// Sin leer con su cifra.
-    private static func unread(_ body: String, title: String? = nil) -> Notice {
-        Notice(title: title, body: body, outcome: .unreadable)
+    private static func unread(_ body: String, title: String? = nil, subtitle: String? = nil) -> Notice {
+        Notice(title: title, subtitle: subtitle, body: body, outcome: .unreadable)
     }
 
     /// Sin leer y sin cifra (para el banco).
-    private static func unreadWithoutAmount(_ body: String, title: String? = nil) -> Notice {
-        Notice(title: title, body: body, outcome: .noAmount)
+    private static func unreadWithoutAmount(_ body: String, title: String? = nil, subtitle: String? = nil) -> Notice {
+        Notice(title: title, subtitle: subtitle, body: body, outcome: .noAmount)
     }
 
-    private static func ignored(_ body: String, title: String? = nil) -> Notice {
-        Notice(title: title, body: body, outcome: .ignore)
+    private static func ignored(_ body: String, title: String? = nil, subtitle: String? = nil) -> Notice {
+        Notice(title: title, subtitle: subtitle, body: body, outcome: .ignore)
     }
 
     // MARK: Re-revisión 1
@@ -407,7 +410,98 @@ import Testing
         unread("Paid $10.00 at Amazon (€9.20). Get €5 when you invite a friend"),
     ]
 
-    static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling + safeDefaults + fifthReview
+    // MARK: Cierre (re-revisión 5 y la adjudicación del controlador)
+
+    static let closing: [Notice] = [
+        // I-1: un imperativo de petición con mayúscula en mitad de la frase.
+        unread("Payment of €20.00 at Amazon", title: "Please Approve Payment"),
+        unread("Payment of €20.00 at Amazon", title: "Please Confirm Your Purchase"),
+        unread("Compra de 20,00 € en Amazon", title: "Por Favor Confirma tu Compra"),
+        unread("Please Approve Payment of €20.00 at Amazon"),
+        unread("Compra con tarjeta en Confirma SL por 12,50 €"),
+        pay("Has pagado 12,50 € en Confirma SL", 1_250, "Confirma SL"),
+        // I-2: palabras de un aviso que no es un movimiento hecho, en un título con mayúsculas iniciales.
+        unread("Payment of €20.00 at Zara", title: "Payment Unsuccessful"),
+        unread("Pago con tarjeta de 20,00 € en Zara", title: "Pago Devuelto"),
+        unread("Payment of €9.99 to Netflix", title: "Payment Reminder"),
+        unread("Payment of €45.00 to Vodafone", title: "Payment Due"),
+        unread("You spent €20.00 at Zara", title: "Spending Limit"),
+        unread("Payment of €20.00 at Zara", title: "Payment unsuccessful"),
+        unread("Compra en Limit Bar por 5,00 €"),
+        unread("Has pagado 5,00 €", title: "Mañana Café"),
+        // I-5: un fallo dicho con una negación en otra frase o línea.
+        unread("Operación no autorizada\nCompra de 12,50 € en Zara"),
+        unread("Compra de 12,50 € en Zara. Operación no realizada"),
+        unread("Pago con tarjeta de 12,50 € en Zara. No autorizado"),
+        unread("Card payment of €12.50 at Zara. Not approved"),
+        unread("Payment of €12.50 at Zara\nNot successful"),
+        unread("Payment of €12.50 at Zara. It wasn't processed"),
+        unread("Pago de 12,50 € en Zara\nNo se ha efectuado"),
+        unread("Compra de 12,50 € en Zara\nNo ha sido posible completar la operación"),
+        unread("Compra de 12,50 € en Zara", title: "Compra no realizada"),
+        pay("Has pagado 20 € en Zara. Si no has realizado esta compra, bloquea tu tarjeta", 2_000, "Zara"),
+        pay("Has pagado 20 € en Zara. ¿No has realizado esta compra? Bloquea tu tarjeta", 2_000, "Zara"),
+        pay("Paid €20 at Zara. If you have not authorised this payment, freeze your card", 2_000, "Zara"),
+        // I-4: una etiqueta que es una marca con otra terminación.
+        unread("Regalo: reembolso de 10 € en Zara"),
+        unread("Regalos: pago de 5 € a tu amigo"),
+        unread("Black Fridays: compra de 50 € en Zara"),
+        unread("Te regalamos: reembolso de 10 € en Zara"),
+        income("Promo: reembolso de 10 € en Zara", 1_000, "Zara"),
+        // Aprobaciones y futuros fuera de las listas cerradas.
+        unread("Tu compra de 20,00 € en Amazon necesita tu aprobación"),
+        unread("Payment of €20.00 at Amazon requires your approval"),
+        unread("Pago de 20,00 € en Amazon esperando aprobación"),
+        unread("Se requiere autenticación para tu compra de 20,00 € en Amazon"),
+        unread("Pago de 20,00 € en Amazon. Abre la app para aprobarlo"),
+        unread("Tu pago de 9,99 € a Netflix se realizará el lunes"),
+        unread("Your Netflix payment of €9.99 will be taken tomorrow"),
+        unread("Pago de 20,00 € en Amazon pendiente de firma"),
+        pay("Autorización pendiente: 8,40 € en Café Central", 840, "Café Central"),
+        pay("Has pagado 12,50 € en Zara. ¿Necesitas ayuda?", 1_250, "Zara"),
+        // «límite» solo en la frase de la cifra.
+        unread("Has pagado 12,50 € en Zara. Mañana verás el cargo en tu cuenta"),
+        pay("Has pagado 12,50 € en Zara. Te quedan 87,50 € de tu límite mensual", 1_250, "Zara"),
+        pay("You spent €12.50 at Zara. You have €87.50 left of your monthly limit", 1_250, "Zara"),
+        unread("Has pagado 12,50 € en Zara. Próximo cargo el día 5"),
+        unread("Has pagado 12,50 € en Zara. Consigue un 5 % la próxima vez"),
+        pay("Has pagado 12,50 € en Zara. Límite disponible: 300,00 €", 1_250, "Zara"),
+        unread("Paid €4.50", title: "Not Just Coffee"),
+        unread("Paid €12.50 at Not Just Coffee"),
+        // M-d, m-e y m-f.
+        pay("PAGO CON TARJETA Y PIN 01/12/2026 12,50 EUR EN ZARA", 1_250, "ZARA"),
+        pay("Pago con tarjeta *1234 con PIN: 12,50 € en Zara", 1_250, "Zara"),
+        unreadWithoutAmount("Has recibido una transferencia. Verifica el importe en la app"),
+        unreadWithoutAmount("You received money from Ana. Verify your balance in the app"),
+        ignored("Confirma tu compra de 20,00 € en Amazon"),
+        ignored("Confirma tu pago de 20 €"),
+        ignored("Approve payment of €20 at Amazon"),
+        ignored("3DS: compra de 12,50 € en Zara completada"),
+        // I-3 (aparcado): líneas todas en mayúsculas o todas en minúsculas.
+        pay("PAGO DE 9,99 EUR A NETFLIX MAÑANA", 999, "NETFLIX MAÑANA"),
+        pay("pago de 9,99 € a netflix mañana", 999, "netflix mañana"),
+        pay("PAYMENT OF €20.00 AT ZARA WAS UNSUCCESSFUL", 2_000, "ZARA WAS UNSUCCESSFUL"),
+        pay("PAGO CON TARJETA DE 20,00 EUR EN ZARA DEVUELTO", 2_000, "ZARA DEVUELTO"),
+        pay("PAGO DE 20 EUR EN ZARA SIN EXITO", 2_000, "ZARA SIN EXITO"),
+        pay("CARD PAYMENT OF €20.00 AT ZARA RETURNED", 2_000, "ZARA RETURNED"),
+        // El cero.
+        unread("Has pagado 0,00 € en Apple\nGana Fitness · 25,00 €"),
+        unread("Has pagado 0,00 € en Apple (12,50 USD)"),
+        income("Has recibido 0,00 €. Te han enviado 20,00 €", 2_000, nil),
+        pay("Has pagado 0 € en Apple. Has pagado 12 € en Zara", 1_200, "Zara"),
+        // Otros.
+        pay("Autorización 482913: has pagado 12,50 € en Zara", 1_250, "Zara"),
+        pay("Has pagado 12,50 €", 1_250, "Zara — gracias", title: "Zara — gracias"),
+        pay("Has pagado 20,00 €", 2_000, "Zara", title: "Zara"),
+        // Con subtítulo: cuenta como una línea más del cuerpo (no es el título).
+        unread("Compra de 12,50 € en Zara", subtitle: "Operación no realizada"),
+        pay("12,50 €", 1_250, "Zara", title: "Zara", subtitle: "Pago con tarjeta"),
+        pay("Has pagado 12,50 €", 1_250, nil, title: "Revolut", subtitle: "Mercadona"),
+        pay("Has pagado 12,50 €", 1_250, "Zara", title: "Zara", subtitle: "Gana 5 € invitando"),
+        unread("Compra de 20,00 € en Amazon", subtitle: "Confirma tu compra"),
+    ]
+
+    static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling + safeDefaults + fifthReview + closing
 
     private static let noon = Date(timeIntervalSinceReferenceDate: 1_800_000_000)
 
@@ -417,7 +511,7 @@ import Testing
 
     @Test(arguments: IntegracionRonda4CorpusTests.corpus)
     func theReaderGivesTheExpectedOutcome(_ notice: Notice) {
-        let result = parseNotification(bank: .rev, title: notice.title, subtitle: nil, body: notice.body)
+        let result = parseNotification(bank: .rev, title: notice.title, subtitle: notice.subtitle, body: notice.body)
         switch notice.outcome {
         case .record(let kind, let cents, let merchant):
             guard case .movement(let m) = result else {
@@ -442,7 +536,8 @@ import Testing
     @Test(arguments: IntegracionRonda4CorpusTests.corpus)
     func theLedgerKeepsTheSameOutcome(_ notice: Notice) {
         var ledger = Ledger()
-        let outcome = ledger.ingest(.notification(bank: .rev, title: notice.title, subtitle: nil, body: notice.body), now: Self.noon)
+        let outcome = ledger.ingest(.notification(bank: .rev, title: notice.title, subtitle: notice.subtitle, body: notice.body),
+                                    now: Self.noon)
         switch notice.outcome {
         case .record(let kind, let cents, _):
             guard case .stored(let movement) = outcome else {

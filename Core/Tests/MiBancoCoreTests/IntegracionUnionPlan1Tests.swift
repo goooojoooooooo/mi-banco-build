@@ -130,3 +130,70 @@ private func fetches(_ link: BankLinkInfo, _ trigger: SyncTrigger, at now: Date,
         #expect(skipped > 200)
     }
 }
+
+// MARK: - Cierre (B-1): la consulta por aviso y la de guardar la remunerada nunca son la cuarta de las 24 h
+
+@Suite struct UnattendedQueriesLeaveTheOwnersSlotTests {
+    private let savings = SyncPolicy.savingsBaselineTrigger
+
+    @Test func afterTwoManualRefreshesLastNightTheyAreSkipped() {
+        // «Actualizar ahora» a las 22:00 y a las 23:00 de ayer y primera apertura hoy a las 08:00: son 3 en 24 h. A las
+        // 15:00, ni la consulta por aviso ni la de guardar se hacen (serían la cuarta); la del dueño sigue libre.
+        let link = limitedLink([(nov(19, 22), .manual), (nov(19, 23), .manual), (nov(20, 8), .firstOpen)])
+        #expect(!fetches(link, savings, at: nov(20, 15)))
+        #expect(!fetches(link, .notice, at: nov(20, 15)))
+        if case .skip(.budgetUsed) = decision(link, savings, at: nov(20, 15)) {
+        } else {
+            Issue.record("La de guardar debía saltarse por cupo")
+        }
+        if case .skip(.budgetUsed) = decision(link, .notice, at: nov(20, 15)) {
+        } else {
+            Issue.record("La consulta por aviso debía saltarse por cupo")
+        }
+        #expect(fetches(link, .manual, at: nov(20, 15)))
+        // Con una sola de anoche caben (3 con ella) y, después, la del dueño sigue teniendo sitio.
+        let lighter = limitedLink([(nov(19, 23), .manual), (nov(20, 8), .firstOpen)])
+        #expect(fetches(lighter, savings, at: nov(20, 15)))
+        #expect(fetches(lighter, .notice, at: nov(20, 15)))
+        // Cuando caduca la de las 22:00, vuelven a caber.
+        #expect(fetches(link, .notice, at: nov(20, 22, 1)))
+    }
+
+    @Test func theRulesForOpensAndManualRefreshesDoNotChange() {
+        // Con 3 en 24 h, una apertura (pasadas las 4 h) y «Actualizar ahora» siguen pudiendo ser la cuarta.
+        let link = limitedLink([(nov(19, 22), .manual), (nov(19, 23), .manual), (nov(20, 8), .firstOpen)])
+        #expect(fetches(link, .appOpen, at: nov(20, 15)))
+        #expect(fetches(link, .manual, at: nov(20, 15)))
+    }
+
+    /// Consultas a caballo entre dos días (20:00 y 23:00 de ayer, 08:00 y 12:00 de hoy), de cualquier tipo: siempre que la
+    /// consulta por aviso o la de guardar se hace a las 15:00, con ella hay como mucho 3 en las 24 h y «Actualizar ahora»
+    /// sigue pudiendo consultar.
+    @Test func acrossTwoDaysTheOwnerAlwaysKeepsASlot() {
+        let kinds: [QuotaKind?] = [nil, .firstOpen, .open, .background, .manual, .notice]
+        let slots = [nov(19, 20), nov(19, 23), nov(20, 8), nov(20, 12)]
+        for trigger in [savings, SyncTrigger.notice] {
+            var ran = 0
+            var skipped = 0
+            for a in kinds { for b in kinds { for c in kinds { for d in kinds {
+                var queries: [(Date, QuotaKind)] = []
+                for (at, kind) in zip(slots, [a, b, c, d]) {
+                    if let kind { queries.append((at, kind)) }
+                }
+                let link = limitedLink(queries)
+                let label = queries.map { "\($0.1.rawValue)" }.joined(separator: ",")
+                guard fetches(link, trigger, at: nov(20, 15)) else {
+                    skipped += 1
+                    continue
+                }
+                ran += 1
+                let kind = SyncPolicy.quotaKind(link, trigger: trigger, now: nov(20, 15), localCalendar: madrid)
+                let after = link.recordingAttempt(at: nov(20, 15), kind: kind).recordingSuccess(at: nov(20, 15))
+                #expect(after.quotaWindow(now: nov(20, 15, 3)).count <= SyncPolicy.perDay - 1, "\(label)")
+                #expect(fetches(after, .manual, at: nov(20, 15, 3)), "\(label)")
+            } } } }
+            #expect(ran >= 10)
+            #expect(skipped > 200)
+        }
+    }
+}

@@ -107,13 +107,18 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(asked(l, now: nov(11, 20)).isEmpty)
     }
 
-    @Test func bookedRowArrivingWhileBothPendingRowsStayIsAsked() {
-        // Los tres presentes (ronda 5): el apuntado tiene dos pendientes posibles con resultados distintos, así que se
-        // pregunta; los pendientes, que siguen, conservan lo suyo: uno fuera y otro contado.
+    @Test func bookedRowArrivingWhileBothPendingRowsStayWaitsUntilOneLeaves() {
+        // Los tres presentes (cierre): sus dos pendientes posibles siguen y ya llevan la cuenta, así que el apuntado no se
+        // decide, no cuenta ni se pregunta todavía. Los pendientes conservan lo suyo: uno fuera y otro contado.
         var l = cancelledAndRedone()
         reconcile(&l, [pending("pc"), pending("p2"), booked("b2")], now: nov(10, 18))
         #expect(moved(l, now: nov(10, 20)) == 2_000)
-        #expect(asked(l, now: nov(10, 20)) == ["b2"])
+        #expect(asked(l, now: nov(10, 20)).isEmpty)
+        // Se va `pc`: ahora se decide. Dos pendientes posibles con resultados distintos: se pregunta. `p2` sigue contando.
+        reconcile(&l, [pending("p2"), booked("b2")], now: nov(10, 22))
+        #expect(refs(l) == ["b2", "p2"])
+        #expect(asked(l, now: nov(10, 23)) == ["b2"])
+        #expect(moved(l, now: nov(10, 23)) == 2_000)
     }
 
     @Test func bothPendingRowsVanishInTheSyncWhereTheBookedRowArrives() {
@@ -298,8 +303,8 @@ private func cancelledYesRedoneAdd() -> Ledger {
 
     @Test func olderLingeringPendingNeverExcludesANewerTransferOfAnotherDay() {
         // `p1` es del día 9, de antes de la base; `p2` del día 10, posterior. Llega `b2` (día 11) con los dos presentes:
-        // puede ser de cualquiera (los dos caben en la ventana) y los resultados son distintos, así que se pregunta desde
-        // que llega (ronda 5) y sigue así cuando `p2` se va. `p1` nunca lo deja fuera en silencio.
+        // puede ser de cualquiera (los dos caben en la ventana). Mientras los dos siguen no se decide (cierre); cuando `p2`
+        // se va, los resultados son distintos y se pregunta. `p1` nunca lo deja fuera en silencio.
         var l = Ledger(state: LedgerState())
         reconcile(&l, [pending("p1", day: 9)], now: nov(9, 20))
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
@@ -308,7 +313,7 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(moved(l, now: nov(10, 20)) == 2_000)
         reconcile(&l, [pending("p1", day: 9), pending("p2"), booked("b2", day: 11)], now: nov(11, 9))
         #expect(moved(l, now: nov(11, 10)) == 2_000)
-        #expect(asked(l, now: nov(11, 10)) == ["b2"])
+        #expect(asked(l, now: nov(11, 10)).isEmpty)
         reconcile(&l, [pending("p1", day: 9), booked("b2", day: 11)], now: nov(11, 14))
         #expect(refs(l) == ["b2", "p1"])
         #expect(asked(l, now: nov(11, 20)) == ["b2"])

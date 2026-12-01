@@ -198,8 +198,18 @@ final class NyxAskUITests: XCTestCase {
             if allow.exists { allow.tap() } else if alert.buttons.count > 0 { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
         }
 
-        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
-                      "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
+        let listening = waitUntil(10) { self.probeValue().contains("escuchando=1") }
+        if !listening {
+            // Diagnóstico temporal (ronda 1): qué hay en pantalla cuando falta la sonda.
+            let diag = app.descendants(matching: .any).matching(identifier: "nyx-diag").firstMatch
+            print("NYXDIAG-TEST sucesos: \((diag.value as? String) ?? "sin-diag")")
+            print("NYXDIAG-TEST app: \(app.debugDescription)")
+            print("NYXDIAG-TEST springboard: \(springboard.debugDescription)")
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(listening, "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
         XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró al pedir el permiso")
         XCTAssertEqual(mic.label, "Parar de escuchar")
     }

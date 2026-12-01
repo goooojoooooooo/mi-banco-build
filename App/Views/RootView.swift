@@ -182,7 +182,10 @@ struct RootView: View {
         }
         // Red de seguridad: si por cualquier camino sube una hoja (o el selector) con el bloqueo puesto o fuera de
         // primer plano, se cierra al instante y se borra el fichero temporal.
-        .onChange(of: sheet?.id) { _, id in
+        .onChange(of: sheet?.id) { old, id in
+            #if DEBUG
+            NyxDiag.shared.log("sheet \(String(describing: old)) -> \(String(describing: id)) locked=\(isLocked) fg=\(isForeground) canPresent=\(gate.canPresent)")
+            #endif
             if id != nil && (isLocked || !isForeground || !gate.canPresent) { closeEverything() }
         }
         .onChange(of: importing) { _, on in
@@ -533,6 +536,9 @@ struct RootView: View {
 
     /// Hoja y selector de archivos fuera: al bloquear y al salir de primer plano.
     private func closeEverything() {
+        #if DEBUG
+        NyxDiag.shared.log("closeEverything sheet=\(String(describing: sheet?.id)) locked=\(isLocked) scene=\(scenePhase) asking=\(NyxPermissionPrompt.isAsking)")
+        #endif
         if case .share(let share) = sheet, let url = share.fileURL { BackupService.remove(url) }
         gate.generation += 1
         routeTask?.cancel()
@@ -908,6 +914,9 @@ struct RootView: View {
     }
 
     private func sceneChanged(_ phase: ScenePhase) {
+        #if DEBUG
+        NyxDiag.shared.log("root.sceneChanged \(phase) asking=\(NyxPermissionPrompt.isAsking) keeps=\(demoKeepsSheet)")
+        #endif
         gate.isActive = phase == .active || demoKeepsSheet
         #if DEBUG
         NyxPermissionPrompt.noteInactive(phase)

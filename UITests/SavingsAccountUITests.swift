@@ -46,6 +46,22 @@ final class SavingsAccountUITests: XCTestCase {
         return condition()
     }
 
+    /// Unión con Nyx fase 2: la franja del botón de Nyx tapa el pie de la lista, así que a veces hay que desplazar hasta
+    /// la fila de la remunerada, y al desplazar la barra de pestañas de iOS 26 se encoge (solo la pestaña de Ajustes).
+    /// Antes de tocar «Inicio» se despliega con arrastres lentos hacia abajo, cada vez un poco más largos.
+    private func goHome(_ app: XCUIApplication) {
+        let home = app.tabBars.buttons["Inicio"]
+        for distance in [0.08, 0.15, 0.25, 0.35] where !(home.exists && home.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4 + distance)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        // Estas pruebas miran Inicio, no dónde se quedó Ajustes: si aun así sigue encogida, un barrido lento.
+        for _ in 0..<2 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(home.exists && home.isHittable, "La barra de pestañas sigue encogida: no se puede volver a Inicio")
+        home.tap()
+    }
+
     /// La fila de la remunerada en Ajustes, desplazando hasta que se vea.
     private func savingsRow(_ app: XCUIApplication) -> XCUIElement {
         let row = app.buttons["settings-savings"]
@@ -56,16 +72,6 @@ final class SavingsAccountUITests: XCTestCase {
             tries += 1
         }
         XCTAssertTrue(row.exists && row.isHittable, "Falta la fila de la cuenta remunerada en Ajustes › Saldos")
-        // Unión con Nyx fase 2: la franja del botón de Nyx tapa el pie de la lista, así que puede hacer falta desplazar
-        // hasta la fila; al desplazar, la barra de pestañas de iOS 26 se encoge. Se despliega con un arrastre corto y
-        // lento hacia abajo, sin perder la fila de vista.
-        let home = app.tabBars.buttons["Inicio"]
-        for _ in 0..<3 where !(home.exists && home.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53)),
-                       withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
-        XCTAssertTrue(row.exists && row.isHittable, "Al desplegar la barra, la fila de la remunerada dejó de verse")
         return row
     }
 
@@ -82,7 +88,7 @@ final class SavingsAccountUITests: XCTestCase {
             XCTAssertLessThan(saldoRev.frame.minY, row.frame.minY, "La remunerada debe ir debajo de Revolut")
         }
 
-        app.tabBars.buttons["Inicio"].tap()
+        goHome(app)
         let hero = any(app, "card-hero-all")
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "Falta la cifra grande de «Todo»")
         let expected = eurosLabel(banksTotal + 510_000)
@@ -107,7 +113,7 @@ final class SavingsAccountUITests: XCTestCase {
         }
         app.buttons["Cancelar"].tap()
 
-        app.tabBars.buttons["Inicio"].tap()
+        goHome(app)
         let hero = any(app, "card-hero-all")
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "Falta la cifra grande de «Todo»")
         XCTAssertEqual(hero.label, "importe oculto", "El total no está oculto con el ojo cerrado")
@@ -132,7 +138,7 @@ final class SavingsAccountUITests: XCTestCase {
                       "La fila no enseña el saldo corregido: \(row.label)")
         XCTAssertTrue(row.label.contains("estimado"), "La fila corregida no dice «estimado»: \(row.label)")
 
-        app.tabBars.buttons["Inicio"].tap()
+        goHome(app)
         let hero = any(app, "card-hero-all")
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "Falta la cifra grande de «Todo»")
         let expected = eurosLabel(banksTotal + 600_000)
@@ -170,7 +176,7 @@ final class SavingsAccountUITests: XCTestCase {
         let row = app.buttons["settings-savings"]
         XCTAssertTrue(waitUntil(6) { row.exists && row.label.contains("Añadir cuenta remunerada") },
                       "La fila no vuelve a ofrecer ponerla: \(row.label)")
-        app.tabBars.buttons["Inicio"].tap()
+        goHome(app)
         let hero = any(app, "card-hero-all")
         XCTAssertTrue(hero.waitForExistence(timeout: 8), "Falta la cifra grande de «Todo»")
         XCTAssertTrue(waitUntil(8) { hero.label == self.eurosLabel(self.banksTotal) }, "El total sigue sumando la remunerada: \(hero.label)")
@@ -371,7 +377,7 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(imaRow.waitForExistence(timeout: 10), "Falta la fila de imagin en Ajustes › Bancos")
         imaRow.tap()
         XCTAssertTrue(waitUntil(8) { !imaRow.isHittable }, "No se abrió la ficha del banco")
-        app.tabBars.buttons["Inicio"].tap()
+        goHome(app)
         let link = any(app, "card-savings-confirm")
         XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
         link.tap()

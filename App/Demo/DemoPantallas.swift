@@ -38,6 +38,9 @@ extension DemoMode {
     /// `-MiBancoDemoOldLandingWait` (Pantallas, ronda 3): vuelve el defecto de la ronda 1, la tarjeta espera un plazo fijo
     /// (1,25 × la respuesta del muelle) antes del fundido. Solo para ver en rojo la prueba del tiempo muerto.
     static var oldLandingWait: Bool { isActive && arguments.contains("-MiBancoDemoOldLandingWait") }
+    /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
+    /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
+    static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
@@ -53,6 +56,9 @@ extension DemoMode {
     /// Dónde están dibujados ahora el rótulo y la tarjeta de la copia (los apunta la copia). No observados.
     @ObservationIgnored var copyLabelFrame: CGRect?
     @ObservationIgnored var copyCardFrame: CGRect?
+    /// Cierre, ronda 2: el rótulo de la cabecera al posarse, a la espera del primer fotograma del fundido cruzado.
+    @ObservationIgnored var landedLabelDestination: CGRect?
+    @ObservationIgnored var awaitingLandedLabel = false
     /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.
     @ObservationIgnored var screenFrame: CGRect?
     /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
@@ -89,11 +95,13 @@ extension DemoMode {
 
     func recordLanding(bank: BankID?, labelDestination: CGRect?) {
         landedBank = bank?.rawValue ?? "-"
-        if let a = copyLabelFrame, let b = labelDestination {
-            labelOffset = String(format: "%.1f", hypot(a.minX - b.minX, a.minY - b.minY))
-        } else {
-            labelOffset = "nil"
-        }
+        // Cierre, ronda 2: el desfase de los rótulos se mide en el primer fotograma del fundido cruzado
+        // (`noteLandedLabel`), no aquí: este es el último fotograma SIN fundir, que aún puede ir en el rebote del muelle
+        // (la copia pasa de largo hasta un 1 % del recorrido) y que nunca se ve junto a la cabecera (batería 46708314450:
+        // 2,2 pt medidos sin ningún rótulo doble en la grabación).
+        labelOffset = "-"
+        landedLabelDestination = labelDestination
+        awaitingLandedLabel = true
         smallBalanceAtLanding = String(Int((lastBalanceOpacity * 100).rounded()))
         if let card = copyCardFrame, let screen = screenFrame, screen.width > 0 {
             asymmetry = String(format: "%.1f", abs((card.minX - screen.minX) - (screen.maxX - card.maxX)))
@@ -108,6 +116,31 @@ extension DemoMode {
         } else {
             restBeforeFade = "nil"
         }
+    }
+
+    /// El sitio del rótulo de la copia en el primer fotograma del fundido cruzado (lo apunta la copia).
+    func noteLandedLabel(_ frame: CGRect) {
+        guard awaitingLandedLabel else { return }
+        awaitingLandedLabel = false
+        if let b = landedLabelDestination {
+            labelOffset = String(format: "%.1f", hypot(frame.minX - b.minX, frame.minY - b.minY))
+        } else {
+            labelOffset = "nil"
+        }
+    }
+
+    /// Acaba el fundido del aterrizaje. Si el rótulo de la copia no cambió de sitio al empezar el fundido (no hubo nada
+    /// que apuntar), el sitio dibujado en el fundido es el último apuntado.
+    func finishLanding() {
+        if awaitingLandedLabel {
+            if let frame = copyLabelFrame {
+                noteLandedLabel(frame)
+            } else {
+                awaitingLandedLabel = false
+                labelOffset = "nil"
+            }
+        }
+        flightsFinished += 1
     }
 
     var summary: String {

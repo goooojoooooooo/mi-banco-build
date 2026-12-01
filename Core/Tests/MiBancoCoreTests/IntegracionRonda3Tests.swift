@@ -9,7 +9,7 @@ import Testing
 //    y sin seguridad ni rechazo).
 // C: lo demás es DUDA: queda sin leer, nunca un movimiento.
 // D: un rechazo, un código o una petición de confirmar nunca es un movimiento; con palabras de seguridad queda sin leer.
-// E: una cifra de 0 nunca es un movimiento.
+// E: una cifra de 0 nunca es un movimiento (desde la ronda 4, con una frase de «ya pasó» queda sin leer).
 
 private func nov(_ d: Int, _ h: Int) -> Date {
     var c = Calendar(identifier: .gregorian)
@@ -85,7 +85,6 @@ private func isMovement(_ result: ParseResult) -> Bool {
         "Black Friday: 10 € en tu próxima compra de 50 €",
         "Oferta: 10 € de regalo en compras de 50 €",
         "Te devolvemos el 5 % de tus compras de más de 30 €",
-        "Protege tus compras de pagos no autorizados por 2,99 € al mes",
     ])
     func anAdvertisementIsIgnored(text: String) {
         #expect(parse(text) == .ignore, "\(text)")
@@ -118,6 +117,8 @@ private func isMovement(_ result: ParseResult) -> Bool {
         "Bono de bienvenida de 10,00 € abonado",
         "Trade Republic: Interés de 3,12 € abonado (2 % anual)",
         "Activa la protección contra pagos sospechosos por 2,99 €",
+        // Ronda 4 (m4): «no autorizados» vuelve a ser una palabra de seguridad, así que este anuncio ya no se ignora.
+        "Protege tus compras de pagos no autorizados por 2,99 € al mes",
     ])
     func aDoubtfulNoticeIsUnreadNotAMovement(text: String) {
         #expect(parse(text) == .unreadable, "\(text)")
@@ -153,7 +154,9 @@ private func isMovement(_ result: ParseResult) -> Bool {
     }
 
     @Test func aZeroAmountIsNeverAMovement() {
-        #expect(parse("Pago con tarjeta: 0 € de comisión en el extranjero") == .ignore)
-        #expect(parse("Has pagado 0,00 € en Zara") == .ignore)
+        // Ronda 4: con una frase de «ya pasó» delante, una cifra de 0 queda sin leer (nunca un movimiento y nunca tirado).
+        // Antes se ignoraba.
+        #expect(parse("Pago con tarjeta: 0 € de comisión en el extranjero") == .unreadable)
+        #expect(parse("Has pagado 0,00 € en Zara") == .unreadable)
     }
 }

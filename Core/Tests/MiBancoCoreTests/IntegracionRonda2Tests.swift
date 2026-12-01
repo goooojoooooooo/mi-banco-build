@@ -163,9 +163,9 @@ private func movement(_ body: String) -> ParsedMovement? {
     }
 
     @Test func securityWordingWithAnAmountIsRecorded() throws {
-        let unrecognised = try #require(movement("Si no reconoces este pago de 20,00 €, llama al banco"))
-        #expect(unrecognised.kind == .payment)
-        #expect(unrecognised.amountCents == 2_000)
+        // Ronda 4: una negación en la frase de la cifra («Si no reconoces este pago de 20,00 €…») impide apuntarla: el
+        // aviso queda sin leer, nunca tirado. Antes se apuntaba como pago.
+        #expect(parse("Si no reconoces este pago de 20,00 €, llama al banco") == .unreadable)
         let notYou = try #require(movement("¿No has sido tú? Pago de 20,00 € en Tienda Sol"))
         #expect(notYou.kind == .payment)
         #expect(notYou.amountCents == 2_000)

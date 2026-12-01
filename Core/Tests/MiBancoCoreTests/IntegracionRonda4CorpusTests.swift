@@ -1,0 +1,322 @@
+import Foundation
+import Testing
+@testable import MiBancoCore
+
+// Integración, ronda de arreglos 4: el corpus del lector de avisos. Todos los textos citados en las tres re-revisiones y
+// en la decisión de la ronda 4, cada uno con su salida:
+// - SE APUNTA (sentido, céntimos y comercio),
+// - SIN LEER («por revisar»: nunca un movimiento y nunca tirado), o
+// - SE IGNORA (sin rastro).
+// Dos errores no se aceptan: apuntar un movimiento que no ocurrió (o con otra cifra) y tirar uno real sin rastro. La duda
+// queda sin leer.
+
+@Suite struct IntegracionRonda4CorpusTests {
+    /// El comercio que se espera de un aviso apuntado.
+    enum Merchant: Sendable, Equatable {
+        case named(String)
+        /// Sin comercio.
+        case missing
+        /// El texto que ya daba el lector antes de esta rama (no se comprueba aquí).
+        case asBefore
+    }
+
+    enum Outcome: Sendable, Equatable {
+        case record(MovementKind, Int, Merchant)
+        case unread
+        case ignore
+    }
+
+    struct Notice: Sendable, CustomTestStringConvertible {
+        let title: String?
+        let body: String
+        let outcome: Outcome
+        var testDescription: String { (title.map { $0 + " | " } ?? "") + body }
+    }
+
+    private static func pay(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil) -> Notice {
+        Notice(title: title, body: body, outcome: .record(.payment, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
+    }
+
+    private static func income(_ body: String, _ cents: Int, _ merchant: String?, title: String? = nil) -> Notice {
+        Notice(title: title, body: body, outcome: .record(.income, cents, merchant.map { Merchant.named($0) } ?? Merchant.missing))
+    }
+
+    /// Se apunta; el comercio es el texto que ya daba el lector antes de esta rama.
+    private static func recorded(_ kind: MovementKind, _ body: String, _ cents: Int) -> Notice {
+        Notice(title: nil, body: body, outcome: .record(kind, cents, .asBefore))
+    }
+
+    private static func unread(_ body: String, title: String? = nil) -> Notice {
+        Notice(title: title, body: body, outcome: .unread)
+    }
+
+    private static func ignored(_ body: String, title: String? = nil) -> Notice {
+        Notice(title: title, body: body, outcome: .ignore)
+    }
+
+    // MARK: Re-revisión 1
+
+    static let firstReview: [Notice] = [
+        pay("Has pagado 50 €… gana hasta 100 €", 5_000, nil),
+        pay("Gana 50 €. Pago de 20 €", 2_000, nil),
+        // «Compra de» se lee igual que un anuncio en imperativo: sin comercio detrás, queda sin leer.
+        unread("Hasta 5 % de descuento. Compra de 30 €"),
+        unread("Intereses 3,12 € al 2 %"),
+        recorded(.income, "Pago de 1.500,00 € de nómina", 150_000),
+        unread("Pago de Ana 20,00 €"),
+        unread("Anulación del pago de 20 €"),
+        ignored("Consigue 10 € en tu primera compra de 20 €"),
+        ignored("Gana 5 € con cada pago con tarjeta de 20 € o más"),
+        ignored("Haz tu compra de 50 € y gana 5 €"),
+        ignored("Gana hasta 100 € en tu compra de un móvil"),
+        ignored("Earn €5 when you have spent €50"),
+        ignored("Activa el pago con tarjeta en tu móvil"),
+        pay("Revolut: Gana 10 € — Pago de 20,00 € a Ana", 2_000, "Ana"),
+    ]
+
+    // MARK: Re-revisión 2
+
+    static let secondReview: [Notice] = [
+        ignored("Gana 5 € con cada pago con tarjeta de 20 €"),
+        pay("Gana 10 € — Pago de 20,00 € a Ana", 2_000, "Ana"),
+        pay("Revolut: Gana 10 € – Pago de 20,00 € a Ana", 2_000, "Ana"),
+        pay("Pago con tarjeta de 12,50 € en Zara. Sin comisiones en el extranjero", 1_250, "Zara"),
+        pay("Compra de 30,00 € en Amazon. Activa Revolut Pay para pagar más rápido", 3_000, "Amazon"),
+        pay("Pago de 20,00 € a Ana. Invita a tus amigos y gana 50 €", 2_000, "Ana"),
+        income("Pago de intereses de 3,12 € (2,25 % TAE)", 312, nil),
+        pay("Has pagado 50 € y gana hasta 100 €", 5_000, nil),
+        pay("Pago con tarjeta de 12,50 € en Zara y consigue un 5 % de descuento", 1_250, "Zara"),
+        pay("Pago de 20 € a Ana", 2_000, "Ana"),
+        recorded(.income, "Pago de 1.500 € de nómina", 150_000),
+        income("Pago de nómina 1.500,00 €", 150_000, nil),
+        pay("Pago de 12,00 € en Nomina Shop", 1_200, "Nomina Shop"),
+        // NB1: pagos reales con una palabra de oferta en el comercio o una oferta unida detrás.
+        pay("Pago de 20,00 € a Ana y consigue 5 €", 2_000, "Ana"),
+        pay("Pago de 20,00 € con Bizum a Ana y gana 5 €", 2_000, "Ana"),
+        pay("Pago de 25,00 € en Gana Fitness", 2_500, "Gana Fitness"),
+        pay("Pago de 4,50 € en Cafetería Cuando Quieras", 450, "Cafetería Cuando Quieras"),
+        pay("Compra con tarjeta de 12,50 € en Hasta Luego Bar", 1_250, "Hasta Luego Bar"),
+        pay("Tu pago de 12,50 € en Get Fit", 1_250, "Get Fit"),
+        pay("Paid €4.50 at Get Juice", 450, "Get Juice"),
+        unread("€4.50 at Get Juice"),
+        pay("Card payment of €12.50 at Win Win Pizza", 1_250, "Win Win Pizza"),
+        pay("Payment of €9.99 to Up To Date", 999, nil),
+        // NB2: rechazos y códigos con palabras de seguridad.
+        unread("Pago de 20 € denegado. Si no reconoces este intento, bloquea la tarjeta"),
+        unread("Payment of €20.00 declined. If this wasn't you, freeze your card"),
+        unread("Pago de 20 € rechazado por fondos insuficientes. ¿No has sido tú? Llámanos"),
+        unread("Hemos rechazado un pago de 20 €. Si no has sido tú llama"),
+        unread("Código de verificación para tu compra de 20,00 €. Si no has sido tú, no lo compartas"),
+        unread("Your code for €20.00 at Amazon is 123456. If this wasn't you, ignore"),
+        // NB3: anuncios con la marca en un encabezado o con una oferta alrededor de una compra.
+        ignored("Consigue: 10 € en tu próxima compra de 30 €"),
+        ignored("¡Aprovecha! 10 € de descuento en tu próxima compra de 30 €"),
+        ignored("Black Friday: 10 € en tu próxima compra de 50 €"),
+        ignored("Oferta: 10 € de regalo en compras de 50 €"),
+        unread("Compra de 50 € o más y te devolvemos 5 €"),
+        ignored("Te devolvemos el 5 % de tus compras de más de 30 €"),
+        unread("Tu compra de 50 € te da 5 € de vuelta"),
+        // m4: «no autorizados» son palabras de seguridad, así que nunca se ignora.
+        unread("Protege tus compras de pagos no autorizados por 2,99 € al mes"),
+        unread("Has recibido 5 € de regalo si pagas antes del domingo"),
+        unread("Has recibido un cupón de 5 €"),
+        unread("Te han regalado 10 €: úsalos en tu próxima compra"),
+        unread("Has ganado 10 € de bienvenida"),
+        unread("Cashback de 2,00 € abonado"),
+        unread("Bono de bienvenida de 10,00 € abonado"),
+        unread("Trade Republic: Interés de 3,12 € abonado (2 % anual)"),
+        recorded(.income, "Has recibido 2,00 € de cashback", 200),
+        // Una frase de «ya pasó» con una cifra de 0: nunca un movimiento y nunca tirado.
+        unread("Pago con tarjeta: 0 € de comisión en el extranjero"),
+        unread("Activa la protección contra pagos sospechosos por 2,99 €"),
+        pay("Has pagado 1.234 € en Ikea", 123_400, "Ikea"),
+        pay("Has pagado 1.234,50 € en Ikea. Saldo 3.000,00 €", 123_450, "Ikea"),
+        income("Reembolso de 12,50 € en Zara. Gana 5 € invitando", 1_250, "Zara"),
+        pay("Has pagado 12,50 € en Mercadona — gana hasta 5 € invitando", 1_250, "Mercadona"),
+    ]
+
+    // MARK: Re-revisión 3
+
+    static let thirdReview: [Notice] = [
+        // R1: el comercio con palabra de oferta en el título o delante de «:» (iba bien en la ronda 2 y se rompió en la 3).
+        unread("25,00 €", title: "Gana Fitness"),
+        unread("€4.50", title: "Get Juice"),
+        unread("25,00 € · Tarjeta ••1234", title: "Gana Fitness"),
+        unread("12,50 € con tu tarjeta", title: "Win Win Pizza"),
+        unread("Gana Fitness\n-25,00 €", title: "Revolut"),
+        pay("Gana Fitness: pago de 25,00 €", 2_500, nil),
+        pay("Get Juice: Paid €4.50", 450, nil),
+        unread("-€4.50 · Get Juice"),
+        unread("Card payment €12.50 Get Juice"),
+        pay("Paid €4.50", 450, "Get Juice", title: "Get Juice"),
+        // R2: «compra de» + cifra + una oferta en su frase.
+        unread("Compra de 30 € y gana 5 €"),
+        unread("Compra de 30 € con tu tarjeta y gana 5 €"),
+        unread("Compra de 50 € en Zara y llévate 10 €"),
+        unread("Compra de 50 € en Zara y consigue 10 € de descuento"),
+        pay("Pago de 50 € en Zara y gana 10 €", 5_000, "Zara"),
+        pay("Compra de 30 € en Zara. Activa Revolut Pay", 3_000, "Zara"),
+        // R3: otra moneda con una cifra en euros de la publicidad.
+        unread("Has pagado 12,50 $ en Amazon. Gana 5 € invitando"),
+        unread("Paid $10.00 at Amazon. Get €5 when you invite a friend"),
+        pay("Has pagado 4,50 £ (5,20 €) en Get Juice", 520, "Get Juice"),
+        // R4: fallos y anulaciones.
+        unread("Tu pago de 12,50 € en Zara no se ha realizado"),
+        unread("Your payment of €12.50 at Zara was not completed"),
+        unread("Pago de 12,50 € en Zara cancelado"),
+        unread("Pago de 12,50 € en Zara anulado"),
+        unread("Payment of €12.50 at Zara reverted"),
+        unread("Tu pago de 12,50 € en Zara no ha podido completarse. Si no reconoces este intento llámanos"),
+        // R5: verificaciones y claves.
+        ignored("Use 123456 to verify your €20.00 payment at Amazon"),
+        ignored("Verifica el pago de 20,00 € en Amazon en la app"),
+        ignored("Tap to verify payment of €20.00 at Amazon"),
+        ignored("123456 es tu clave para la compra de 20,00 € en Amazon"),
+        ignored("Tu PIN para la compra de 20,00 € en Amazon: 1234"),
+        ignored("3D Secure: compra de 20,00 € en Amazon"),
+        // m1: el comercio que empieza por un artículo.
+        pay("Has pagado 12,00 € en La Primera Taberna", 1_200, "La Primera Taberna"),
+        pay("Paid €3.50 at The Gift Shop", 350, "The Gift Shop"),
+        pay("Has pagado 12,00 € en El Regalo", 1_200, "El Regalo"),
+        pay("Has pagado 12,50 € en la tienda Get Fit", 1_250, "la tienda Get Fit"),
+        // m2: quien paga un ingreso, tras « de » / « from ».
+        income("Received €20.00 from Get Fit Ltd", 2_000, nil),
+        income("Has recibido 20 € de Win Ltd", 2_000, "Win Ltd"),
+        income("Has recibido una transferencia de 1.500,00 € de Nómina Gana SL", 150_000, "Nómina Gana SL"),
+        income("Reembolso de 12,50 € de Get Juice", 1_250, "Get Juice"),
+        // m3 y m4.
+        unread("Tu pago de 20 EUR ha sido rechazado. Si no reconoces este intento llámanos"),
+        unread("Hemos detectado un intento no autorizado en tu cuenta"),
+        // m5 y m6.
+        unread("Has recibido una oferta: 10 € en Zara"),
+        unread("Ingreso de 10 € gratis al invitar a un amigo"),
+        unread("Pago de 25,00 € en Gana Fitness, consigue 5 € invitando"),
+        unread("Has pagado 12,50 € en Zara (primera compra)"),
+        // Lo que ya iba bien.
+        pay("Has pagado 25,00 € en Gana Fitness", 2_500, "Gana Fitness"),
+        pay("Paid €8.00 at Win Bar", 800, "Win Bar"),
+        pay("Paid €20.00 at Bonus Track", 2_000, "Bonus Track"),
+        pay("Paid €6.00 at Promo Shop", 600, "Promo Shop"),
+        pay("Paid €6.00 at Next", 600, "Next"),
+        pay("Pago con tarjeta de 9,00 € en Café Hasta Luego", 900, "Café Hasta Luego"),
+        pay("Has pagado 25,00 € en GANA FITNESS", 2_500, "GANA FITNESS"),
+        pay("Paid €12.50 at Zara and get 1% cashback", 1_250, "Zara"),
+        recorded(.payment, "Has pagado 12,50 €. Recibe un 1 % de cashback", 1_250),
+        pay("Has pagado 4,50 € en Zara", 450, "Zara", title: "Gana 5 €"),
+        ignored("Te regalamos 5 €"),
+        ignored("Consigue: 10 €"),
+        ignored("Paga 0 € de comisión"),
+        ignored("Obtén 10 € en tu próxima compra"),
+        // La única marca va DETRÁS de la cifra: la cifra no está dentro de una oferta, así que no se ignora.
+        unread("Revolut Metal 15,99 € al mes"),
+        ignored("Black Friday: hasta 50 € de descuento"),
+        unread("Has ganado 10 €"),
+        unread("You've earned €10"),
+        income("Devolución de 12,50 € en Gana Fitness", 1_250, "Gana Fitness"),
+        income("Ana te ha enviado 20 € y gana 5 € invitando", 2_000, "Ana"),
+        income("Has recibido 20,00 € de Ana. Invita a tus amigos y gana 50 €", 2_000, "Ana"),
+        // Una cifra de 0 tras una frase de «ya pasó»: nunca un movimiento y nunca tirado.
+        unread("Has pagado 0,00 € en Zara"),
+        unread("Paid €0.00 at Apple"),
+        unread("You paid €0 in fees this month"),
+        ignored("Pago de 0,00 € en Apple (verificación de tarjeta)"),
+        pay("Has pagado 20 € en Zara. Si no reconoces este pago, bloquea tu tarjeta", 2_000, "Zara"),
+    ]
+
+    // MARK: La decisión de la ronda 4
+
+    static let ruling: [Notice] = [
+        unread("Has recibido una oferta: 10 €"),
+        unread("Ingreso de 10 € gratis al invitar"),
+        recorded(.payment, "Has pagado 25 € en Zara y has ganado 2 €", 2_500),
+        recorded(.payment, "Compra de 12,50 € en Mercadona con tu tarjeta", 1_250),
+        ignored("Gana 5 €"),
+        // Una oferta escrita justo tras « en »: sigue en duda, nunca un pago.
+        unread("Black Friday: 10 € en Zara con cada compra"),
+        // Una negación en la frase de la cifra impide apuntarla.
+        unread("Si no reconoces este pago de 20,00 €, llama al banco"),
+        pay("¿No has sido tú? Pago de 20,00 € en Tienda Sol", 2_000, "Tienda Sol"),
+        unread("Operación no reconocida de 20,00 €"),
+        ignored("Pago de 20 € denegado"),
+        ignored("Tu código es 123456"),
+    ]
+
+    static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling
+
+    private static let noon = Date(timeIntervalSinceReferenceDate: 1_800_000_000)
+
+    @Test func theCorpusHasNoRepeatedNotice() {
+        #expect(Set(Self.corpus.map(\.testDescription)).count == Self.corpus.count)
+    }
+
+    @Test(arguments: IntegracionRonda4CorpusTests.corpus)
+    func theReaderGivesTheExpectedOutcome(_ notice: Notice) {
+        let result = parseNotification(bank: .rev, title: notice.title, subtitle: nil, body: notice.body)
+        switch notice.outcome {
+        case .record(let kind, let cents, let merchant):
+            guard case .movement(let m) = result else {
+                Issue.record("debía apuntarse: \(notice.testDescription)")
+                return
+            }
+            #expect(m.kind == kind, "\(notice.testDescription)")
+            #expect(m.amountCents == cents, "\(notice.testDescription)")
+            switch merchant {
+            case .named(let name): #expect(m.merchant == name, "\(notice.testDescription)")
+            case .missing: #expect(m.merchant == nil, "\(notice.testDescription)")
+            case .asBefore: break
+            }
+        case .unread:
+            #expect(result == .unreadable || result == .noAmount, "debía quedar sin leer: \(notice.testDescription)")
+        case .ignore:
+            #expect(result == .ignore, "debía ignorarse: \(notice.testDescription)")
+        }
+    }
+
+    @Test(arguments: IntegracionRonda4CorpusTests.corpus)
+    func theLedgerKeepsTheSameOutcome(_ notice: Notice) {
+        var ledger = Ledger()
+        let outcome = ledger.ingest(.notification(bank: .rev, title: notice.title, subtitle: nil, body: notice.body), now: Self.noon)
+        switch notice.outcome {
+        case .record(let kind, let cents, _):
+            guard case .stored(let movement) = outcome else {
+                Issue.record("debía guardarse un movimiento: \(notice.testDescription)")
+                return
+            }
+            #expect(movement.kind == kind, "\(notice.testDescription)")
+            #expect(abs(movement.amountCents) == cents, "\(notice.testDescription)")
+            #expect(ledger.state.unread.isEmpty, "\(notice.testDescription)")
+        case .unread:
+            #expect(outcome == .unread || outcome == .unreadWithoutAmount(bank: .rev), "\(notice.testDescription)")
+            #expect(ledger.state.unread.count == 1, "\(notice.testDescription)")
+            #expect(ledger.state.movements.isEmpty, "\(notice.testDescription)")
+        case .ignore:
+            #expect(outcome == .ignored, "\(notice.testDescription)")
+            #expect(ledger.state.unread.isEmpty, "\(notice.testDescription)")
+            #expect(ledger.state.movements.isEmpty, "\(notice.testDescription)")
+        }
+    }
+
+    // m3: el patrón de importes también lee «EUR» en el texto ya pasado a minúsculas, así que el aviso queda sin leer con
+    // su cifra (no como un aviso sin importe, que pide una consulta al banco).
+    @Test func aDeclinedNoticeWithSecurityWordingKeepsItsFigure() {
+        let text = "Tu pago de 20 EUR ha sido rechazado. Si no reconoces este intento llámanos"
+        #expect(parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) == .unreadable)
+    }
+
+    // m4: un aviso de seguridad sin cifra queda sin leer para ese banco, nunca tirado.
+    @Test func anUnauthorisedAttemptWithoutAFigureIsKeptForTheBank() {
+        let text = "Hemos detectado un intento no autorizado en tu cuenta"
+        #expect(parseNotification(bank: .rev, title: nil, subtitle: nil, body: text) == .noAmount)
+        #expect(textSaysMoneyMoved(text))
+        var ledger = Ledger()
+        let pass = ledger.passQuickNotice(text, bank: .rev, now: Self.noon)
+        #expect(pass.outcome == .unreadWithoutAmount(bank: .rev))
+        #expect(ledger.state.unread.count == 1)
+    }
+
+    // Un anuncio claro tampoco cuenta como «dinero movido» para los avisos sin banco.
+    @Test(arguments: ["Gana 5 €", "Te regalamos 5 €", "Consigue: 10 €", "Obtén 10 € en tu próxima compra"])
+    func aClearAdvertisementDoesNotSayMoneyMoved(text: String) {
+        #expect(!textSaysMoneyMoved(text), "\(text)")
+    }
+}

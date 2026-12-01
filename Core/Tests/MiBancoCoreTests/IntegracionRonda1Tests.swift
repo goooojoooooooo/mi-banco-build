@@ -112,14 +112,15 @@ private struct Seeded {
 
     /// Recorre la semana y devuelve cuántas primeras aperturas con un aviso en su ventana se comprobaron.
     private static func checkWeek(seed: UInt64, manual: Bool) -> Int {
-        let (events, firstOpenOfDay) = week(seed: seed, manual: manual)
+        let events = week(seed: seed, manual: manual).events
         var l = link(ok: nov(9, 21))
         var reached: [(Date, QuotaKind)] = []
         var checked = 0
         for (t, trigger) in events {
-            let day = madrid.component(.day, from: t)
             let decision = decide(l, trigger, t)
-            if trigger == .appOpen, firstOpenOfDay[day] == t {
+            // Integración ronda 2 (N3): toda apertura que la regla trata como primera del día, también la que llega
+            // después de una primera que saltó por los 120 s.
+            if trigger == .appOpen, SyncPolicy.quotaKind(l, trigger: .appOpen, now: t, localCalendar: madrid) == .firstOpen {
                 let window = reached.filter { t.timeIntervalSince($0.0) < 86_400 }
                 let since = l.lastReachedBank(now: t).map { t.timeIntervalSince($0) } ?? .infinity
                 let manualInWindow = window.contains { $0.1 == .manual }

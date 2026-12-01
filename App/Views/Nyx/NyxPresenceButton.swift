@@ -182,16 +182,24 @@ struct NyxDock: View {
                 // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
                 .contentShape(Rectangle())
                 .ignoresSafeArea(edges: .bottom)
-                .modifier(DockBandProbe())
+                .accessibilityHidden(true)
             }
         }
         #if DEBUG
-        // Solo pruebas (ronda 2, I-3): el sitio de la franja, se vea o no el círculo, para medir que nunca se mueve.
-        .background {
+        // Solo pruebas (ronda 2, I-3 y m-2): un punto de 1 pt en la esquina de la franja que dice dónde está (se vea o no
+        // el círculo) y hasta dónde llega su negro. Es un punto y no un rectángulo para no cambiar qué se puede tocar
+        // según XCUITest (un elemento grande encima de las filas las daría por no tocables).
+        .background(alignment: .topLeading) {
             if DemoMode.isActive {
-                Color.clear
-                    .accessibilityElement()
-                    .accessibilityIdentifier("nyx-dock-slot")
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .global)
+                    let bandBottom = drawsBackground ? frame.maxY + geo.safeAreaInsets.bottom : frame.maxY
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("nyx-dock-slot")
+                        .accessibilityValue("\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.maxX)),\(Int(frame.maxY)),\(Int(bandBottom)),\(drawsBackground ? 1 : 0)")
+                }
             }
         }
         #endif
@@ -200,20 +208,3 @@ struct NyxDock: View {
     }
 }
 
-/// Solo DEBUG: el marco del negro de la franja, para que las pruebas vean hasta dónde llega (ronda 2, m-2). En Release
-/// no existe para VoiceOver.
-private struct DockBandProbe: ViewModifier {
-    func body(content: Content) -> some View {
-        #if DEBUG
-        if DemoMode.isActive {
-            content
-                .accessibilityElement()
-                .accessibilityIdentifier("nyx-dock-band")
-        } else {
-            content.accessibilityHidden(true)
-        }
-        #else
-        content.accessibilityHidden(true)
-        #endif
-    }
-}

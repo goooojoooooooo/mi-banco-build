@@ -250,8 +250,7 @@ final class NyxPresenceUITests: XCTestCase {
         // Ronda 2: el sitio de la franja (su negro llega hasta abajo, detrás de la barra: el contenedor `nyx-dock` mide
         // también eso).
         // Las pestañas de detrás también guardan su sitio: vale el de la pestaña que se ve (el que lleva el círculo).
-        let slots = app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").allElementsBoundByIndex
-        let mine = slots.first { $0.exists && $0.frame.insetBy(dx: -1, dy: -1).contains(nyxFrame) }
+        let mine = allDockSlots().first { $0.frame.insetBy(dx: -1, dy: -1).contains(nyxFrame) }
         XCTAssertNotNil(mine, "El botón no va dentro del sitio de su franja en \(context)")
         guard let slot = mine else { return true }
         let dockFrame = slot.frame
@@ -274,9 +273,39 @@ final class NyxPresenceUITests: XCTestCase {
 
     // MARK: - Ronda 2
 
+    /// La sonda de la franja (solo DEBUG): un punto que dice su marco y hasta dónde llega su negro
+    /// («minX,minY,maxX,maxY,bandaAbajo,pintaNegro»).
+    private struct DockSlot {
+        let frame: CGRect
+        let bandBottom: CGFloat
+        let drawsBackground: Bool
+    }
+
+    private func parseSlot(_ value: String) -> DockSlot? {
+        let n = value.split(separator: ",").compactMap { Double($0) }
+        guard n.count == 6 else { return nil }
+        return DockSlot(frame: CGRect(x: n[0], y: n[1], width: n[2] - n[0], height: n[3] - n[1]),
+                        bandBottom: CGFloat(n[4]), drawsBackground: n[5] == 1)
+    }
+
+    /// Todas las franjas (cada pestaña guarda la suya); la que importa es la que lleva el círculo.
+    private func allDockSlots() -> [DockSlot] {
+        app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").allElementsBoundByIndex
+            .compactMap { $0.exists ? parseSlot(($0.value as? String) ?? "") : nil }
+    }
+
+    /// La franja de la pestaña que se ve: la que lleva el círculo si se ve; si no, la primera.
+    private func visibleDockSlot() -> DockSlot? {
+        let nyx = app.buttons["nyx-button"]
+        let slots = allDockSlots()
+        if nyx.exists, let mine = slots.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(nyx.frame) }) {
+            return mine
+        }
+        return slots.first
+    }
+
     private func dockSlotFrame() -> CGRect? {
-        let slot = element("nyx-dock-slot")
-        return slot.exists && !slot.frame.isEmpty ? slot.frame : nil
+        visibleDockSlot()?.frame
     }
 
     /// La fila de movimiento más baja que se ve ahora en Inicio (su índice y su marco).
@@ -377,15 +406,11 @@ final class NyxPresenceUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.0)
         let collapsed = !app.tabBars.buttons["Inicio"].exists
             || ((app.tabBars.buttons["Ajustes"].value as? String) ?? "").contains("Collapsed")
-        let band = element("nyx-dock-band")
-        XCTAssertTrue(band.waitForExistence(timeout: 6), "Falta el negro de la franja en Ajustes")
+        guard let slot = visibleDockSlot() else { return XCTFail("Falta la franja del botón en Ajustes") }
+        XCTAssertTrue(slot.drawsBackground, "En Ajustes la franja no pinta su negro")
         let window = app.windows.firstMatch.frame
-        XCTAssertGreaterThanOrEqual(band.frame.maxY, window.maxY - 1,
-                                    "El negro de la franja (\(band.frame)) no llega abajo del todo (\(window)); barra encogida: \(collapsed)")
-        let slot = element("nyx-dock-slot")
-        if slot.exists {
-            XCTAssertLessThanOrEqual(band.frame.minY, slot.frame.minY + 1, "El negro no empieza arriba de la franja")
-        }
+        XCTAssertGreaterThanOrEqual(slot.bandBottom, window.maxY - 1,
+                                    "El negro de la franja (hasta \(slot.bandBottom)) no llega abajo del todo (\(window)); barra encogida: \(collapsed)")
         XCTAssertTrue(collapsed, "La barra no llegó a encogerse: la prueba no miró el caso")
     }
 }

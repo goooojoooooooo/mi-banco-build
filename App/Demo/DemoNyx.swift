@@ -41,6 +41,17 @@ extension DemoMode {
     /// sistema en el iPhone: la escena pasa a inactiva, se acepta y vuelve a activa (ronda 1, C-1).
     static var nyxMicFakePrompt: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicFakePrompt") }
 
+    /// `-MiBancoDemoNyxMicLateInactive` (con `-MiBancoDemoNyxMicFakePrompt`): tras la respuesta y la vuelta a activa, llega
+    /// una inactiva TARDÍA (el aviso de SpringBoard al desmontarse), como en el simulador de CI (ronda 2, R-1).
+    static var nyxMicLateInactive: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicLateInactive") }
+
+    /// `-MiBancoDemoNyxMicFakeDeny` (con `-MiBancoDemoNyxMicFakePrompt`): el aviso simulado se responde «No permitir».
+    static var nyxMicFakeDeny: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicFakeDeny") }
+
+    /// `-MiBancoDemoNyxMicNoActive` (con `-MiBancoDemoNyxMicFakePrompt`): tras aceptar, la escena no vuelve a activa
+    /// (ronda 2, m-E: la hoja lo explica en vez de quedarse callada).
+    static var nyxMicNoActive: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicNoActive") }
+
     /// `-MiBancoDemoHeadphones`: simula salida de audio privada (auriculares conectados) para lectura automática.
     static var nyxHeadphonesConnected: Bool { isActive && arguments.contains("-MiBancoDemoHeadphones") }
 

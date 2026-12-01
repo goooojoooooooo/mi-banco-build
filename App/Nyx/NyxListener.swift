@@ -357,10 +357,11 @@ final class DemoSpeechBackend: NyxSpeechBackend {
     var isAvailable: Bool { !DemoMode.nyxSpeechUnavailable }
 
     private static var fakeGranted = false
+    private static var fakeDenied = false
 
     var microphonePermission: NyxSpeechPermission {
         if DemoMode.nyxMicDenied { return .denied }
-        if DemoMode.nyxMicFakePrompt { return Self.fakeGranted ? .granted : .undetermined }
+        if DemoMode.nyxMicFakePrompt { return Self.fakeGranted ? .granted : (Self.fakeDenied ? .denied : .undetermined) }
         guard DemoMode.nyxMicRealPrompt else { return .granted }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: return .granted
@@ -377,12 +378,28 @@ final class DemoSpeechBackend: NyxSpeechBackend {
             // llega un instante ANTES de que la escena vuelva a activa.
             NyxDemoScene.shared.simulate(.inactive)
             try? await Task.sleep(for: .seconds(1.2))
-            Self.fakeGranted = true
+            let granted = !DemoMode.nyxMicFakeDeny
+            Self.fakeGranted = granted
+            Self.fakeDenied = !granted
+            if DemoMode.nyxMicNoActive { return granted }
+            if DemoMode.nyxMicLateInactive {
+                // Ronda 2 (R-1): la respuesta llega, la escena vuelve a activa enseguida y DESPUÉS parpadea a inactiva
+                // (SpringBoard desmonta el aviso), como en el simulador de CI.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    NyxDemoScene.shared.simulate(.active)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    NyxDemoScene.shared.simulate(.inactive)
+                    try? await Task.sleep(for: .milliseconds(250))
+                    NyxDemoScene.shared.simulate(.active)
+                }
+                return granted
+            }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(400))
                 NyxDemoScene.shared.simulate(.active)
             }
-            return true
+            return granted
         }
         guard DemoMode.nyxMicRealPrompt else { return !DemoMode.nyxMicDenied }
         return await AVAudioApplication.requestRecordPermission()

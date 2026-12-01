@@ -140,6 +140,11 @@ final class MotionScreensTests: XCTestCase {
 
     // MARK: - Gasto: total, previsión y gráfico (B2, B3)
 
+    /// Cierre: el «hoy» de la demo para las pruebas que necesitan el mes en curso ya avanzado (previsión con cifra desde el
+    /// día 5, comparación «a estas alturas» con gasto del mes anterior hasta ese día). El día 18 de noviembre la demo trae
+    /// gasto de este mes y de los dos anteriores en cada categoría que se mira.
+    static let midMonthDay = "2026-11-18"
+
     private func openGasto(_ extra: [String] = []) {
         launch(["-MiBancoDemoScreen", "gasto"] + extra)
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 20), "No se ve Gasto")
@@ -147,7 +152,9 @@ final class MotionScreensTests: XCTestCase {
 
     /// El total, la previsión y el gráfico dicen sus importes; el gráfico está en el mes en curso y en un mes pasado.
     func testSpendingShowsTotalForecastAndChart() throws {
-        openGasto()
+        // Cierre: un día fijo a mitad de mes. Antes del día 5 no hay previsión con cifra («Aún es pronto…»), y la batería
+        // 46664941806 (un día 1) falló por eso, no por la app.
+        openGasto(["-MiBancoDemoToday", Self.midMonthDay])
         let total = element("gasto.total")
         XCTAssertTrue(total.label.hasPrefix("Gastado en "), "El total no dice de qué mes es: \(total.label)")
         XCTAssertTrue(total.label.hasSuffix(" euros"), "El total no dice su importe: \(total.label)")
@@ -194,7 +201,8 @@ final class MotionScreensTests: XCTestCase {
     func testPrivateModeHidesAmountsInSpendingScreens() throws {
         // Las tres pantallas se miran aunque una falle: así un fallo dice todo lo que se ve, no solo lo primero.
         continueAfterFailure = true
-        openGasto(["-MiBancoDemoPrivate"])
+        // Cierre: a mitad de mes la previsión lleva cifra (antes del día 5 no), así que lo de abajo sí mira algo.
+        openGasto(["-MiBancoDemoPrivate", "-MiBancoDemoToday", Self.midMonthDay])
         XCTAssertTrue(element("gasto.total").label.hasSuffix("importe oculto"), "El total se lee con el ojo cerrado")
         let chart = element("gasto.grafico")
         XCTAssertTrue(chart.waitForExistence(timeout: 5))
@@ -1122,8 +1130,9 @@ final class MotionScreensTests: XCTestCase {
     /// desenfoque sobre el texto real) y no hay ningún importe con cifras en pantalla.
     func testPrivateModeHidesAmountsInCategoryDetail() throws {
         continueAfterFailure = true
+        // Cierre: un día fijo a mitad de mes (a primeros de mes la categoría aún no tiene con qué compararse).
         launch(["-MiBancoDemoScreen", "gasto", "-MiBancoDemoCategory", "compras", "-MiBancoDemoPrivate",
-                "-MiBancoDemoDrawnAmounts"])
+                "-MiBancoDemoDrawnAmounts", "-MiBancoDemoToday", Self.midMonthDay])
         let total = element("categoria.total")
         XCTAssertTrue(total.waitForExistence(timeout: 20), "No se abrió la categoría")
         XCTAssertTrue(total.label.hasSuffix("importe oculto"), "El total de la categoría se lee: \(total.label)")

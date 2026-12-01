@@ -192,15 +192,22 @@ final class NyxAskUITests: XCTestCase {
             if b.exists { b.tap(); tapped = true; break }
         }
         if !tapped { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
-        // Si el aviso sigue delante (el toque no llegó), se vuelve a aceptar: mientras está, la app no ve su hoja.
-        for _ in 0..<3 where alert.waitForExistence(timeout: 1.5) {
+        // Si el aviso sigue delante a los 2 s (el toque no llegó), se acepta una vez más.
+        if !waitUntil(2, { !alert.exists }) {
             let allow = alert.buttons.matching(identifier: "Permitir").firstMatch
             if allow.exists { allow.tap() } else if alert.buttons.count > 0 { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
         }
 
-        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
-                      "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
-        XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró al pedir el permiso")
+        // Ronda 2 (R-1): primero la hoja (distingue «hoja cerrada» de «árbol no disponible»), luego la sonda.
+        let sheetStays = waitUntil(3) { self.element("nyx-sheet-title").exists }
+        let listening = sheetStays && waitUntil(10) { self.probeValue().contains("escuchando=1") }
+        if !sheetStays || !listening { attachFailureEvidence("permiso real") }
+        XCTAssertTrue(sheetStays, "La hoja de Nyx se cerró tras aceptar el permiso (sonda: \(probeValue()))")
+        XCTAssertTrue(listening, "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
+        // Pasado el parpadeo de la escena al quitarse el aviso, la hoja sigue.
+        Thread.sleep(forTimeInterval: 1.5)
+        if !element("nyx-sheet-title").exists { attachFailureEvidence("permiso real, tras el parpadeo") }
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró después del permiso")
         XCTAssertEqual(mic.label, "Parar de escuchar")
     }
 
@@ -238,5 +245,70 @@ final class NyxAskUITests: XCTestCase {
         ask("¿Cuánto llevo en Mercadona?")
         XCTAssertTrue(waitUntil(10) { self.answerCardText().localizedCaseInsensitiveContains("Mercadona") },
                       "Sin permiso de micrófono, escribir dejó de funcionar: \(answerCardText())")
+    }
+
+    /// Ronda 2: captura y árbol de accesibilidad cuando falla una prueba del permiso (se guardan siempre).
+    private func attachFailureEvidence(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "captura \(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "árbol \(name)"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    /// Ronda 2 (R-1): la respuesta al permiso llega, la escena vuelve a activa y DESPUÉS parpadea a inactiva (como el
+    /// aviso de SpringBoard al desmontarse en el simulador de CI). Esa inactiva tardía no cierra la hoja.
+    func testUnaInactivaTardiaTrasElPermisoNoCierraLaHoja() throws {
+        launch(["-MiBancoDemoNyxMicFakePrompt", "-MiBancoDemoNyxMicLateInactive"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
+                      "Tras el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
+        Thread.sleep(forTimeInterval: 1.5)
+        if !element("nyx-sheet-title").exists { attachFailureEvidence("inactiva tardía") }
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La inactiva tardía tras el permiso cerró la hoja de Nyx")
+        XCTAssertTrue(probeValue().contains("escuchando=1"), "La inactiva tardía paró la escucha: \(probeValue())")
+    }
+
+    /// Ronda 2 (R-1, rama denegada): «No permitir» y luego la inactiva tardía: la hoja sigue y explica el permiso.
+    func testUnaInactivaTardiaTrasDenegarNoCierraLaHoja() throws {
+        launch(["-MiBancoDemoNyxMicFakePrompt", "-MiBancoDemoNyxMicLateInactive", "-MiBancoDemoNyxMicFakeDeny"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+        XCTAssertTrue(element("nyx-mic-denied").waitForExistence(timeout: 8), "Falta la explicación tras denegar")
+        Thread.sleep(forTimeInterval: 1.5)
+        if !element("nyx-sheet-title").exists { attachFailureEvidence("inactiva tardía tras denegar") }
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La inactiva tardía tras denegar cerró la hoja de Nyx")
+    }
+
+    /// Ronda 2: la regla de siempre sigue: ir de verdad al segundo plano justo después del permiso lo cierra todo.
+    func testIrAlSegundoPlanoTrasElPermisoCierraLaHoja() throws {
+        launch(["-MiBancoDemoNyxMicFakePrompt", "-MiBancoDemoNyxMicLateInactive"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+        XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") }, "No llegó a escuchar")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.activate()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(element("nyx-sheet-title").exists, "Tras ir al segundo plano la hoja de Nyx debía cerrarse")
+    }
+
+    /// Ronda 2 (m-E): si tras «Permitir» la escena no vuelve a activa en 3 s, la hoja lo dice (no se queda callada).
+    func testSiNoVuelveAActivaTrasElPermisoLaHojaLoDice() throws {
+        launch(["-MiBancoDemoNyxMicFakePrompt", "-MiBancoDemoNyxMicNoActive"])
+        openNyxFromButton()
+        let mic = scrollToMic()
+        mic.tap()
+        let retry = element("nyx-mic-retry")
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "La hoja no explica que hay que volver a tocar el micrófono")
+        XCTAssertTrue(retry.label.contains("micrófono"), "Explicación inesperada: \(retry.label)")
+        XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró")
     }
 }

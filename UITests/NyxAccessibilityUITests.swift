@@ -70,6 +70,7 @@ final class NyxAccessibilityUITests: XCTestCase {
     /// titular y secciones), tarjeta del foco, «Lo que he visto», tarjeta de respuesta, aviso dentro de la app y el
     /// valor del botón. Se recorren todas las etiquetas y valores de la hoja, bajando de arriba abajo.
     /// (Las fichas de preguntas sugeridas son preguntas del dueño, no datos: no entran.)
+    @MainActor
     private func sheetTextsWhileScrolling() -> [(id: String, text: String)] {
         let debugProbeIDs: Set<String> = ["briefing-drawn-line", "briefing-entrance", "nyx-spoken-text", "nyx-engine-probe",
                                           "nyx-mic-probe"]
@@ -107,6 +108,7 @@ final class NyxAccessibilityUITests: XCTestCase {
         return Array(seen.values)
     }
 
+    @MainActor
     func testVoiceOverNoLeeCifrasConElOjoCerradoEnNyx() throws {
         // 1. Puesta al día de la mañana con foco («Para tener en cuenta») en privado.
         launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus", "-MiBancoDemoPrivate"])

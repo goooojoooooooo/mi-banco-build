@@ -71,6 +71,9 @@ struct URLSessionTransport: HTTPTransport {
                 )
             } catch CappedDownloadError.tooLarge {
                 throw URLError(.dataLengthExceedsMaximum)
+            } catch {
+                // Las cabeceras ya llegaron: la consulta llegó al banco aunque el cuerpo falle (`ReachRecorder`).
+                throw responseBodyFailure(error)
             }
             return HTTPResponse(status: http.statusCode, body: data)
         } catch let error as URLError where error.code == .cancelled {

@@ -5,18 +5,65 @@ import Foundation
 // importe ni saldo. Dice lo mínimo: qué ha pasado y dónde. Con el ojo abierto, el texto de siempre, sin cambiar una letra.
 // Sin puntos de máscara dentro del texto del sistema: se quita la cifra y la frase que solo la llevaba a ella.
 
-/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado: «Pago en Mercadona» / «Ingreso de
-/// Nómina» (o «Pago» / «Ingreso» sin comercio) y, de cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un
-/// teléfono, una referencia), sale sin él.
+/// true si la contraparte es una persona: un envío a alguien o un ingreso que alguien te ha enviado (el aviso lo marcó,
+/// o el texto lo dice: «Bizum de Carlos», «Transferencia de Ana»), nunca una tienda ni una cuenta propia.
+public func hasPersonCounterparty(_ m: Movement) -> Bool {
+    guard m.kind == .income else { return isPersonPayment(m) }
+    guard !m.isShop, !mentionsOwnAccount(m.merchant) else { return false }
+    return m.personPayment == true || saysPersonPayment(m.merchant)
+}
+
+/// Lo que se puede decir de la contraparte encima del bloqueo con el ojo cerrado.
+public enum LockScreenCounterparty: Equatable, Sendable {
+    /// Una tienda (señal positiva): con su nombre.
+    case shop(String)
+    /// Una persona: «… una persona», sin su nombre.
+    case person
+    /// Ni tienda ni persona segura (o sin nombre): «Pago» / «Ingreso» a secas.
+    case unnamed
+}
+
+/// Quién es la contraparte para la pantalla bloqueada (una sola regla para el aviso, la vista ampliada, la Live
+/// Activity y los avisos extra): el nombre solo con señal positiva de tienda (el aviso dice « en »/« at », o el
+/// directorio la conoce); persona conocida → «una persona»; lo demás, sin nombre. Solo cambia lo que se ve con el ojo
+/// cerrado: ni la categoría ni lo guardado.
+public func lockScreenCounterparty(for m: Movement) -> LockScreenCounterparty {
+    if hasPersonCounterparty(m) { return .person }
+    guard let merchant = m.merchant, !merchant.trimmingCharacters(in: .whitespaces).isEmpty else { return .unnamed }
+    // Con el `isShop` del propio movimiento: sin « en », los alias ambiguos del directorio («Max», «Zara»…) pueden
+    // ser una persona y no cuentan como tienda.
+    if m.isShop || merchantDomain(for: merchant, isShop: m.isShop) != nil { return .shop(merchant) }
+    return .unnamed
+}
+
+/// El titular neutro de un movimiento con una persona, sin su nombre.
+public func personHeadline(kind: MovementKind) -> String {
+    kind == .income ? "Ingreso de una persona" : "Pago a una persona"
+}
+
+/// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity): con el ojo cerrado, solo
+/// el de una tienda (`lockScreenCounterparty`).
+public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? {
+    guard hidden else { return m.merchant }
+    if case .shop(let name) = lockScreenCounterparty(for: m) { return name }
+    return nil
+}
+
+/// El aviso de un movimiento. Ojo abierto: `alertText` tal cual. Ojo cerrado (`lockScreenCounterparty`): una tienda,
+/// «Pago en Mercadona»; una persona, «Ingreso de una persona» / «Pago a una persona»; lo demás, «Pago» / «Ingreso». De
+/// cuerpo, solo el banco («Revolut»). Si el comercio lleva cifras (un teléfono, una referencia), sale sin él.
 public func alertText(for m: Movement, balance: Int?, estimated: Bool, hidden: Bool) -> (title: String, body: String) {
     guard hidden else { return alertText(for: m, balance: balance, estimated: estimated) }
     let neutral = m.kind == .payment ? "Pago" : "Ingreso"
-    let title: String
-    switch m.kind {
-    case .payment: title = m.merchant.map { "Pago en \($0)" } ?? neutral
-    case .income: title = m.merchant.map { "Ingreso de \($0)" } ?? neutral
+    switch lockScreenCounterparty(for: m) {
+    case .person:
+        return (personHeadline(kind: m.kind), m.bank.displayName)
+    case .unnamed:
+        return (neutral, m.bank.displayName)
+    case .shop(let name):
+        let title = m.kind == .payment ? "Pago en \(name)" : "Ingreso de \(name)"
+        return withoutDigits((title, m.bank.displayName), else: (neutral, m.bank.displayName))
     }
-    return withoutDigits((title, m.bank.displayName), else: (neutral, m.bank.displayName))
 }
 
 /// El aviso de una idea (`immediateAlerts`). Ojo abierto: su título y su detalle de siempre. Ojo cerrado: la misma idea
@@ -28,24 +75,40 @@ public func notificationText(for insight: Insight, hidden: Bool) -> (title: Stri
     return withoutDigits(closedText(for: insight), else: neutralText(for: insight))
 }
 
-/// La idea sin cifras, con su comercio.
+/// La idea sin cifras. En las de un movimiento (pago grande, poco habitual, ingreso grande, cobro duplicado), la misma
+/// regla que el aviso del movimiento: el nombre solo de una tienda; una persona, «… una persona»; si no, sin nombre
+/// (también una idea sin el dato).
 private func closedText(for insight: Insight) -> (title: String, body: String) {
-    let merchantIn = insight.merchant.map { " en \($0)" } ?? ""
     let facts = insight.facts
+    func counterpartySuffix(shop: String, person: String) -> String {
+        switch facts.counterparty {
+        case .shop(let name)?: return "\(shop)\(name)"
+        case .person?: return person
+        case .unnamed?, nil: return ""
+        }
+    }
+    let paymentSuffix = counterpartySuffix(shop: " en ", person: " a una persona")
     switch insight.kind {
     case .largePayment:
-        return ("Pago grande\(merchantIn)", "")
+        return ("Pago grande\(paymentSuffix)", "")
     case .unusualPayment:
-        return ("Pago poco habitual\(merchantIn)", "")
+        return ("Pago poco habitual\(paymentSuffix)", "")
     case .largeIncome:
-        return ("Ingreso grande\(insight.merchant.map { " de \($0)" } ?? "")", "")
+        return ("Ingreso grande\(counterpartySuffix(shop: " de ", person: " de una persona"))", "")
     case .duplicateCharge:
-        return ("Posible cobro duplicado\(merchantIn)", duplicateChargeDetail)
+        return ("Posible cobro duplicado\(paymentSuffix)", duplicateChargeDetail)
     case .subscriptionPriceChange:
-        guard let up = facts.up, let merchant = insight.merchant else { return neutralText(for: insight) }
+        guard let up = facts.up else { return neutralText(for: insight) }
+        // La misma regla: el nombre solo de una tienda.
+        guard let merchant = subscriptionShopName(insight.merchant, counterparty: facts.counterparty) else {
+            return ("Una suscripción ha \(up ? "subido" : "bajado") de precio", "")
+        }
         return ("\(merchant) ha \(up ? "subido" : "bajado") de precio", "")
     case .subscriptionUpcoming:
-        guard let when = facts.when, let merchant = insight.merchant else { return neutralText(for: insight) }
+        guard let when = facts.when else { return neutralText(for: insight) }
+        guard let merchant = subscriptionShopName(insight.merchant, counterparty: facts.counterparty) else {
+            return (upcomingChargeTitle, "")
+        }
         return ("\(merchant) se cobra \(when)", "")
     case .lowBalance, .salary, .spendingPace, .weeklyDigest, .budgetWarning, .budgetExceeded:
         return neutralText(for: insight)
@@ -101,6 +164,8 @@ public let weeklyDigestNeutralText = (title: "Resumen semanal", body: "Tu resume
 public func subscriptionReminderText(merchant: String, amountCents: Int, bank: BankID, hidden: Bool) -> (title: String, body: String) {
     let body = "En \(bank.displayName)"
     guard hidden else { return ("Mañana se cobra \(merchant): \(formatEUR(amountCents))", body) }
+    // Ojo cerrado: el nombre solo de una tienda que el directorio conoce sin ambigüedad.
+    guard subscriptionShopName(merchant, counterparty: nil) != nil else { return (upcomingChargeTitle, body) }
     return withoutDigits(("Mañana se cobra \(merchant)", body), else: ("Mañana se cobra una suscripción", body))
 }
 
@@ -111,4 +176,18 @@ public func weeklyDigestNotificationText(_ text: (title: String, body: String), 
 
 private extension String {
     var containsDigit: Bool { contains { $0.isNumber } }
+}
+
+/// El aviso de un cobro próximo sin nombrar a quién (no es una tienda segura).
+let upcomingChargeTitle = "Tienes un cobro próximo"
+
+/// El nombre de una suscripción que puede verse con el ojo cerrado: el de una tienda (el dato del movimiento o, si no
+/// lo hay, el directorio sin alias ambiguos); nil si puede ser una persona.
+func subscriptionShopName(_ merchant: String?, counterparty: LockScreenCounterparty?) -> String? {
+    guard let merchant else { return nil }
+    switch counterparty {
+    case .shop?: return merchant
+    case .person?, .unnamed?: return nil
+    case nil: return merchantDomain(for: merchant, isShop: false) != nil ? merchant : nil
+    }
 }

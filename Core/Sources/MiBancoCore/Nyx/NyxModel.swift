@@ -165,12 +165,17 @@ public struct NyxFacts: Codable, Equatable, Sendable {
     public var days: Int?
     public var track: String?
     public var alertSwitch: NyxAlertSwitch?
+    /// Regla del ojo cerrado de plan-1 (`lockScreenCounterparty`) para el movimiento de la observación: true = tienda
+    /// (se puede nombrar), false = persona o sin señal de tienda (nunca se nombra). nil = sin movimiento o entrada
+    /// antigua: solo se nombra si el directorio conoce la tienda (`nyxClosedMerchant`).
+    public var merchantIsShop: Bool?
 
     public init(merchant: String? = nil, bank: BankID? = nil, otherBank: BankID? = nil, movementID: UUID? = nil,
                 cents: Int? = nil, usualCents: Int? = nil, differenceCents: Int? = nil, balanceCents: Int? = nil,
                 suggestedCents: Int? = nil, spentCents: Int? = nil, limitCents: Int? = nil, remainingCents: Int? = nil,
                 percent: Int? = nil, budgetScope: String? = nil, category: SpendingCategory? = nil,
-                day: Date? = nil, days: Int? = nil, track: String? = nil, alertSwitch: NyxAlertSwitch? = nil) {
+                day: Date? = nil, days: Int? = nil, track: String? = nil, alertSwitch: NyxAlertSwitch? = nil,
+                merchantIsShop: Bool? = nil) {
         self.merchant = merchant
         self.bank = bank
         self.otherBank = otherBank
@@ -190,12 +195,13 @@ public struct NyxFacts: Codable, Equatable, Sendable {
         self.days = days
         self.track = track
         self.alertSwitch = alertSwitch
+        self.merchantIsShop = merchantIsShop
     }
 
     private enum CodingKeys: String, CodingKey {
         case merchant, bank, otherBank, movementID, cents, usualCents, differenceCents, balanceCents
         case suggestedCents, spentCents, limitCents, remainingCents, percent, budgetScope, category
-        case day, days, track, alertSwitch
+        case day, days, track, alertSwitch, merchantIsShop
     }
 
     public init(from decoder: any Decoder) throws {
@@ -219,6 +225,7 @@ public struct NyxFacts: Codable, Equatable, Sendable {
         days = try? c.decode(Int.self, forKey: .days)
         track = try? c.decode(String.self, forKey: .track)
         alertSwitch = try? c.decode(NyxAlertSwitch.self, forKey: .alertSwitch)
+        merchantIsShop = try? c.decode(Bool.self, forKey: .merchantIsShop)
     }
 }
 

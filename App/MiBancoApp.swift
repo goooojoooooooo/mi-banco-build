@@ -335,6 +335,7 @@ private struct AppShellView: View {
                     speaker.stop()
                     briefing.resetConversation()
                     BackgroundRefresh.schedule() // tarea 10
+                    BankSync.ownerLeft() // Saldo 2 ronda 1: fuera la apertura apuntada
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
                 default:
                     speaker.stop()
@@ -391,10 +392,10 @@ private struct AppShellView: View {
                 if isLocked {
                     speaker.stop()
                     briefing.resetConversation()
+                    BankSync.ownerLeft()
                 } else {
-                    if scenePhase == .active {
-                        BankSync.refreshOnOpen(isUnlocked: true)
-                    }
+                    BankSync.isUnlockedNow = true
+                    if scenePhase == .active { BankSync.refreshOnOpen(isUnlocked: true) }
                     runNyxOnOpenIfReady()
                 }
             }

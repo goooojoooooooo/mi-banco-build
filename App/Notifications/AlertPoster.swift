@@ -22,8 +22,10 @@ enum AlertPoster {
     /// `balances`: saldo de cada banco con saldo, DESPUÉS del movimiento. `previousBalance`: saldo de este banco antes.
     /// `estimated`: el saldo de este banco es una estimación; el cuerpo dice "Te quedan unos".
     /// `merchantMonth`: compras y gasto de este mes en ese comercio (con este pago). `todaySpentCents`: gastado hoy.
+    /// `isTest`: el aviso de «Probar aviso», siempre con el mismo identificador (uno nuevo sustituye al anterior).
     static func post(movement m: Movement, balance: Int?, estimated: Bool, balances: [String: Int], previousBalance: Int?,
-                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil) async {
+                     merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil, isTest: Bool = false,
+                     passive: Bool = false) async {
         // Ojo cerrado al componerlo: ni importe ni saldo en el texto plegado ni en `userInfo` (SEC-06).
         let hidden = eyeClosed
         let text = alertText(for: m, balance: balance, estimated: estimated, hidden: hidden)
@@ -33,7 +35,9 @@ enum AlertPoster {
         content.sound = .default
         content.categoryIdentifier = category
         content.threadIdentifier = m.bank.rawValue
-        content.interruptionLevel = .active
+        // Pasivo cuando la Live Activity ya alerta de este movimiento: queda en la lista sin segundo sonido ni banner.
+        content.interruptionLevel = passive ? .passive : .active
+        if passive { content.sound = nil }
         content.userInfo = movementNotificationUserInfo(
             movement: m,
             balances: balances,
@@ -46,7 +50,12 @@ enum AlertPoster {
             routeValue: AlertRoute.Keys.movementRoute,
             movementIDKey: AlertRoute.Keys.movementID
         )
-        await add(content, id: m.id.uuidString)
+        let id = movementNotificationIdentifier(movementID: m.id, isTest: isTest)
+        if isTest {
+            // El de la prueba anterior se quita de la lista antes de poner el nuevo: nunca dos iguales.
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        }
+        await add(content, id: id)
     }
 
     /// Retira del Centro de Notificaciones los avisos ya entregados que pueden llevar cifras (`MOVEMENT` e `INSIGHT`),
@@ -74,14 +83,21 @@ enum AlertPoster {
         AppPreferences.storedPrivateMode
     }
 
-    /// Sin importes ni texto del aviso.
+    /// «Tienes avisos de <banco> por revisar»: sin importes ni texto del aviso, sin Live Activity y como mucho uno por
+    /// banco y hora (`shouldPostUnreadNotice`); uno nuevo sustituye al anterior del mismo banco.
     static func postUnread(bank: BankID?) async {
+        let id = unreadNoticeIdentifier(bank: bank)
+        let key = "unreadNoticePostedAt.\(id)"
+        let defaults = UserDefaults.standard
+        let now = Date()
+        guard shouldPostUnreadNotice(lastPosted: defaults.object(forKey: key) as? Date, now: now) else { return }
+        defaults.set(now, forKey: key)
+        let text = unreadNoticeText(bank: bank)
         let content = UNMutableNotificationContent()
-        content.title = "Aviso sin leer"
-        let from = bank.map { "un aviso de \($0.displayName)" } ?? "un aviso sin saber de qué banco es"
-        content.body = "\(AppIdentity.displayName) no ha entendido \(from). Ábrelo para revisarlo."
+        content.title = text.title
+        content.body = text.body
         content.interruptionLevel = .active
-        await add(content, id: UUID().uuidString)
+        await add(content, id: id)
     }
 
     // Sin permiso el aviso simplemente no sale: el movimiento ya está guardado.

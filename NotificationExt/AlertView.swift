@@ -162,7 +162,11 @@ struct AlertView: View {
         }
     }
 
-    private var headline: String { model.merchant ?? (model.isIncome ? "Ingreso" : "Pago") }
+    private var headline: String {
+        if let merchant = model.merchant { return merchant }
+        if model.person { return personHeadline(kind: model.isIncome ? .income : .payment) }
+        return model.isIncome ? "Ingreso" : "Pago"
+    }
 
     // MARK: Debajo de la tarjeta
 

@@ -557,18 +557,20 @@ private func makeClient(_ transport: RecordingTransport) -> EnableBankingClient 
 
     @Test func requestGoingWithoutPSUWithFreeBudgetIsChargedAsBackgroundFetch() {
         var l = sampleLink()
-        l.lastSuccessAt = baseNow.addingTimeInterval(-4 * 3600)
+        // Saldo 2: al abrir sin cabeceras, una apertura que no es la primera del día pide 5 h (antes 3 h).
+        l.lastSuccessAt = baseNow.addingTimeInterval(-5 * 3600)
         let decision = SyncPolicy.redecideIfPSUDropped(
             l, trigger: .appOpen, now: baseNow, calendar: madrid,
             plannedWithPSU: true, actualWithPSU: false)
         guard case .fetch = decision else {
-            Issue.record("con cupo libre y mas de 3 h debia consultar")
+            Issue.record("con cupo libre y mas de 5 h debia consultar")
             return
         }
     }
 
     @Test func requestGoingWithoutPSURespects3HourSpacing() {
-        var l = sampleLink()
+        // Saldo 2 ronda 1: ya hubo primera apertura hoy; otra apertura espera 4 h desde la última consulta.
+        var l = sampleLink().recordingAttempt(at: baseNow.addingTimeInterval(-600), kind: .firstOpen)
         l.lastSuccessAt = baseNow.addingTimeInterval(-600)
         #expect(SyncPolicy.redecideIfPSUDropped(
             l, trigger: .appOpen, now: baseNow, calendar: madrid,

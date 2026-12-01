@@ -28,11 +28,21 @@ extension DemoMode {
     /// `-MiBancoDemoRealCover` (Pantallas, ronda 1): en la demo la tapa de privacidad sigue a la fase de escena de
     /// verdad (sin la bandera, la demo la ignora porque parpadea en CI). Para grabar la vuelta a la app con su tapa.
     static var usesRealCover: Bool { isActive && arguments.contains("-MiBancoDemoRealCover") }
+    /// `-MiBancoDemoRevolutNoBalance` (Pantallas, ronda 3): Revolut sin saldo («Sin conectar»): su tarjeta vuela sin
+    /// saldo y la cabecera de su banco no tiene la cifra grande que la estiraba.
+    static var revolutWithoutBalance: Bool { isActive && arguments.contains("-MiBancoDemoRevolutNoBalance") }
+    /// `-MiBancoDemoOldLandingSquash` (Pantallas, ronda 3): vuelve el defecto de antes, la cabecera se mide al ancho de
+    /// su texto y la escala de la tarjeta no tiene límite (sin saldo se posa aplastada a la izquierda). Solo para ver en
+    /// rojo la prueba del posado.
+    static var oldLandingSquash: Bool { isActive && arguments.contains("-MiBancoDemoOldLandingSquash") }
+    /// `-MiBancoDemoOldLandingWait` (Pantallas, ronda 3): vuelve el defecto de la ronda 1, la tarjeta espera un plazo fijo
+    /// (1,25 × la respuesta del muelle) antes del fundido. Solo para ver en rojo la prueba del tiempo muerto.
+    static var oldLandingWait: Bool { isActive && arguments.contains("-MiBancoDemoOldLandingWait") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
 /// «vueloFotogramas=42;vueloEnBlanco=0;vuelosAcabados=1;vueloBanco=rev;desfaseRotulo=0.0;saldoPequenoAlPosarse=0;
-/// asimetria=0.0;esperaAlPosar=16;avisoAlto=96».
+/// asimetria=0.0;anchoTarjeta=98;esperaAlPosar=16;avisoAlto=96».
 @MainActor @Observable final class PantallasProbe {
     static let shared = PantallasProbe()
 
@@ -43,6 +53,8 @@ extension DemoMode {
     /// Dónde están dibujados ahora el rótulo y la tarjeta de la copia (los apunta la copia). No observados.
     @ObservationIgnored var copyLabelFrame: CGRect?
     @ObservationIgnored var copyCardFrame: CGRect?
+    /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.
+    @ObservationIgnored var screenFrame: CGRect?
     /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
     @ObservationIgnored var lastBalanceOpacity: Double = 1
     /// Cuándo se dibujó el primer fotograma con la copia a menos de 1 pt de su llegada.
@@ -51,11 +63,13 @@ extension DemoMode {
     var flightsFinished = 0
     /// Del último aterrizaje, al empezar el fundido: el banco; la distancia (pt) entre el rótulo de la copia y el de la
     /// cabecera; la opacidad (en %) DIBUJADA del saldo pequeño; la diferencia (pt) entre los márgenes izquierdo y derecho
-    /// de la tarjeta respecto a la cabecera; y cuánto (ms, a velocidad real) estuvo la copia quieta antes del fundido.
+    /// de la tarjeta respecto a la PANTALLA (ronda 3: no a la cabecera, que sin saldo era estrecha); el ancho dibujado de
+    /// la tarjeta en % del de la pantalla; y cuánto (ms, a velocidad real) estuvo la copia quieta antes del fundido.
     var landedBank = "-"
     var labelOffset = "-"
     var smallBalanceAtLanding = "-"
     var asymmetry = "-"
+    var cardWidth = "-"
     var restBeforeFade = "-"
     /// El alto que pediría la extensión para el aviso ampliado («-» sin medir, «nil» si no hay medida).
     var alertHeight = "-"
@@ -73,7 +87,7 @@ extension DemoMode {
         if arrivedAt == nil, remaining < 1 { arrivedAt = Date() }
     }
 
-    func recordLanding(bank: BankID?, labelDestination: CGRect?, destination: CGRect?) {
+    func recordLanding(bank: BankID?, labelDestination: CGRect?) {
         landedBank = bank?.rawValue ?? "-"
         if let a = copyLabelFrame, let b = labelDestination {
             labelOffset = String(format: "%.1f", hypot(a.minX - b.minX, a.minY - b.minY))
@@ -81,10 +95,12 @@ extension DemoMode {
             labelOffset = "nil"
         }
         smallBalanceAtLanding = String(Int((lastBalanceOpacity * 100).rounded()))
-        if let card = copyCardFrame, let header = destination {
-            asymmetry = String(format: "%.1f", abs((card.minX - header.minX) - (header.maxX - card.maxX)))
+        if let card = copyCardFrame, let screen = screenFrame, screen.width > 0 {
+            asymmetry = String(format: "%.1f", abs((card.minX - screen.minX) - (screen.maxX - card.maxX)))
+            cardWidth = String(Int((card.width / screen.width * 100).rounded()))
         } else {
             asymmetry = "nil"
+            cardWidth = "nil"
         }
         if let arrivedAt {
             let real = Date().timeIntervalSince(arrivedAt) / max(DemoMode.motionScale, 0.01)
@@ -98,7 +114,8 @@ extension DemoMode {
         [
             "vueloFotogramas=\(flightFrames)", "vueloEnBlanco=\(blankFlightFrames)", "vuelosAcabados=\(flightsFinished)",
             "vueloBanco=\(landedBank)", "desfaseRotulo=\(labelOffset)", "saldoPequenoAlPosarse=\(smallBalanceAtLanding)",
-            "asimetria=\(asymmetry)", "esperaAlPosar=\(restBeforeFade)", "avisoAlto=\(alertHeight)",
+            "asimetria=\(asymmetry)", "anchoTarjeta=\(cardWidth)", "esperaAlPosar=\(restBeforeFade)",
+            "avisoAlto=\(alertHeight)",
         ].joined(separator: ";")
     }
 }

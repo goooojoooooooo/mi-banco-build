@@ -20,7 +20,8 @@ struct AlertView: View {
     private var landed: Bool { measuring || landedRevision == model.revision }
 
     /// Lo que la extensión añade al texto del aviso (vacío: nada que añadir). La regla está en Core
-    /// (`expandedAlertExtras`): el historial solo con una tienda; con el ojo cerrado, sin un dígito ni un nombre.
+    /// (`expandedAlertExtras`): el historial con una tienda (o, con el ojo abierto, con un nombre que no sea una persona);
+    /// con el ojo cerrado, sin un dígito ni un nombre.
     static func lines(_ model: AlertModel) -> [(label: String, value: String)] {
         expandedAlertExtras(counterparty: model.counterparty, shopName: model.merchant, hidden: model.hidden,
                             monthCount: model.monthCount, monthCents: model.monthCents, todaySpent: model.todaySpent,

@@ -161,7 +161,8 @@ final class PantallasUITests: XCTestCase {
     }
 
     /// Espera al aterrizaje y comprueba lo de siempre: la cabecera no se ve antes y la copia no se funde sin destino.
-    private func landRevolut() -> [String: String] {
+    /// `withBalance: false` (`-MiBancoDemoRevolutNoBalance`): la cabecera no tiene saldo, y se comprueba que no lo tenga.
+    private func landRevolut(withBalance: Bool = true) -> [String: String] {
         let header = element("bank-header-balance")
         var seenBeforeLanding = false
         let landed = waitUntil(40) {
@@ -173,7 +174,13 @@ final class PantallasUITests: XCTestCase {
         XCTAssertEqual(shell()["vuelosSinDestino"], "0", "La copia se fundió sin llegar a la cabecera: \(shell())")
         XCTAssertTrue(waitUntil(20) { (Int(self.pantallas()["vuelosAcabados"] ?? "") ?? 0) >= 1 },
                       "El vuelo no acabó: \(pantallas())")
-        XCTAssertTrue(waitUntil(15) { header.exists && header.isHittable }, "Aterrizada la tarjeta, la cabecera no aparece")
+        if withBalance {
+            XCTAssertTrue(waitUntil(15) { header.exists && header.isHittable },
+                          "Aterrizada la tarjeta, la cabecera no aparece")
+        } else {
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertFalse(header.exists, "Revolut sin saldo enseña saldo en su cabecera")
+        }
         return pantallas()
     }
 
@@ -196,15 +203,60 @@ final class PantallasUITests: XCTestCase {
         XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
     }
 
-    /// Ronda 2 (N-1): al posarse, la tarjeta queda centrada sobre la cabecera (los dos márgenes iguales: ninguna esquina
-    /// cortada ni hueco a un lado) y el fundido empieza en cuanto llega (sin tiempo muerto con la tarjeta quieta).
+    /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes
+    /// iguales: ninguna esquina cortada ni hueco a un lado), casi a su ancho (nunca aplastada) y el fundido empieza en
+    /// cuanto llega (sin tiempo muerto con la tarjeta quieta).
     func testLandingIsCenteredAndWithoutDeadTime() throws {
         openRevolutFromTheFan([])
         let p = landRevolut()
-        let asymmetry = Double(p["asimetria"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(asymmetry, 1.5, "Al posarse, la tarjeta no queda centrada sobre la cabecera: \(p)")
+        assertCenteredOnScreen(p)
         let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")
+    }
+
+    /// Ronda 3 (R-1): lo mismo con un banco sin saldo («Sin conectar»), cuya cabecera no tiene la cifra que la estiraba.
+    func testLandingWithoutBalanceIsCentered() throws {
+        openRevolutFromTheFan(["-MiBancoDemoRevolutNoBalance"])
+        let p = landRevolut(withBalance: false)
+        XCTAssertEqual(p["vueloBanco"], "rev", "No voló la tarjeta de Revolut: \(p)")
+        assertCenteredOnScreen(p)
+    }
+
+    /// La prueba del posado puede fallar: con el defecto de antes (`-MiBancoDemoOldLandingSquash`, la cabecera al ancho
+    /// de su texto y la escala sin límite) un banco sin saldo se posa aplastado a la izquierda.
+    func testLandingProbeCatchesASquashedCard() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = {
+            $0.compactDescription.contains("no queda centrada en la pantalla")
+                || $0.compactDescription.contains("se posa aplastada")
+        }
+        continueAfterFailure = true
+        XCTExpectFailure("Con el posado de antes, sin saldo se aplasta a la izquierda", options: options) {
+            openRevolutFromTheFan(["-MiBancoDemoRevolutNoBalance", "-MiBancoDemoOldLandingSquash"])
+            assertCenteredOnScreen(landRevolut(withBalance: false))
+        }
+    }
+
+    /// La prueba del tiempo muerto puede fallar: con el defecto de la ronda 1 (`-MiBancoDemoOldLandingWait`, un plazo
+    /// fijo antes del fundido) la tarjeta se queda quieta al posarse.
+    func testLandingProbeCatchesDeadTime() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("se queda quieta antes del fundido") }
+        continueAfterFailure = true
+        XCTExpectFailure("Con la espera de antes, la tarjeta se queda quieta", options: options) {
+            openRevolutFromTheFan(["-MiBancoDemoOldLandingWait"])
+            let p = landRevolut()
+            let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
+            XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")
+        }
+    }
+
+    /// Centrada en la pantalla (márgenes iguales a 1,5 pt) y al menos al 85 % de su ancho (posada mide ~98 %).
+    private func assertCenteredOnScreen(_ p: [String: String]) {
+        let asymmetry = Double(p["asimetria"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(asymmetry, 1.5, "Al posarse, la tarjeta no queda centrada en la pantalla: \(p)")
+        let width = Double(p["anchoTarjeta"] ?? "") ?? 0
+        XCTAssertGreaterThanOrEqual(width, 85, "Al posarse, la tarjeta se posa aplastada (ancho en % de la pantalla): \(p)")
     }
 
     /// La sonda del saldo pequeño puede fallar: con el defecto de antes (`-MiBancoDemoOldFlightBalance`, el saldo se

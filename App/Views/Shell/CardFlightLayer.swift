@@ -8,14 +8,16 @@ import MiBancoCore
 /// 1. pone `landed = false` (la cabecera del banco espera) y dibuja, en el mismo instante, una copia de la tarjeta
 ///    tocada justo donde estaba (su material, su rótulo —logo y nombre— y su saldo, como en el abanico);
 /// 2. en cuanto la cabecera apunta su sitio vuela SOLO con transformaciones (ningún marco cambia en cada fotograma):
-///    - la tarjeta se centra sobre la cabecera y se ensancha (escala horizontal) hasta quedar a 12 pt por fuera del
-///      rótulo de la cabecera a cada lado: posada, es simétrica (ninguna esquina fuera, ningún hueco a un lado);
+///    - la tarjeta se centra sobre la cabecera (que ocupa la columna entera, tenga o no saldo) y se ensancha (escala
+///      horizontal, entre 1 y 1,12: nunca se aplasta) hasta quedar a 12 pt por fuera del rótulo de la cabecera a cada
+///      lado: posada, es simétrica respecto a la pantalla; sus esquinas se recortan contra la escala y siguen redondas;
 ///    - su rótulo cae exactamente sobre el de la cabecera (los dos marcos medidos, `CardFlight.labelSources` y
 ///      `labelDestination`), siguiéndolo mientras la cabecera hace su propia entrada; el logo crece de 26 a 28 pt;
 ///    - se eleva 20 pt a mitad de camino, se inclina 9° hacia atrás y gira apenas 6° × (0,6 + 0,4·D);
 ///    - su saldo pequeño se apaga entre el 55 % y el 85 %: nunca a la vez que el saldo grande de la cabecera;
 /// 3. en cuanto llega (a menos de 1 pt, lo que dibuja de verdad; `FlightClock`), sin tiempo muerto: `landed = true` y
 ///    fundido cruzado con `motion.fade`, la cabecera entra mientras la copia se va, con los dos rótulos en el mismo sitio.
+///    Mientras se funde ya no pasa de largo (el rebote del muelle se queda en la llegada): ningún rótulo fantasma.
 /// La cara de la tarjeta se ve en TODO el vuelo. Si la cabecera no apunta su sitio a tiempo, la copia se funde donde
 /// está y la cabecera aparece igual. Con Reducir movimiento no hay vuelo: la pantalla del banco entra con un fundido.
 /// Se cancela al bloquear, al salir de primer plano o si se abre la hoja única (`cancel`). El saldo de la copia sigue
@@ -41,6 +43,8 @@ struct CardFlightLayer: View {
     static let destinationPatience = 0.6
     /// Margen de la tarjeta posada por fuera del rótulo de la cabecera, a cada lado (como mucho; nunca fuera de pantalla).
     static let landedInset: CGFloat = 12
+    /// La escala horizontal de la tarjeta posada: nunca se aplasta y apenas se ensancha.
+    static let landedScale: ClosedRange<CGFloat> = 1...1.12
 
     var body: some View {
         ZStack {
@@ -61,6 +65,7 @@ struct CardFlightLayer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
+        .modifier(ScreenProbe())
         .allowsHitTesting(false)
         .onChange(of: flight.request) { _, request in
             guard let request, current == nil else { return }
@@ -140,6 +145,13 @@ struct CardFlightLayer: View {
             try? await Task.sleep(for: .milliseconds(8))
             if Task.isCancelled { return }
             if let now = routeToHeader(for: request), now != route { route = now }
+            #if DEBUG
+            // `-MiBancoDemoOldLandingWait`: el defecto de la ronda 1, un plazo fijo de 1,25 × la respuesta.
+            if DemoMode.oldLandingWait {
+                if Date() >= backstop.addingTimeInterval(-spec.response * 0.25) { break }
+                continue
+            }
+            #endif
             if clock.remaining(over: route?.length ?? 0) < 1 { break }
         }
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
@@ -167,8 +179,7 @@ struct CardFlightLayer: View {
         // Al empezar el fundido: qué banco, cuánto separa el rótulo DIBUJADO de la copia del de la cabecera, cuánto se
         // ve el saldo pequeño en el último fotograma dibujado, si la tarjeta queda centrada y cuánto estuvo quieta.
         if onHeader {
-            PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination,
-                                                destination: flight.destination)
+            PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination)
         }
         #endif
     }
@@ -243,7 +254,14 @@ struct FlightRoute: Equatable {
         let inset = min(CardFlightLayer.landedInset, max(0, label.minX - 4))
         let halfWidth = max(header.midX - (label.minX - inset), 1)
         travel = CGPoint(x: header.midX - source.midX, y: label.minY - (source.minY + from.y))
-        widthScale = (2 * halfWidth) / max(source.width, 1)
+        let scale = (2 * halfWidth) / max(source.width, 1)
+        #if DEBUG
+        let bounded = !DemoMode.oldLandingSquash
+        #else
+        let bounded = true
+        #endif
+        let range = CardFlightLayer.landedScale
+        widthScale = bounded ? min(max(scale, range.lowerBound), range.upperBound) : scale
         labelFrom = from
         labelTo = CGPoint(x: label.minX - (source.minX + travel.x), y: from.y)
         labelWidth = headerLabel?.width
@@ -306,7 +324,9 @@ private struct CardFlyer: View {
                               y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k)
         ZStack(alignment: .topLeading) {
             CardSurface(material: card.material, moves: false)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                // Las esquinas se recortan contra la escala horizontal: escaladas, siguen siendo redondas.
+                .clipShape(RoundedRectangle(cornerSize: CGSize(width: Theme.Radius.card / max(scale, 0.01),
+                                                               height: Theme.Radius.card), style: .continuous))
                 .modifier(CopyCardProbe())
                 .scaleEffect(x: scale, y: 1, anchor: .center)
             if let cents {
@@ -382,7 +402,8 @@ private struct CardFlightEffect: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let k = min(max(progress, 0), 1.15)
+        // Al fundirse ya no pasa de largo: el rebote del muelle se queda en la llegada (ningún rótulo fantasma).
+        let k = min(max(progress, 0), fading ? 1 : 1.15)
         let arc = sin(.pi * min(k, 1))
         let spin = 6 * (0.6 + 0.4 * distance) * arc
         content
@@ -420,6 +441,24 @@ private struct CopyCardProbe: ViewModifier {
         if DemoMode.isActive {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 PantallasProbe.shared.copyCardFrame = $0
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Solo DEBUG (demo): apunta la pantalla (la capa ocupa toda), para medir al posarse si la tarjeta queda centrada en
+/// ella. En Release no hace nada.
+private struct ScreenProbe: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.isActive {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                PantallasProbe.shared.screenFrame = $0
             }
         } else {
             content

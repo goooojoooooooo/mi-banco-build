@@ -138,14 +138,10 @@ final class NyxListener {
             var allowed = backend.microphonePermission == .granted
             if backend.microphonePermission == .undetermined {
                 allowed = await backend.requestMicrophone()
-                // Durante el aviso la escena está inactiva (no se mira `canListen`), pero si se cerró la hoja, se
-                // bloqueó o la app se fue al segundo plano (`stop()` cambia la generación), no se pide nada más.
-                guard permissionStepStillWanted(myGeneration) else { return }
             }
             if allowed && backend.speechPermission != .granted {
                 if backend.speechPermission == .undetermined {
                     allowed = await backend.requestSpeech()
-                    guard permissionStepStillWanted(myGeneration) else { return }
                 } else {
                     allowed = false
                 }
@@ -193,17 +189,6 @@ final class NyxListener {
             return
         }
         isListening = true
-    }
-
-    /// Tras cada aviso de permiso: sigue solo si nadie llamó a `stop()` y la app no está en segundo plano. Si no, cierra el
-    /// paso del permiso y deja el audio parado (nunca se activó: el motor solo arranca después).
-    private func permissionStepStillWanted(_ myGeneration: Int) -> Bool {
-        guard myGeneration == generation, UIApplication.shared.applicationState != .background else {
-            NyxPermissionPrompt.end()
-            backend.stopRecognition()
-            return false
-        }
-        return true
     }
 
     /// Espera (como mucho 3 s) a que la app vuelva a estar activa tras el aviso del permiso y la hoja lo vea.

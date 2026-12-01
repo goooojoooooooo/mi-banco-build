@@ -307,7 +307,9 @@ final class NyxAskUITests: XCTestCase {
         let mic = scrollToMic()
         mic.tap()
         let retry = element("nyx-mic-retry")
-        XCTAssertTrue(retry.waitForExistence(timeout: 10), "La hoja no explica que hay que volver a tocar el micrófono")
+        let shown = retry.waitForExistence(timeout: 10)
+        if !shown { attachFailureEvidence("escena que no vuelve") }
+        XCTAssertTrue(shown, "La hoja no explica que hay que volver a tocar el micrófono (sonda: \(probeValue()))")
         XCTAssertTrue(retry.label.contains("micrófono"), "Explicación inesperada: \(retry.label)")
         XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró")
     }

@@ -9,7 +9,7 @@ import Testing
 //    y sin seguridad ni rechazo).
 // C: lo demás es DUDA: queda sin leer, nunca un movimiento.
 // D: un rechazo, un código o una petición de confirmar nunca es un movimiento; con palabras de seguridad queda sin leer.
-// E: una cifra de 0 nunca es un movimiento (desde la ronda 4, con una frase de «ya pasó» queda sin leer).
+// E: una cifra de 0 nunca es un movimiento.
 
 private func nov(_ d: Int, _ h: Int) -> Date {
     var c = Calendar(identifier: .gregorian)
@@ -154,9 +154,8 @@ private func isMovement(_ result: ParseResult) -> Bool {
     }
 
     @Test func aZeroAmountIsNeverAMovement() {
-        // Ronda 4: con una frase de «ya pasó» delante, una cifra de 0 queda sin leer (nunca un movimiento y nunca tirado).
-        // Antes se ignoraba.
-        #expect(parse("Pago con tarjeta: 0 € de comisión en el extranjero") == .unreadable)
-        #expect(parse("Has pagado 0,00 € en Zara") == .unreadable)
+        // Una frase de «ya pasó» que gobierna una cifra de 0 se ignora: no cambia el saldo y no hay nada que revisar.
+        #expect(parse("Pago con tarjeta: 0 € de comisión en el extranjero") == .ignore)
+        #expect(parse("Has pagado 0,00 € en Zara") == .ignore)
     }
 }

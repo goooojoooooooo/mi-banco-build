@@ -126,8 +126,8 @@ import Testing
         unread("Bono de bienvenida de 10,00 € abonado"),
         unread("Trade Republic: Interés de 3,12 € abonado (2 % anual)"),
         recorded(.income, "Has recibido 2,00 € de cashback", 200),
-        // Una frase de «ya pasó» con una cifra de 0: nunca un movimiento y nunca tirado.
-        unread("Pago con tarjeta: 0 € de comisión en el extranjero"),
+        // Una frase de «ya pasó» que gobierna una cifra de 0: no cambia el saldo, así que se ignora.
+        ignored("Pago con tarjeta: 0 € de comisión en el extranjero"),
         unread("Activa la protección contra pagos sospechosos por 2,99 €"),
         pay("Has pagado 1.234 € en Ikea", 123_400, "Ikea"),
         pay("Has pagado 1.234,50 € en Ikea. Saldo 3.000,00 €", 123_450, "Ikea"),
@@ -215,10 +215,10 @@ import Testing
         income("Devolución de 12,50 € en Gana Fitness", 1_250, "Gana Fitness"),
         income("Ana te ha enviado 20 € y gana 5 € invitando", 2_000, "Ana"),
         income("Has recibido 20,00 € de Ana. Invita a tus amigos y gana 50 €", 2_000, "Ana"),
-        // Una cifra de 0 tras una frase de «ya pasó»: nunca un movimiento y nunca tirado.
-        unread("Has pagado 0,00 € en Zara"),
-        unread("Paid €0.00 at Apple"),
-        unread("You paid €0 in fees this month"),
+        // Una cifra de 0 tras una frase de «ya pasó» (una verificación de tarjeta): nunca un movimiento; se ignora.
+        ignored("Has pagado 0,00 € en Zara"),
+        ignored("Paid €0.00 at Apple"),
+        ignored("You paid €0 in fees this month"),
         ignored("Pago de 0,00 € en Apple (verificación de tarjeta)"),
         pay("Has pagado 20 € en Zara. Si no reconoces este pago, bloquea tu tarjeta", 2_000, "Zara"),
     ]
@@ -271,6 +271,13 @@ import Testing
         // Otra moneda: vale la conversión en euros de la frase del pago, nunca otra cifra.
         pay("Has pagado 4,50 £ (5,20 €) en Zara. Gana 5 € invitando", 520, "Zara"),
         unread("Paid $10.00 at Amazon. Fee €0.50"),
+        // La cifra 0: solo cuenta la cifra gobernada. Con una cifra real gobernada se apunta la real; una cifra de 0 que
+        // nadie gobierna, o con palabras de seguridad o con otra cifra suelta, queda sin leer.
+        pay("Has pagado 12,50 € en Zara. 0,00 € de comisión", 1_250, "Zara"),
+        pay("0,00 € de comisión. Has pagado 12,50 € en Zara", 1_250, "Zara"),
+        unread("Comisión: 0,00 €"),
+        unread("Has pagado 0,00 € en Zara. Si no reconoces este pago, bloquea tu tarjeta"),
+        unread("Has pagado 0,00 € en Apple. Comisión de 1,50 €"),
     ]
 
     static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling + safeDefaults

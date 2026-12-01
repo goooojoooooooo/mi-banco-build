@@ -19,6 +19,8 @@ enum NyxMomentInput: Sendable {
 @MainActor @Observable
 final class NyxState {
     static let shared = NyxState()
+    /// Ronda 1 (segunda retomada): toques del botón de Nyx de la franja (`NyxDock`); `RootView` abre la hoja.
+    var dockTapCount = 0
 
     private(set) var memory: NyxMemory = NyxMemory()
     var newCount: Int { memory.newCount }

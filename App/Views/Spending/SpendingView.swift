@@ -138,6 +138,7 @@ struct SpendingView: View {
             }
             .scrollIndicators(.hidden)
             .background(Theme.canvas.ignoresSafeArea())
+            .nyxDockInset()
             .navigationTitle("Gasto")
             .navigationDestination(for: SpendingRoute.self) { route in
                 Group {

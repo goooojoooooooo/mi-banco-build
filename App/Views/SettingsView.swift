@@ -301,6 +301,7 @@ struct SettingsView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .listSectionSpacing(.compact)
                 .background(Theme.canvas.ignoresSafeArea())
+                .nyxDockInset()
                 // Si una ficha la tapaba, la lista se desplaza al volver a verse (`onAppear` tras cerrarse la ficha).
                 .onAppear { scrollToSavingsQuestion(savingsProxy) }
                 .onChange(of: savingsScrollRequest) { _, _ in scrollToSavingsQuestion(savingsProxy) }

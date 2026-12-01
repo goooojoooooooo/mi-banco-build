@@ -403,7 +403,8 @@ struct RootView: View {
                             .accessibilityHidden(bankOverHome != nil && !demoHomeReadableUnderBank)
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .home) }
+                            .nyxDockInset()
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .home)
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -411,13 +412,13 @@ struct RootView: View {
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .spending) }
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .spending)
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
                         AlertsView(model: model, onOpen: { openDetail($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .alerts) }
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .alerts)
                     }
                     .badge(tab == .alerts ? 0 : seen.unseenCount(of: warnings))
                     Tab("Ajustes", systemImage: "gearshape", value: AppTab.settings) {
@@ -432,7 +433,7 @@ struct RootView: View {
                                          importTradeRepublic: { startImport(.tradeRepublic) })
                         }
                         .modifier(FadedTabContent(entrance: entrance(for: .settings)))
-                        .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .settings) }
+                        .environment(\.showsNyxDock, showsNyxButton && tab == .settings)
                     }
                 }
                 .modifier(MinimizesTabBarOnScroll(enabled: !keepsTabBarExpanded))
@@ -895,15 +896,6 @@ struct RootView: View {
     /// Ronda 1 (segunda retomada): la franja del botón de Nyx, al pie de cada pestaña (`safeAreaInset`), justo encima de
     /// la barra de pestañas sea cual sea su alto (encogida, AX-XXXL). Es opaca: las filas pasan por debajo de la franja y
     /// nunca quedan debajo del círculo; el final de cada lista sube por encima de ella.
-    /// Solo en la pestaña que se ve: las pestañas de detrás siguen montadas y un segundo botón con la misma id confundiría
-    /// a VoiceOver y a las pruebas (un solo botón de Nyx en pantalla).
-    @ViewBuilder private func nyxDock(for owner: AppTab) -> some View {
-        if showsNyxButton && tab == owner {
-            NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode, onTap: { openNyx(.ask) })
-                .transition(.opacity)
-        }
-    }
-
     private var showsNyxButton: Bool {
         !isLocked && !isLaunching && !model.needsOnboarding && sheet == nil
             && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
@@ -934,6 +926,8 @@ struct RootView: View {
                 if !open { NyxState.shared.dropPendingBanner() }
             }
             // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
+            // Ronda 1 (segunda retomada): el botón de Nyx va en la franja de cada pestaña (`NyxDock`); su toque llega aquí.
+            .onChange(of: NyxState.shared.dockTapCount) { _, _ in openNyx(.ask) }
             .onChange(of: model.state) { _, state in
                 guard !isLocked, scenePhase == .active else { return }
                 briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,

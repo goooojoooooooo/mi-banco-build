@@ -11,6 +11,30 @@ struct NyxButtonHiddenPreferenceKey: PreferenceKey {
 
 extension EnvironmentValues {
     @Entry var nyxButtonHidden = false
+    /// Ronda 1 (segunda retomada): esta pestaña enseña ahora la franja con el botón de Nyx (lo decide `RootView`: solo la
+    /// pestaña que se ve, y nunca en guía, hojas, bloqueo o arranque).
+    @Entry var showsNyxDock = false
+}
+
+extension View {
+    /// La franja del botón de Nyx al pie de la raíz de una pestaña (DENTRO de su `NavigationStack`, para que su lista
+    /// deje el hueco y el botón quede encima de todo lo de la pestaña).
+    func nyxDockInset() -> some View { modifier(NyxDockInset()) }
+}
+
+private struct NyxDockInset: ViewModifier {
+    @Environment(\.showsNyxDock) private var shows
+    @Environment(AppPreferences.self) private var preferences
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if shows {
+                NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode,
+                        onTap: { NyxState.shared.dockTapCount += 1 })
+                    .transition(.opacity)
+            }
+        }
+    }
 }
 
 extension View {

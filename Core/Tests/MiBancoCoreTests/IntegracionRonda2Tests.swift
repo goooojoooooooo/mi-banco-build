@@ -143,3 +143,54 @@ private func movement(_ body: String) -> ParsedMovement? {
         if case .fetch = later {} else { Issue.record("la primera apertura tras el salto de 120 s debía consultar") }
     }
 }
+
+// MARK: - Ronda 2, continuación: la posición en la frase y los avisos de seguridad
+
+@Suite struct PositionAndSecurityTests {
+    @Test func aMovementBeforeTheFirstMarkerIsReal() throws {
+        let paid = try #require(movement("Has pagado 50 € y gana hasta 100 €"))
+        #expect(paid.kind == .payment)
+        #expect(paid.amountCents == 5_000)
+        let zara = try #require(movement("Pago con tarjeta de 12,50 € en Zara y consigue un 5 % de descuento"))
+        #expect(zara.kind == .payment)
+        #expect(zara.amountCents == 1_250)
+        #expect(zara.merchant == "Zara")
+    }
+
+    @Test(arguments: ["Gana 5 € con cada pago con tarjeta de 20 €", "Consigue 10 € en tu primera compra de 20 €"])
+    func anAmountAfterAMarkerIsPromotional(text: String) {
+        #expect(parse(text) == .ignore, "\(text)")
+    }
+
+    @Test func securityWordingWithAnAmountIsRecorded() throws {
+        let unrecognised = try #require(movement("Si no reconoces este pago de 20,00 €, llama al banco"))
+        #expect(unrecognised.kind == .payment)
+        #expect(unrecognised.amountCents == 2_000)
+        let notYou = try #require(movement("¿No has sido tú? Pago de 20,00 € en Tienda Sol"))
+        #expect(notYou.kind == .payment)
+        #expect(notYou.amountCents == 2_000)
+        // Con importe y sin sentido: sin leer, nunca ignorado.
+        #expect(parse("Operación no reconocida de 20,00 €") == .unreadable)
+    }
+
+    @Test(arguments: [
+        "Hemos detectado un pago sospechoso",
+        "Operación no reconocida en tu tarjeta",
+        "Si no reconoces este pago, recházalo en la app",
+        "¿No has sido tú? Revisa tu último movimiento",
+        "If you don't recognise this payment, freeze your card",
+        "If this wasn't you, contact us",
+    ])
+    func securityWordingWithoutAnAmountIsKeptForTheBank(text: String) {
+        #expect(parse(text) == .noAmount, "\(text)")
+        var ledger = Ledger()
+        let pass = ledger.passQuickNotice(text, bank: .rev, now: nov(20, 10))
+        #expect(pass.outcome == .unreadWithoutAmount(bank: .rev), "\(text)")
+        #expect(ledger.state.unread.count == 1, "\(text)")
+    }
+
+    @Test func aConditionalIsPromotionalOnlyWithAnOfferOrAPercentage() {
+        #expect(parse("Si pagas con tarjeta, te devolvemos el 2 %") == .ignore)
+        #expect(parse("Si invitas a un amigo, ganas 10 €") == .ignore)
+    }
+}

@@ -154,6 +154,25 @@ actor BankSync {
 
     func dropQueuedOpen() { queuedOpen = false }
 
+    /// Integración ronda 2 (N2): entrega lo apuntado que la tarea en marcha ya no va a hacer a una tarea nueva (sin la
+    /// cancelación de la consulta del aviso). Primero los «tras conectar», luego la apertura; si al llegar hay otra
+    /// consulta en marcha, `refresh` lo vuelve a apuntar en ella.
+    private func handOverQueued() {
+        let afterConnect = queuedAfterConnect.sorted { $0.key.rawValue < $1.key.rawValue }
+        let open = queuedOpen
+        queuedAfterConnect = [:]
+        queuedOpen = false
+        guard !afterConnect.isEmpty || open else { return }
+        Task {
+            for (bank, unlocked) in afterConnect {
+                _ = await self.refresh(trigger: .afterConnect, only: bank, isUnlocked: unlocked)
+            }
+            if open, await MainActor.run(body: { BankSync.ownerIsPresent }) {
+                _ = await self.refresh(trigger: .appOpen, isUnlocked: true)
+            }
+        }
+    }
+
     /// Un banco se conectó, renovó o desconectó: se rehacen los avisos de caducidad y, si sigue conectado, se consulta.
     func linkDidChange(_ bank: BankID?, isUnlocked: Bool = true) async {
         await rescheduleReminders()
@@ -194,15 +213,11 @@ actor BankSync {
 
         var results = await runBanks(banks, trigger: trigger, isUnlocked: isUnlocked)
         // Lo que pidieron "tras conectar" mientras tanto, ya sin nadie más en marcha.
-        while !queuedAfterConnect.isEmpty, !Task.isCancelled {
-            let next = queuedAfterConnect.sorted { $0.key.rawValue < $1.key.rawValue }
-            queuedAfterConnect = [:]
-            for (queuedBank, queuedUnlocked) in next {
-                if Task.isCancelled { break }
-                results.merge(await runBanks([queuedBank], trigger: .afterConnect, isUnlocked: queuedUnlocked)) { _, new in new }
-            }
+        // Uno a uno: si esta tarea se cancela, lo que queda sigue apuntado y se entrega al final (abajo).
+        while !Task.isCancelled, let next = queuedAfterConnect.sorted(by: { $0.key.rawValue < $1.key.rawValue }).first {
+            queuedAfterConnect[next.key] = nil
+            results.merge(await runBanks([next.key], trigger: .afterConnect, isUnlocked: next.value)) { _, new in new }
         }
-        queuedAfterConnect = [:]
         // La apertura que llegó mientras tanto: una sola (`queuedOpen` es un sí o no) y solo si el dueño sigue delante
         // (primer plano y sin bloqueo); si se fue, `ownerLeft` la quitó y `runBanks` lo vuelve a comprobar.
         if queuedOpen, !Task.isCancelled {
@@ -210,8 +225,12 @@ actor BankSync {
             runningTrigger = .appOpen
             results.merge(await runBanks(BankID.allCases, trigger: .appOpen, isUnlocked: true)) { _, new in new }
         }
-        queuedOpen = false
         await rescheduleReminders()
+        // Integración ronda 2 (N2): lo que siga apuntado (esta tarea era la consulta de un aviso y saltó su tope de 20 s,
+        // o llegó durante la última espera) nunca se pierde: va a una tarea nueva, que no es la cancelada. Se hace tras
+        // el último `await`, así nada puede apuntarse entre esta entrega y el final. La apertura vuelve a exigir al dueño
+        // delante (primer plano y sin bloqueo) en `runBanks`; «tras conectar» conserva su `isUnlocked`.
+        handOverQueued()
         return results
     }
 

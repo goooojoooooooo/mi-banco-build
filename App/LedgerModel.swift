@@ -380,30 +380,55 @@ final class LedgerModel {
         #endif
         guard state.links[.rev] != nil else { return }
         Task { [weak self] in
-            // Ronda 3: si ya va una consulta de Revolut, se espera a que acabe y se usa esa (sin consulta propia ni reintento).
-            // Si no, una consulta AUTOMÁTICA (`SyncPolicy.savingsBaselineTrigger`): en un banco limitado nunca gasta la de
-            // «Actualizar ahora»; sin hueco no se hace y lo del día de la base se pregunta.
-            if !BankSyncStatus.shared.running.contains(.rev) {
-                let first = await BankSync.shared.refresh(trigger: SyncPolicy.savingsBaselineTrigger, only: .rev)
-                // Remunerada 2: si otra consulta acababa de hacerse (120 s), se reintenta una vez cuando se pueda, solo con
-                // la app delante y si no hay ya otra de Revolut en marcha. Lo que traiga una consulta tardía se pregunta.
-                if case .skipped(.fresh)? = first[.rev], !BankSyncStatus.shared.running.contains(.rev) {
+            // Ronda 4: «ya va una consulta» es CUALQUIER consulta de BankSync (también la de otro banco, o Revolut aún en cola
+            // de esa pasada): se espera a que acabe y, si esa pasada no consultó ya Revolut después de poner la base, se hace
+            // entonces la de Revolut, una vez. La consulta es AUTOMÁTICA con su propia cuenta
+            // (`SyncPolicy.savingsBaselineTrigger`): en un banco limitado nunca gasta la de «Actualizar ahora»; sin hueco no
+            // se hace y lo del día de la base se pregunta. Solo con el dueño delante.
+            let trigger = SyncPolicy.savingsBaselineTrigger
+            await LedgerModel.waitForBankSync()
+            if self?.revolutSyncCoversSavingsBase() != true, BankSync.ownerIsPresent {
+                var outcome = await BankSync.shared.refresh(trigger: trigger, only: .rev)[.rev]
+                // Otra consulta arrancó justo antes (BankSync contesta «reciente» al instante): se espera a esa y se prueba
+                // otra vez, en lugar de dejarlo para el reintento.
+                if case .skipped(.fresh)? = outcome, await BankSync.shared.isBusy {
+                    await LedgerModel.waitForBankSync()
+                    if self?.revolutSyncCoversSavingsBase() != true, BankSync.ownerIsPresent {
+                        outcome = await BankSync.shared.refresh(trigger: trigger, only: .rev)[.rev]
+                    }
+                }
+                // Remunerada 2: si otra consulta de Revolut acababa de llegar al banco (120 s), se reintenta una vez cuando se
+                // pueda, solo con el dueño delante. Lo que traiga una consulta tardía se pregunta.
+                if case .skipped(.fresh)? = outcome, self?.revolutSyncCoversSavingsBase() != true {
                     try? await Task.sleep(for: .seconds(SyncPolicy.userPresentSpacing + 1))
-                    if !Task.isCancelled, UIApplication.shared.applicationState == .active,
-                       !BankSyncStatus.shared.running.contains(.rev) {
-                        _ = await BankSync.shared.refresh(trigger: SyncPolicy.savingsBaselineTrigger, only: .rev)
+                    await LedgerModel.waitForBankSync()
+                    if !Task.isCancelled, BankSync.ownerIsPresent, self?.revolutSyncCoversSavingsBase() != true {
+                        _ = await BankSync.shared.refresh(trigger: trigger, only: .rev)
                     }
                 }
             }
-            var waited = 0
-            while BankSyncStatus.shared.running.contains(.rev), waited < 60 {
-                try? await Task.sleep(for: .seconds(1))
-                waited += 1
-            }
+            await LedgerModel.waitForBankSync()
             try? self?.mutate { ledger in
                 if let syncedAt = ledger.state.links[.rev]?.lastSuccessAt { ledger.noteSavingsRefresh(syncedAt: syncedAt) }
             }
         }
+    }
+
+    /// Espera a que BankSync no tenga ninguna consulta en marcha, de ningún banco. Como mucho un minuto.
+    private static func waitForBankSync() async {
+        var waited = 0
+        while await BankSync.shared.isBusy, waited < 60, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            waited += 1
+        }
+    }
+
+    /// ¿La última consulta buena de Revolut es posterior a la base de la remunerada? Lee el libro guardado, donde escribe
+    /// BankSync: si una consulta que ya iba acabó después de poner la base, vale esa y no hace falta otra.
+    private func revolutSyncCoversSavingsBase() -> Bool {
+        guard let saved = try? store.load(), let base = saved.savings?.baselineAt,
+              let syncedAt = saved.links[.rev]?.lastSuccessAt else { return false }
+        return syncedAt >= base
     }
 
     func deleteUnread(_ id: UUID) throws {

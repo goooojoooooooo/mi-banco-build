@@ -838,8 +838,32 @@ public struct Ledger: Sendable {
     /// banco si lo hay, sin mayúsculas ni tildes) si los dos lo traen y (4) no es ya el gemelo de otro pendiente: uno a
     /// uno, el más cercano primero.
     static func twinPairs(_ movements: [Movement], bank: BankID, base: ManualBalance) -> [(pending: Movement, booked: Movement)] {
+        let (pending, booked, pairs) = twinCandidates(movements, bank: bank, base: base)
+        var usedPending = Set<Int>(), usedBooked = Set<Int>()
+        var out: [(pending: Movement, booked: Movement)] = []
+        for pair in pairs where !usedPending.contains(pair.p) && !usedBooked.contains(pair.b) {
+            usedPending.insert(pair.p)
+            usedBooked.insert(pair.b)
+            out.append((pending[pair.p], booked[pair.b]))
+        }
+        return out
+    }
+
+    /// Un candidato a par de `twinPairs`: índices en `pending` y `booked`, días entre sus fechas y segundos entre ellas.
+    struct TwinCandidate {
+        let p: Int
+        let b: Int
+        let days: Int
+        let seconds: TimeInterval
+    }
+
+    /// Todos los candidatos a par pendiente↔apuntado según los criterios (0) a (3) de `twinPairs`, del más cercano al más
+    /// lejano (días y, a igualdad, segundos; el orden entre iguales es el de `movements`). `twinPairs` los toma uno a uno.
+    /// La remunerada (`savingsPairing`) mira además si dos empatan.
+    static func twinCandidates(_ movements: [Movement], bank: BankID, base: ManualBalance)
+        -> (pending: [Movement], booked: [Movement], pairs: [TwinCandidate]) {
         let pending = movements.filter { $0.bank == bank && $0.bankStatus == .pending && $0.bankRef != nil }
-        guard !pending.isEmpty else { return [] }
+        guard !pending.isEmpty else { return ([], [], []) }
         let known = base.fetchedAt ?? base.setAt
         let booked = movements.filter {
             guard $0.bank == bank, $0.source == .bank, $0.bankStatus == .booked,
@@ -850,7 +874,7 @@ public struct Ledger: Sendable {
         }
         func name(_ m: Movement) -> String { normalizeMerchant(m.bankMerchant ?? m.merchant ?? "") }
         func firstSeen(_ m: Movement) -> Date? { m.source.isBankSourced ? m.importedAt : (m.linkedAt ?? m.importedAt) }
-        var pairs: [(p: Int, b: Int, days: Int, seconds: TimeInterval)] = []
+        var pairs: [TwinCandidate] = []
         for (i, p) in pending.enumerated() {
             let pDay = madridCalendar.startOfDay(for: p.date)
             for (j, b) in booked.enumerated() where b.amountCents == p.amountCents {
@@ -859,18 +883,11 @@ public struct Ledger: Sendable {
                 guard days >= 0, days <= 5 else { continue }
                 let pn = name(p), bn = name(b)
                 if !pn.isEmpty, !bn.isEmpty, pn != bn { continue }
-                pairs.append((i, j, days, abs(b.date.timeIntervalSince(p.date))))
+                pairs.append(TwinCandidate(p: i, b: j, days: days, seconds: abs(b.date.timeIntervalSince(p.date))))
             }
         }
         pairs.sort { ($0.days, $0.seconds) < ($1.days, $1.seconds) }
-        var usedPending = Set<Int>(), usedBooked = Set<Int>()
-        var out: [(pending: Movement, booked: Movement)] = []
-        for pair in pairs where !usedPending.contains(pair.p) && !usedBooked.contains(pair.b) {
-            usedPending.insert(pair.p)
-            usedBooked.insert(pair.b)
-            out.append((pending[pair.p], booked[pair.b]))
-        }
-        return out
+        return (pending, booked, pairs)
     }
 
     /// Saldo justo después de cada movimiento de `bank` ("Te quedaban"). `movements` va de más nuevo a más antiguo.

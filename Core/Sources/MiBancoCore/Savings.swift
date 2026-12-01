@@ -190,9 +190,13 @@ func savingsTransferCandidates(in state: LedgerState, account: SavingsAccount, n
     return candidates.compactMap { m in
         guard !skip.contains(m.id) else { return nil }
         // La duda heredada de su pendiente manda: nunca pasa a «claramente posterior» por haber llegado más tarde.
-        var timing = inheritedDoubt.contains(m.id.uuidString) ? .unsure : savingsTransferTiming(m, account)
+        let doubted = inheritedDoubt.contains(m.id.uuidString)
+        var timing = doubted ? .unsure : savingsTransferTiming(m, account)
         var answer = answers[m.id.uuidString]
-        if let pending = pendingOf[m.id] {
+        // Ronda 4: la marca PROPIA del apuntado manda (una duda, o una respuesta que no es la de este pendiente): el
+        // pendiente con el que ahora se empareja puede no ser el suyo (uno cancelado que el banco sigue dando), así que solo
+        // se esconde; ni su «ya estaba» ni su momento pasan al apuntado. Sin marca propia, el par se juzga junto.
+        if let pending = pendingOf[m.id], !doubted, answer == nil || answer == answers[pending.id.uuidString] {
             let pendingTiming = savingsTransferTiming(pending, account)
             if pendingTiming == .before || timing == .before {
                 timing = .before
@@ -238,6 +242,85 @@ let savingsQuickSyncWindow: TimeInterval = 60
 func savingsTransferIDsAwaitingAnswer(in state: LedgerState, now: Date) -> Set<UUID> {
     guard let account = state.savings else { return [] }
     return Set(savingsTransferCandidates(in: state, account: account, now: now).filter(\.awaitsAnswer).map(\.movement.id))
+}
+
+/// Lo que decidía un pendiente que el banco deja de dar: una respuesta (la del dueño, `explicit`, o el «ya estaba» de uno
+/// de antes de la base) o la duda. Uno claramente posterior no decide nada.
+enum SavingsVerdict {
+    case answer(SavingsTransferAnswer, explicit: Bool)
+    case doubt
+}
+
+/// Ronda 4. De qué apuntado es cada pendiente con la remunerada, para saber qué puede pasar de uno a otro.
+/// Los candidatos son los de `Ledger.twinCandidates` (mismo importe con signo, apuntado visto a la vez o después, de 0 a 5
+/// días después, mismo texto), solo entre traspasos con la remunerada, del más cercano al más lejano.
+/// - Par SEGURO: al llegar su turno, ni el pendiente ni el apuntado tienen otro candidato libre IGUAL de cercano (mismos
+///   días y segundos) ni vienen de un empate anterior. Es el par de siempre.
+/// - EMPATE: dos candidatos igual de cercanos comparten pendiente o apuntado (filas de solo día a mediodía del mismo día).
+///   Sus filas quedan sin par seguro, y con ellas las que solo podían emparejarse con una de ellas.
+struct SavingsPairing {
+    /// Pares seguros: id del pendiente → su apuntado.
+    var sure: [UUID: Movement] = [:]
+    /// Pendiente sin par seguro → los apuntados libres que podían ser el suyo, del más cercano al más lejano.
+    var bookedOf: [UUID: [Movement]] = [:]
+    /// Apuntado sin par seguro → los pendientes libres que podían ser el suyo.
+    var pendingOf: [UUID: [Movement]] = [:]
+    /// Todos los candidatos, seguros o no: id del pendiente → ids de sus apuntados posibles.
+    var candidates: [UUID: Set<UUID>] = [:]
+}
+
+/// Ver `SavingsPairing`. `removing`: los que la consulta va a borrar; los apuntados de ahí no cuentan (los pendientes sí:
+/// son los que se van). Un apuntado con marca propia (respuesta o duda) ya recibió lo suyo: solo sigue siendo candidato del
+/// pendiente que lleva esa misma respuesta (el par al que respondió el dueño).
+func savingsPairing(in movements: [Movement], answers: [String: SavingsTransferAnswer], doubts: Set<String>,
+                    removing: Set<UUID> = []) -> SavingsPairing {
+    let rows = movements.filter {
+        isSavingsTransfer($0) && !$0.flaggedNotMine && $0.ownTransfer != false
+            && ($0.bankStatus == .pending || !removing.contains($0.id))
+    }
+    let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
+    let found = Ledger.twinCandidates(rows, bank: .rev, base: neutral)
+    let pairs = found.pairs.filter { pair in
+        let key = found.booked[pair.b].id.uuidString
+        if let own = answers[key] { return answers[found.pending[pair.p].id.uuidString] == own }
+        return !doubts.contains(key)
+    }
+    var out = SavingsPairing()
+    for pair in pairs { out.candidates[found.pending[pair.p].id, default: []].insert(found.booked[pair.b].id) }
+    var usedPending = Set<Int>(), usedBooked = Set<Int>()
+    var tiedPending = Set<Int>(), tiedBooked = Set<Int>()
+    var start = 0
+    while start < pairs.count {
+        // Los candidatos igual de cercanos se miran juntos.
+        var end = start
+        while end < pairs.count, pairs[end].days == pairs[start].days, pairs[end].seconds == pairs[start].seconds { end += 1 }
+        let group = pairs[start..<end].filter { !usedPending.contains($0.p) && !usedBooked.contains($0.b) }
+        for pair in group where group.contains(where: { ($0.p == pair.p) != ($0.b == pair.b) }) {
+            tiedPending.insert(pair.p)
+            tiedBooked.insert(pair.b)
+        }
+        // Lo que solo podía emparejarse con una fila de un empate tampoco es seguro.
+        var changed = true
+        while changed {
+            changed = false
+            for pair in group where tiedPending.contains(pair.p) != tiedBooked.contains(pair.b) {
+                tiedPending.insert(pair.p)
+                tiedBooked.insert(pair.b)
+                changed = true
+            }
+        }
+        for pair in group where !tiedPending.contains(pair.p) && !tiedBooked.contains(pair.b) {
+            usedPending.insert(pair.p)
+            usedBooked.insert(pair.b)
+            out.sure[found.pending[pair.p].id] = found.booked[pair.b]
+        }
+        start = end
+    }
+    for pair in pairs where !usedPending.contains(pair.p) && !usedBooked.contains(pair.b) {
+        out.bookedOf[found.pending[pair.p].id, default: []].append(found.booked[pair.b])
+        out.pendingOf[found.booked[pair.b].id, default: []].append(found.pending[pair.p])
+    }
+    return out
 }
 
 extension Ledger {
@@ -302,13 +385,13 @@ extension Ledger {
         // Las de movimientos que ya no están en el libro se van.
         let present = Set(state.movements.map(\.id.uuidString))
         var answers = (account.transferAnswers ?? [:]).filter { present.contains($0.key) }
+        // El par pendiente↔apuntado SEGURO es UN traspaso: la respuesta va con los dos, así sigue al que quede. En un empate
+        // (ronda 4) solo la lleva la fila a la que respondió el dueño: un desempate nunca reparte respuestas.
+        let pairing = savingsPairing(in: state.movements, answers: answers, doubts: Set(account.unsureTransferIDs ?? []))
         answers[id.uuidString] = answer
-        // El par pendiente↔apuntado es UN traspaso: la respuesta va con los dos, así sigue al que quede.
-        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
-        for pair in Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
-        where pair.pending.id == id || pair.booked.id == id {
-            answers[pair.pending.id.uuidString] = answer
-            answers[pair.booked.id.uuidString] = answer
+        for (pendingID, booked) in pairing.sure where pendingID == id || booked.id == id {
+            answers[pendingID.uuidString] = answer
+            answers[booked.id.uuidString] = answer
         }
         account.transferAnswers = answers
         let doubts = (account.unsureTransferIDs ?? []).filter { present.contains($0) && answers[$0] == nil }
@@ -316,45 +399,110 @@ extension Ledger {
         state.savings = account
     }
 
-    /// La sincronización va a borrar estos movimientos (pendientes que el banco ya no da). Si uno tenía su apuntado con
-    /// otra clave, lo que decidía pasa al apuntado: su respuesta, o «ya estaba» si era de antes de la base. Así el
-    /// traspaso no se pregunta dos veces ni cuenta tras «Sí, ya estaba». Las respuestas de los borrados se van.
-    /// Si no tenía respuesta y era dudoso, pasa la DUDA (`unsureTransferIDs`): el apuntado sigue por confirmar. Si el apuntado
-    /// aún no ha llegado, el pendiente espera en `waitingTransfers` (ver `settleWaitingSavingsTransfers`).
+    /// La sincronización va a borrar estos movimientos (pendientes que el banco ya no da). Lo que decidía cada uno (su
+    /// respuesta; «ya estaba» si era de antes de la base; la duda si era dudoso; nada si era claramente posterior) sigue al
+    /// traspaso, según `savingsPairing` (ronda 4):
+    /// 1. Par SEGURO (sin empate): como siempre. La respuesta o el «ya estaba» pasan al apuntado, y la duda también
+    ///    (`unsureTransferIDs`). No se pregunta dos veces ni cuenta tras «Sí, ya estaba».
+    /// 2. EMPATE (el apuntado podía ser de más de un pendiente, o el pendiente tener más de un apuntado): nada se decide
+    ///    en silencio. Ningún «ya estaba» pasa. Un «No, súmalo» EXPLÍCITO pasa solo si su pendiente tiene un único apuntado
+    ///    posible y es el único «súmalo» entre los pendientes que podían ser de ese apuntado. Todo lo demás que un pendiente
+    ///    decidía deja por confirmar UN apuntado de los suyos que aún no tuviera marca (se pregunta).
+    /// 3. Un pendiente que SIGUE y dejaría fuera a un apuntado («Sí, ya estaba», o de antes de la base) con el que quedará
+    ///    emparejado al borrar estos, cuando uno de los que se van también podía ser el suyo: ese apuntado queda por
+    ///    confirmar (el que sigue puede ser uno cancelado que el banco aún da).
+    /// 4. Lo que no encontró apuntado espera en `waitingTransfers` (ver `settleWaitingSavingsTransfers`).
+    /// Las respuestas de los borrados se van.
     mutating func carrySavingsAnswers(removing ids: Set<UUID>, now: Date) {
         guard var account = state.savings, !ids.isEmpty else { return }
-        var answers = account.transferAnswers ?? [:]
+        let given = account.transferAnswers ?? [:]
+        var answers = given
         var doubts = Set(account.unsureTransferIDs ?? [])
         var waiting = account.waitingTransfers ?? []
-        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
-        let pairs = Ledger.twinPairs(state.movements, bank: .rev, base: neutral)
-        for m in state.movements where ids.contains(m.id) && m.bankStatus == .pending && isSavingsTransfer(m)
-            && !m.flaggedNotMine && m.ownTransfer != false {
-            // Lo que decidía el pendiente: su respuesta; si no la hay, «ya estaba» si era de antes de la base, la duda si
-            // era dudoso. Uno posterior no tiene nada que pasar (su apuntado también lo será).
-            let answer: SavingsTransferAnswer?
-            if let given = answers[m.id.uuidString] {
-                answer = given
+        let pairing = savingsPairing(in: state.movements, answers: given, doubts: doubts, removing: ids)
+        let leaving = state.movements.filter {
+            ids.contains($0.id) && $0.bankStatus == .pending && isSavingsTransfer($0) && !$0.flaggedNotMine
+                && $0.ownTransfer != false
+        }
+        // Lo que decidía cada pendiente que se va. Uno posterior no tiene nada que pasar (su apuntado también lo será).
+        var verdicts: [UUID: SavingsVerdict] = [:]
+        for m in leaving {
+            if let answer = given[m.id.uuidString] {
+                verdicts[m.id] = .answer(answer, explicit: true)
             } else if doubts.contains(m.id.uuidString) {
-                answer = nil
+                verdicts[m.id] = .doubt
             } else {
                 switch savingsTransferTiming(m, account) {
-                case .before: answer = .alreadyIncluded
-                case .unsure: answer = nil
-                case .after: continue
+                case .before: verdicts[m.id] = .answer(.alreadyIncluded, explicit: false)
+                case .unsure: verdicts[m.id] = .doubt
+                case .after: break
                 }
             }
-            if let pair = pairs.first(where: { $0.pending.id == m.id && !ids.contains($0.booked.id) }),
-               isSavingsTransfer(pair.booked) {
-                let key = pair.booked.id.uuidString
-                if let answer {
-                    if answers[key] == nil { answers[key] = answer }
-                } else if answers[key] == nil {
-                    doubts.insert(key)
+        }
+        /// Los pendientes con «No, súmalo» explícito que podían ser de este apuntado.
+        func explicitAdds(_ booked: Movement) -> [Movement] {
+            (pairing.pendingOf[booked.id] ?? []).filter { given[$0.id.uuidString] == .add }
+        }
+        var delivered = Set<UUID>()
+        // 1. Pares seguros, y el «No, súmalo» explícito cuyo apuntado es claro.
+        for m in leaving {
+            guard let verdict = verdicts[m.id] else { continue }
+            if let booked = pairing.sure[m.id] {
+                let key = booked.id.uuidString
+                // Con respuesta propia solo es candidato si es la misma que la del pendiente: ya la tiene.
+                if answers[key] == nil {
+                    switch verdict {
+                    case let .answer(answer, _): answers[key] = answer
+                    case .doubt: doubts.insert(key)
+                    }
                 }
+                delivered.insert(m.id)
+            } else if case .answer(.add, explicit: true) = verdict, let own = pairing.bookedOf[m.id], own.count == 1,
+                      explicitAdds(own[0]).count == 1 {
+                answers[own[0].id.uuidString] = .add
+                delivered.insert(m.id)
+            }
+        }
+        // 2. Empate: lo que decidía el pendiente no pasa; uno de sus apuntados posibles, aún sin marca, queda por confirmar.
+        for m in leaving where verdicts[m.id] != nil && !delivered.contains(m.id) {
+            let target = (pairing.bookedOf[m.id] ?? []).first { booked in
+                let key = booked.id.uuidString
+                guard answers[key] == nil, !doubts.contains(key) else { return false }
+                // Reservado para el único «No, súmalo» explícito de un pendiente que sigue y cuyo apuntado es claro.
+                let adds = explicitAdds(booked)
+                return !(adds.count == 1 && adds[0].id != m.id && pairing.bookedOf[adds[0].id]?.count == 1)
+            }
+            if let target {
+                doubts.insert(target.id.uuidString)
+                delivered.insert(m.id)
+            }
+        }
+        // 3. Un pendiente que sigue y excluiría a un apuntado que también podía ser de uno de los que se van.
+        let neutral = ManualBalance(cents: 0, setAt: .distantFuture, origin: .bank)
+        let staying = state.movements.filter { !ids.contains($0.id) }
+        for pair in Ledger.twinPairs(staying, bank: .rev, base: neutral) {
+            let key = pair.booked.id.uuidString
+            guard isSavingsTransfer(pair.pending), isSavingsTransfer(pair.booked), answers[key] == nil, !doubts.contains(key),
+                  pairing.sure[pair.pending.id]?.id != pair.booked.id,
+                  leaving.contains(where: { pairing.candidates[$0.id]?.contains(pair.booked.id) == true }) else { continue }
+            let pendingKey = pair.pending.id.uuidString
+            let excludes: Bool
+            if let answer = given[pendingKey] {
+                excludes = answer == .alreadyIncluded
             } else {
-                waiting.append(SavingsWaitingTransfer(amountCents: m.amountCents, date: m.date, removedAt: now, answer: answer))
+                excludes = !doubts.contains(pendingKey) && savingsTransferTiming(pair.pending, account) == .before
             }
+            if excludes { doubts.insert(key) }
+        }
+        // 4. Lo que no encontró apuntado espera al suyo.
+        for m in leaving where !delivered.contains(m.id) {
+            guard let verdict = verdicts[m.id] else { continue }
+            let answer: SavingsTransferAnswer?
+            switch verdict {
+            case let .answer(carried, _): answer = carried
+            case .doubt: answer = nil
+            }
+            waiting.append(SavingsWaitingTransfer(amountCents: m.amountCents, date: m.date, removedAt: now, answer: answer))
         }
         for id in ids {
             answers[id.uuidString] = nil

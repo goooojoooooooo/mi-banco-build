@@ -243,7 +243,9 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(refs(l) == ["b1", "b2"])
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).count == 1)
-        l.answerSavingsTransfer(id: l.savingsTransfersToConfirm(now: nov(11, 20))[0].id, alreadyIncluded: true)
+        if let doubtful = l.savingsTransfersToConfirm(now: nov(11, 20)).first {
+            l.answerSavingsTransfer(id: doubtful.id, alreadyIncluded: true)
+        }
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).isEmpty)
     }

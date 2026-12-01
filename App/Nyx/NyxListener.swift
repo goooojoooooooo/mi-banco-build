@@ -217,7 +217,7 @@ final class NyxListener {
         permissionDenied = false
 
         // 2. Tras la espera: si se paró, se cerró la hoja, se bloqueó o la app no está activa, no se escucha.
-        guard myGeneration == generation, canListen(), UIApplication.shared.applicationState == .active else {
+        guard myGeneration == generation, canListen(), Self.appIsActive else {
             backend.stopRecognition()
             return
         }
@@ -257,10 +257,19 @@ final class NyxListener {
     /// Espera (como mucho 3 s) a que la app vuelva a estar activa tras el aviso del permiso y la hoja lo vea.
     private func waitUntilActive(_ canListen: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<30 {
-            if UIApplication.shared.applicationState == .active && canListen() { return true }
+            if Self.appIsActive && canListen() { return true }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return UIApplication.shared.applicationState == .active && canListen()
+        return Self.appIsActive && canListen()
+    }
+
+    /// La app está activa de verdad (UIKit). En la demo del aviso simulado, también la escena simulada (el simulador no
+    /// pone la app en inactiva con el aviso: así la prueba recorre el mismo camino que el iPhone).
+    private static var appIsActive: Bool {
+        #if DEBUG
+        if DemoMode.nyxMicFakePrompt, NyxDemoScene.shared.phase != .active { return false }
+        #endif
+        return UIApplication.shared.applicationState == .active
     }
 
     private func announceDenied() {

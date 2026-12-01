@@ -391,9 +391,16 @@ private func fetches(_ link: BankLinkInfo, _ trigger: SyncTrigger, at now: Date,
         let link = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .open), (nov(20, 14), .open)])
         #expect(!fetches(link, trigger, at: nov(20, 15)))
         #expect(fetches(link, .manual, at: nov(20, 15)))
-        // Una automática y dos a mano: queda hueco automático (ronda 5: menos de 2) y hueco total (3 < 4).
+        // Una automática y dos a mano: queda hueco automático (ronda 5: menos de 2), pero con la de guardar serían 4 en
+        // 24 h. Unión con la integración de avisos: la de guardar sigue la reserva de la mañana de la consulta por aviso y
+        // no gasta la que se guarda para el dueño ni deja sin sitio a la primera apertura de mañana (desde las 05:00, cuando
+        // la de las 06:00 aún cuenta). Antes de la unión se hacía.
         let mixed = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 14), .manual)])
-        #expect(fetches(mixed, trigger, at: nov(20, 15)))
+        #expect(!fetches(mixed, trigger, at: nov(20, 15)))
+        #expect(fetches(mixed, .manual, at: nov(20, 15)))
+        // Con una sola a mano sigue haciéndose (3 con ella: queda la del dueño).
+        let lighter = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual)])
+        #expect(fetches(lighter, trigger, at: nov(20, 15)))
         // Cuatro entre todas: nada más hasta que caduque la más antigua.
         let full = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 12), .manual), (nov(20, 14), .manual)])
         #expect(!fetches(full, trigger, at: nov(20, 15)))

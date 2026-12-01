@@ -201,8 +201,9 @@ struct CardFlightLayer: View {
 
     func reset() { presented = 0 }
 
-    /// Lo que le falta (pt) para llegar en una ruta de `length` pt.
-    func remaining(over length: CGFloat) -> CGFloat { abs(1 - presented) * max(length, 0) }
+    /// Lo que le falta (pt) para llegar en una ruta de `length` pt. Cuenta solo lo que falta: el rebote del muelle pasa
+    /// de largo menos del 1 % (unos 1,5 pt) y vuelve; esperar a que se calme dejaba la tarjeta quieta casi 0,7 s.
+    func remaining(over length: CGFloat) -> CGFloat { max(0, 1 - presented) * max(length, 0) }
 }
 
 /// A dónde va la copia: cuánto se desplaza la tarjeta, cuánto se ensancha y dónde acaba su rótulo dentro de ella.

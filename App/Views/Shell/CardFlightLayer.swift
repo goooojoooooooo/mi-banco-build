@@ -157,6 +157,9 @@ struct CardFlightLayer: View {
             #endif
             if clock.remaining(over: route?.length ?? 0) < 1 { break }
         }
+        #if DEBUG
+        PantallasProbe.shared.stall(at: "antesDePosar")
+        #endif
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
             fading = true
@@ -376,7 +379,7 @@ private struct CardFlyer: View {
             }
             .frame(width: route.labelWidth, alignment: .leading)
             .fixedSize(horizontal: route.labelWidth == nil, vertical: true)
-            .modifier(CopyLabelProbe(fading: fading))
+            .modifier(CopyLabelProbe(fading: fading, progress: k))
             .offset(x: labelAt.x, y: labelAt.y)
             .opacity(label)
         }
@@ -437,6 +440,8 @@ private struct CardFlightEffect: ViewModifier, Animatable {
 private struct CopyLabelProbe: ViewModifier {
     /// La copia se está fundiendo con la cabecera (fundido cruzado al posarse).
     let fading: Bool
+    /// El avance del vuelo con que se dibuja este fotograma (para la traza de la ronda 3).
+    let progress: CGFloat
 
     func body(content: Content) -> some View {
         #if DEBUG
@@ -445,7 +450,12 @@ private struct CopyLabelProbe: ViewModifier {
                 PantallasProbe.shared.copyLabelFrame = $0
                 // Cierre, ronda 2: el primer sitio del rótulo con el fundido ya empezado es el que se ve sobre la
                 // cabecera (antes se medía el último fotograma sin fundir, que aún podía ir en el rebote del muelle).
-                if fading { PantallasProbe.shared.noteLandedLabel($0) }
+                if fading {
+                    PantallasProbe.shared.stall(at: "primerFundido")
+                    PantallasProbe.shared.noteLandedLabel($0)
+                }
+                // Cierre, ronda 3: la traza de los dos rótulos al posarse.
+                PantallasProbe.shared.traceCopyLabel($0, progress: progress, fading: fading)
             }
         } else {
             content

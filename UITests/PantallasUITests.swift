@@ -213,12 +213,31 @@ final class PantallasUITests: XCTestCase {
 
     /// El desfase se mide en el primer fotograma del fundido cruzado, el que enseña a la vez los dos rótulos (cierre,
     /// ronda 2: antes se medía el último fotograma sin fundir, que podía ir en el rebote del muelle, batería 46708314450).
+    /// Cierre, ronda 3: lo que se comprueba es el MAYOR desfase en todo el fundido cruzado (los dos rótulos a la vista),
+    /// no una sola muestra (sonda `desfaseMax`, con su `dx` / `dy`, qué rótulo se movió y la traza).
     private func assertLandingHasNoDoubleExposure(_ extra: [String]) {
         openRevolutFromTheFan(extra)
         let p = landRevolut()
-        let offset = Double(p["desfaseRotulo"] ?? "") ?? .infinity
+        // Las cifras también en el registro de CI (pase o no la prueba), para comparar corridas.
+        print("PANTALLAS-ROTULOS " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
         XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+    }
+
+    /// Cierre, ronda 3: con el hilo principal parado 150 ms (un fotograma perdido de un iPhone cargado) justo antes de
+    /// posarse, en el primer fotograma del fundido o mientras la cabecera del banco apunta su rótulo, los dos rótulos
+    /// siguen sin separarse en ningún fotograma del fundido.
+    func testLandingHasNoDoubleExposureWithAStallBeforeLanding() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "antesDePosar"])
+    }
+
+    func testLandingHasNoDoubleExposureWithAStallAtTheFirstCrossFadeFrame() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "primerFundido"])
+    }
+
+    func testLandingHasNoDoubleExposureWithAStallWhileTheHeaderLaysOut() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "cabecera"])
     }
 
     /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes

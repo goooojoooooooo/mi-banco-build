@@ -264,7 +264,16 @@ private struct CardFlightLabelDestination: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.labelDestination = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                #if DEBUG
+                // Cierre, ronda 3: la traza del rótulo de la cabecera al posarse y la parada de `-MiBancoDemoStallAt cabecera`.
+                if DemoMode.isActive {
+                    PantallasProbe.shared.stall(at: "cabecera")
+                    PantallasProbe.shared.traceHeaderLabel($0)
+                }
+                #endif
+                flight?.labelDestination = $0
+            }
             .onDisappear { flight?.labelDestination = nil }
     }
 }

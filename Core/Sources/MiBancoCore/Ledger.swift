@@ -859,7 +859,7 @@ public struct Ledger: Sendable {
 
     /// Todos los candidatos a par pendiente↔apuntado según los criterios (0) a (3) de `twinPairs`, del más cercano al más
     /// lejano (días y, a igualdad, segundos; el orden entre iguales es el de `movements`). `twinPairs` los toma uno a uno.
-    /// La remunerada (`savingsPairing`) mira además si dos empatan.
+    /// La remunerada (`savingsPairing`) mira todos los candidatos de la ventana, no solo el más cercano.
     static func twinCandidates(_ movements: [Movement], bank: BankID, base: ManualBalance)
         -> (pending: [Movement], booked: [Movement], pairs: [TwinCandidate]) {
         let pending = movements.filter { $0.bank == bank && $0.bankStatus == .pending && $0.bankRef != nil }

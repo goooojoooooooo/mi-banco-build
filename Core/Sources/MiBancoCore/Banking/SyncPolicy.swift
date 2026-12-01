@@ -53,7 +53,7 @@ public enum SyncPolicy {
     /// (sin hueco, no se hace y lo del día de la base se pregunta); con cabeceras PSU, como una apertura (120 s).
     /// Ronda 4: con su propia cuenta (`.savingsBaseline`): no espera las 4 h entre aperturas (casi siempre acaba de
     /// consultar la apertura de la app), solo 120 s desde la última consulta que llegó al banco, y no cuenta como la
-    /// primera apertura del día.
+    /// primera apertura del día. Ronda 5: nunca se queda la última automática libre.
     public static let savingsBaselineTrigger: SyncTrigger = .savingsBaseline
 
 
@@ -102,7 +102,8 @@ public enum SyncPolicy {
     ///   automático (y 120 s por si acaso);
     /// - las demás aperturas: 4 h desde la última consulta que llegó al banco;
     /// - segundo plano: solo si en 20 h no llegó ninguna consulta, y de 07:00 a 23:00;
-    /// - la consulta al guardar la remunerada (`.savingsBaseline`): automática, con solo 120 s desde la última que llegó.
+    /// - la consulta al guardar la remunerada (`.savingsBaseline`): automática, con solo 120 s desde la última que llegó,
+    ///   y nunca la última automática libre (menos de 2 automáticas en 24 h).
     private static func limitedSkip(_ link: BankLinkInfo, trigger: SyncTrigger, now: Date, local: Calendar) -> SkipReason? {
         let window = link.quotaWindow(now: now)
         if window.count >= perDay, let oldest = window.first {
@@ -138,11 +139,14 @@ public enum SyncPolicy {
                 if since < backgroundQuietSpan { return .fresh }
             }
         case .savingsBaseline:
-            // Remunerada 2 ronda 4: automática (menos de 3 automáticas y, por el tope de arriba, menos de 4 entre todas),
-            // con solo 120 s desde la última que llegó al banco. Nunca gasta la que se guarda para el dueño.
+            // Remunerada 2 ronda 4: automática, con solo 120 s desde la última que llegó al banco. Nunca gasta la que se
+            // guarda para el dueño. Ronda 5: tampoco la ÚLTIMA automática libre, que es para la próxima primera apertura:
+            // solo con menos de 2 automáticas en 24 h (y, por el tope de arriba, menos de 4 entre todas). Si se salta, lo
+            // del día de la base se pregunta.
             let automatic = window.filter { $0.kind.isAutomatic }
-            if automatic.count >= automaticCap {
-                return .budgetUsed(nextAt: automatic[automatic.count - automaticCap].at.addingTimeInterval(24 * 3600))
+            let room = automaticCap - 1
+            if automatic.count >= room {
+                return .budgetUsed(nextAt: automatic[automatic.count - room].at.addingTimeInterval(24 * 3600))
             }
             if since < userPresentSpacing { return .fresh }
         }

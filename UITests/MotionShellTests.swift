@@ -1001,6 +1001,12 @@ final class MotionShellTests: XCTestCase {
         let spendingTab = app.tabBars.buttons["Gasto"]
         // N-8: sin `if` que la salten: la barra tiene que seguir tapada antes y después del toque.
         XCTAssertTrue(spendingTab.exists, "Falta la pestaña «Gasto»")
+        // Cierre: el velo tapa la barra (~8,8 s a ×10) ANTES de que la capa del arranque deje pasar los toques (~9,4 s):
+        // un toque en ese hueco se lo queda el arranque, que lo usa para saltarse (`saltos=1`, run 46683574898), y nunca
+        // llega a la barra. Se toca cuando la capa ya deja pasar los toques (o ya no está), con el velo aún delante.
+        let layer = element("launch-layer")
+        XCTAssertTrue(waitUntil(30) { !layer.exists || ((layer.value as? String) ?? "").hasSuffix(";libre") },
+                      "La capa del arranque no deja pasar los toques: \(probe())")
         XCTAssertEqual(probe()["barraDestapada"] ?? "-", "-", "La barra ya se había destapado: el toque no prueba nada")
         spendingTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         // Cierre: Gasto no se ve en ningún momento del medio segundo siguiente (no solo al final).

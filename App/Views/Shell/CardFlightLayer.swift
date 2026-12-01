@@ -130,6 +130,9 @@ struct CardFlightLayer: View {
             withAnimation(motion.fade) { fading = true }
             try? await Task.sleep(for: .seconds(motion.fadeDuration))
             land(onHeader: false)
+            #if DEBUG
+            PantallasProbe.shared.finishLanding()
+            #endif
             clear()
             return
         }
@@ -160,6 +163,9 @@ struct CardFlightLayer: View {
             land(onHeader: true)
         }
         try? await Task.sleep(for: .seconds(motion.fadeDuration))
+        #if DEBUG
+        PantallasProbe.shared.finishLanding()
+        #endif
         guard !Task.isCancelled else { return }
         clear()
     }
@@ -175,9 +181,10 @@ struct CardFlightLayer: View {
         } else {
             LaunchProbe.shared.cardFadesWithoutDestination += 1
         }
-        PantallasProbe.shared.flightsFinished += 1
-        // Al empezar el fundido: qué banco, cuánto separa el rótulo DIBUJADO de la copia del de la cabecera, cuánto se
-        // ve el saldo pequeño en el último fotograma dibujado, si la tarjeta queda centrada y cuánto estuvo quieta.
+        // Al empezar el fundido: qué banco, cuánto se ve el saldo pequeño en el último fotograma dibujado, si la tarjeta
+        // queda centrada y cuánto estuvo quieta. Cuánto separa el rótulo de la copia del de la cabecera se mide en el
+        // primer fotograma del fundido cruzado (`CopyLabelProbe`), que es cuando se ven los dos; `vuelosAcabados` sube
+        // al acabar el fundido (`finishLanding`).
         if onHeader {
             PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination)
         }
@@ -305,6 +312,16 @@ private struct CardFlyer: View {
         return Double(max(0, min(1, (0.85 - k) / 0.30)))
     }
 
+    /// Solo DEBUG (`-MiBancoDemoLandingLabelShifted`, cierre, ronda 2): un rótulo doble de verdad (la copia se posa 4 pt
+    /// por debajo del de la cabecera), para ver en rojo su prueba. En Release, siempre 0.
+    static var demoLabelShift: CGFloat {
+        #if DEBUG
+        DemoMode.landingLabelShifted ? 4 : 0
+        #else
+        0
+        #endif
+    }
+
     /// El rótulo: siempre a la vista (`-MiBancoDemoOldFlightFace`, solo DEBUG: el defecto de antes, apagado al 34 %).
     static func labelOpacity(at k: CGFloat) -> Double {
         #if DEBUG
@@ -321,7 +338,7 @@ private struct CardFlyer: View {
         let _ = probe(label, balance: balance)
         let scale = 1 + (route.widthScale - 1) * k
         let labelAt = CGPoint(x: route.labelFrom.x + (route.labelTo.x - route.labelFrom.x) * k,
-                              y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k)
+                              y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k + Self.demoLabelShift * k)
         ZStack(alignment: .topLeading) {
             CardSurface(material: card.material, moves: false)
                 // Las esquinas se recortan contra la escala horizontal: escaladas, siguen siendo redondas.
@@ -359,7 +376,7 @@ private struct CardFlyer: View {
             }
             .frame(width: route.labelWidth, alignment: .leading)
             .fixedSize(horizontal: route.labelWidth == nil, vertical: true)
-            .modifier(CopyLabelProbe())
+            .modifier(CopyLabelProbe(fading: fading))
             .offset(x: labelAt.x, y: labelAt.y)
             .opacity(label)
         }
@@ -418,11 +435,17 @@ private struct CardFlightEffect: ViewModifier, Animatable {
 /// Solo DEBUG (demo): apunta dónde está dibujado el rótulo (logo y nombre) de la copia, para medir al posarse cuánto
 /// se separa del de la cabecera. En Release no hace nada.
 private struct CopyLabelProbe: ViewModifier {
+    /// La copia se está fundiendo con la cabecera (fundido cruzado al posarse).
+    let fading: Bool
+
     func body(content: Content) -> some View {
         #if DEBUG
         if DemoMode.isActive {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 PantallasProbe.shared.copyLabelFrame = $0
+                // Cierre, ronda 2: el primer sitio del rótulo con el fundido ya empezado es el que se ve sobre la
+                // cabecera (antes se medía el último fotograma sin fundir, que aún podía ir en el rebote del muelle).
+                if fading { PantallasProbe.shared.noteLandedLabel($0) }
             }
         } else {
             content

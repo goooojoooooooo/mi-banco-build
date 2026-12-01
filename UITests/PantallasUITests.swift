@@ -196,7 +196,25 @@ final class PantallasUITests: XCTestCase {
     /// Al posarse, el rótulo de la copia cae justo sobre el de la cabecera (nunca dos nombres desplazados) y su saldo
     /// pequeño ya se ha apagado (nunca a la vez que el saldo grande de la cabecera).
     func testLandingHasNoDoubleExposure() throws {
-        openRevolutFromTheFan([])
+        assertLandingHasNoDoubleExposure([])
+    }
+
+    /// Cierre, ronda 2: la prueba del rótulo doble puede fallar. Con `-MiBancoDemoLandingLabelShifted` la copia se posa
+    /// 4 pt por debajo del rótulo de la cabecera (un rótulo doble de verdad en el fundido cruzado). Se espera
+    /// exactamente ese fallo (estricto; cualquier otro, no).
+    func testLandingProbeCatchesAShiftedLabel() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("el rótulo de la copia y el de la cabecera no coinciden") }
+        continueAfterFailure = true
+        XCTExpectFailure("Con el rótulo desplazado, la prueba del rótulo doble tiene que fallar", options: options) {
+            assertLandingHasNoDoubleExposure(["-MiBancoDemoLandingLabelShifted"])
+        }
+    }
+
+    /// El desfase se mide en el primer fotograma del fundido cruzado, el que enseña a la vez los dos rótulos (cierre,
+    /// ronda 2: antes se medía el último fotograma sin fundir, que podía ir en el rebote del muelle, batería 46708314450).
+    private func assertLandingHasNoDoubleExposure(_ extra: [String]) {
+        openRevolutFromTheFan(extra)
         let p = landRevolut()
         let offset = Double(p["desfaseRotulo"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")

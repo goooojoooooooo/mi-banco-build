@@ -130,4 +130,40 @@ final class MotionTourNyxTests: MotionTourCase {
         XCTAssertTrue(talkAX.waitForExistence(timeout: 8), "Falta la sección Nyx en Ajustes AX-XXXL")
         burst("nyx-ajustes-letra-grande", frames: 3, every: 0.4)
     }
+
+    /// Ronda 2 (I-3): Inicio con la lista al final; la hoja de Nyx se abre y se cierra (el círculo se va y vuelve) y la
+    /// lista no se mueve: un solo fundido abajo. Con Reducir movimiento, igual y sin recorrido.
+    func testNyxFranjaConHoja() throws {
+        for (name, extra) in [("nyx-franja-hoja", [String]()), ("nyx-franja-hoja-reducir-movimiento", ["-MiBancoReduceMotion"])] {
+            launch(extra, scale: 2)
+            let nyx = app.buttons["nyx-button"]
+            XCTAssertTrue(nyx.waitForExistence(timeout: 20), "Falta nyx-button")
+            for _ in 0..<8 { app.swipeUp() }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1.0)
+            burst(name + "-antes", frames: 2, every: 0.3)
+            if nyx.exists && nyx.isHittable { nyx.tap() }
+            XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 8), "No se abrió la hoja de Nyx")
+            app.buttons["briefing-close"].tap()
+            burst(name, frames: 5, every: 0.2)
+            app.terminate()
+        }
+    }
+
+    /// Ronda 2 (m-2): Ajustes con la barra de pestañas encogida, tamaño normal y AX-XXXL: el negro de la franja llega
+    /// hasta abajo (ninguna fila entre la franja y la barra).
+    func testNyxAjustesBarraEncogida() throws {
+        for (name, extra) in [("nyx-ajustes-barra-encogida", [String]()),
+                              ("nyx-ajustes-barra-encogida-letra-grande",
+                               ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
+            launch(["-MiBancoDemoScreen", "ajustes"] + extra, scale: 2)
+            XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 20), "No cargó Ajustes")
+            for _ in 0..<5 { app.swipeUp() }
+            Thread.sleep(forTimeInterval: 1.0)
+            burst(name, frames: 3, every: 0.4)
+            app.terminate()
+        }
+    }
 }

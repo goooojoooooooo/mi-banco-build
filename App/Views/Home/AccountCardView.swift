@@ -11,6 +11,9 @@ struct AccountCardView: View {
     let total: Int?
     /// La cuenta remunerada de Revolut (estimada), ya dentro de `total`: «Todo» la enseña en su línea para que cuadre.
     var savingsCents: Int? = nil
+    /// Remunerada 2: traspasos con la remunerada por confirmar; «Todo» lo dice bajo su línea y lleva a Ajustes › Saldos.
+    var savingsToConfirm = 0
+    var onOpenSavingsToConfirm: () -> Void = {}
     let monthSpent: Int
     var portfolioSummary: PortfolioSummary? = nil
     var portfolioLastImport: Date? = nil
@@ -49,12 +52,31 @@ struct AccountCardView: View {
                     balances: balances,
                     total: total,
                     savingsCents: savingsCents,
+                    savingsToConfirm: savingsToConfirm,
                     portfolioSummary: portfolioSummary,
                     revealed: revealed
                 )
             }
             .buttonStyle(CardPressStyle(onPressing: onPressing))
             .accessibilityIdentifier("card-front-\(card.rawValue)")
+            // Encima de la cara (no dentro de su botón, que voltea la tarjeta), justo en el hueco que la cara le guarda bajo la
+            // línea de la remunerada (`SavingsConfirmLinkAnchor`): mismo sitio y mismo alto con cualquier tamaño de letra.
+            .overlayPreferenceValue(SavingsConfirmLinkAnchor.self) { anchor in
+                // Solo el enlace se funde al aparecer o irse; el alto de las tarjetas y la lista lo mueve el muelle de
+                // Inicio (con Reducir movimiento, sin animar).
+                ZStack(alignment: .topLeading) {
+                    if card == .all, savingsCents != nil, savingsToConfirm > 0, let anchor {
+                        GeometryReader { proxy in
+                            let frame = proxy[anchor]
+                            SavingsConfirmLink(count: savingsToConfirm, action: onOpenSavingsToConfirm)
+                                .frame(width: frame.width, height: frame.height)
+                                .offset(x: frame.minX, y: frame.minY)
+                        }
+                        .transition(.opacity)
+                    }
+                }
+                .animation(motion.fade, value: savingsToConfirm > 0)
+            }
             .modifier(FlipFace(angle: flipped ? 180 : 0, isBack: false))
 
             CardBack(
@@ -170,12 +192,69 @@ private struct FlipPeek: ViewModifier {
     }
 }
 
+/// Remunerada 2: «1 traspaso por confirmar» bajo la línea de la remunerada de «Todo». Lleva a Ajustes › Saldos, donde se
+/// responde (cambio de pestaña, ninguna presentación). Con el ojo cerrado, sin cifras: «Traspasos por confirmar».
+private struct SavingsConfirmLink: View {
+    let count: Int
+    let action: () -> Void
+
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        Button(action: action) {
+            SavingsConfirmLinkLabel(count: count)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(preferences.privateMode ? "Hay traspasos con la remunerada por confirmar. Abre Ajustes."
+            : count == 1 ? "Hay un traspaso con la remunerada por confirmar. Abre Ajustes."
+            : "Hay \(count) traspasos con la remunerada por confirmar. Abre Ajustes.")
+        .accessibilityIdentifier("card-savings-confirm")
+    }
+}
+
+/// El texto del enlace (también el hueco que la cara le guarda, oculto). Con tamaños de accesibilidad parte en varias
+/// líneas, sin cortarse, y el hueco crece con él.
+private struct SavingsConfirmLinkLabel: View {
+    let count: Int
+
+    @Environment(AppPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let text = preferences.privateMode ? "Traspasos por confirmar"
+            : count == 1 ? "1 traspaso por confirmar" : "\(count) traspasos por confirmar"
+        HStack(spacing: 4) {
+            Text(text)
+                .titan(.meta)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(Theme.label2)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+}
+
+/// Dónde está, en la cara de «Todo», el hueco del enlace «N traspasos por confirmar».
+private struct SavingsConfirmLinkAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// Cara delantera: «Todo» (total y los tres bancos), un banco (logo, saldo, estado, total al pie) o «Inversiones».
 private struct CardFront: View {
     let card: AccountCard
     let balances: [BankID: BalanceInfo]
     let total: Int?
     var savingsCents: Int? = nil
+    var savingsToConfirm = 0
     let portfolioSummary: PortfolioSummary?
     let revealed: Bool
 
@@ -230,6 +309,14 @@ private struct CardFront: View {
                             .accessibilityIdentifier("card-savings")
                     }
                     .padding(.top, 10)
+                    // El hueco de «N traspasos por confirmar»: el mismo texto, oculto, que mide lo que el enlace de encima
+                    // necesita (`SavingsConfirmLink`, en `AccountCardView`).
+                    if savingsToConfirm > 0 {
+                        SavingsConfirmLinkLabel(count: savingsToConfirm)
+                            .hidden()
+                            .accessibilityHidden(true)
+                            .anchorPreference(key: SavingsConfirmLinkAnchor.self, value: .bounds) { $0 }
+                    }
                 }
             } else if card == .investments {
                 investmentsFooter

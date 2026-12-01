@@ -5,6 +5,8 @@ public enum SyncTrigger: Sendable {
     /// Integración: llegó un aviso de dinero sin importe de ese banco (App Intent, quizá con el iPhone bloqueado). El dueño
     /// NO está delante: nunca lleva cabeceras PSU y va siempre por el cupo como consulta automática (`QuotaKind.notice`).
     case notice
+    /// Remunerada 2: la consulta a Revolut que sigue a poner el saldo de la cuenta remunerada (`SyncPolicy.savingsBaselineTrigger`).
+    case savingsBaseline
 }
 
 public enum SkipReason: Equatable, Sendable {
@@ -54,6 +56,14 @@ public enum SyncPolicy {
     /// Integración ronda 1: en un banco que acepta las cabeceras con el dueño delante (sus aperturas no gastan del cupo),
     /// las consultas por aviso pueden ser hasta 3 en 24 h móviles; la cuarta sin el dueño queda para el segundo plano.
     public static let unlimitedNoticeCap = 3
+    /// Remunerada 2: la consulta a Revolut que sigue a poner el saldo de la cuenta remunerada (y su reintento) es
+    /// AUTOMÁTICA: en un banco limitado cuenta para el tope de 3 y nunca gasta la que se guarda para «Actualizar ahora»
+    /// (sin hueco, no se hace y lo del día de la base se pregunta); con cabeceras PSU, como una apertura (120 s).
+    /// Ronda 4: con su propia cuenta (`.savingsBaseline`): no espera las 4 h entre aperturas (casi siempre acaba de
+    /// consultar la apertura de la app), solo 120 s desde la última consulta que llegó al banco, y no cuenta como la
+    /// primera apertura del día. Ronda 5: nunca se queda la última automática libre.
+    public static let savingsBaselineTrigger: SyncTrigger = .savingsBaseline
+
 
     /// `calendar` decide las fechas que se piden al banco (Madrid en la app). `localCalendar` es la hora del iPhone: con
     /// ella empieza el día de las consultas limitadas (05:00) y la franja del segundo plano (`nil` = `calendar`).
@@ -72,7 +82,7 @@ public enum SyncPolicy {
         if trigger == .afterConnect {
             return .fetch(dateFrom: dayStart(daysBefore: firstHistoryDays, of: now, calendar), strategy: .longest)
         }
-        let userPresent = hasPSUHeaders && (trigger == .appOpen || trigger == .manual)
+        let userPresent = hasPSUHeaders && (trigger == .appOpen || trigger == .manual || trigger == .savingsBaseline)
         if userPresent {
             // Usuario presente con cabeceras PSU: sin límite diario de 4/24 h, mínimo 120 s entre consultas por banco.
             let lastTouch = [link.lastAttemptAt, link.lastSuccessAt].compactMap { saneDate($0, now: now) }.max()
@@ -103,7 +113,9 @@ public enum SyncPolicy {
     /// - primera apertura del día (desde las 05:00, hora del iPhone; el segundo plano no cuenta): consulta si hay hueco
     ///   automático (y 120 s por si acaso);
     /// - las demás aperturas: 4 h desde la última consulta que llegó al banco;
-    /// - segundo plano: solo si en 20 h no llegó ninguna consulta, y de 07:00 a 23:00.
+    /// - segundo plano: solo si en 20 h no llegó ninguna consulta, y de 07:00 a 23:00;
+    /// - la consulta al guardar la remunerada (`.savingsBaseline`): automática, con solo 120 s desde la última que llegó,
+    ///   y nunca la última automática libre (menos de 2 automáticas en 24 h).
     /// Integración ronda 1 (I1): mientras haya en las 24 h una consulta por aviso, las aperturas que no son la primera y
     /// el segundo plano también dejan el hueco de la primera apertura de mañana (`morningReserveSkip`): el aviso ocupa el
     /// sitio de una apertura de la tarde, nunca el de la mañana.
@@ -161,6 +173,17 @@ public enum SyncPolicy {
             } else {
                 return noticeSkip(window, since: since, now: now, local: local)
             }
+        case .savingsBaseline:
+            // Remunerada 2 ronda 4: automática, con solo 120 s desde la última que llegó al banco. Nunca gasta la que se
+            // guarda para el dueño. Ronda 5: tampoco la ÚLTIMA automática libre, que es para la próxima primera apertura:
+            // solo con menos de 2 automáticas en 24 h (y, por el tope de arriba, menos de 4 entre todas). Si se salta, lo
+            // del día de la base se pregunta.
+            let automatic = window.filter { $0.kind.isAutomatic }
+            let room = automaticCap - 1
+            if automatic.count >= room {
+                return .budgetUsed(nextAt: automatic[automatic.count - room].at.addingTimeInterval(24 * 3600))
+            }
+            if since < userPresentSpacing { return .fresh }
         }
         return nil
     }
@@ -246,6 +269,8 @@ public enum SyncPolicy {
         case .background: return .background
         case .notice: return .notice
         case .appOpen: return firstOpenDone(link.quotaWindow(now: now), now: now, local: localCalendar) ? .open : .firstOpen
+        // Automática, pero nunca «la primera apertura del día»: la siguiente apertura de verdad sigue siéndolo.
+        case .savingsBaseline: return .open
         }
     }
 

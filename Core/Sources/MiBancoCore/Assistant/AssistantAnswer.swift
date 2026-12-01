@@ -327,7 +327,14 @@ private func balancesAnswer(bank: BankID?, state: LedgerState, portfolio: Portfo
                                   parts: [.text("\(item.bank.displayName): \(item.estimated ? "unos " : "")"), .amount(item.cents)]))
     }
     if let savings {
-        lines.append(BriefingLine(id: "bal-savings", parts: [.text("Cuenta remunerada: unos "), .amount(savings.cents)]))
+        // Remunerada 2: si hay traspasos por confirmar, la misma línea lo dice (no están en la cifra).
+        var parts: [BriefingPart] = [.text("Cuenta remunerada: unos "), .amount(savings.cents)]
+        let toConfirm = ledger.savingsTransfersToConfirm(now: now).count
+        if toConfirm > 0 {
+            parts.append(.text(toConfirm == 1 ? " (1 traspaso por confirmar en Ajustes)"
+                                              : " (\(toConfirm) traspasos por confirmar en Ajustes)"))
+        }
+        lines.append(BriefingLine(id: "bal-savings", parts: parts))
     }
     for missing in leftOut {
         lines.append(BriefingLine(id: "bal-\(missing.rawValue)",

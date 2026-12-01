@@ -173,6 +173,9 @@ actor BankSync {
         }
     }
 
+    /// Remunerada 2 ronda 4: hay una consulta en marcha, de cualquier banco (quien la necesite después espera a que acabe).
+    var isBusy: Bool { running }
+
     /// Un banco se conectó, renovó o desconectó: se rehacen los avisos de caducidad y, si sigue conectado, se consulta.
     func linkDidChange(_ bank: BankID?, isUnlocked: Bool = true) async {
         await rescheduleReminders()

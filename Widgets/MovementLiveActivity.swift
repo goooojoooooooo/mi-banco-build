@@ -5,19 +5,19 @@ import WidgetKit
 
 private extension MovementActivityAttributes.ContentState {
     var bankID: BankID? { BankID(rawValue: bank) }
-    var bankName: String { bankID?.displayName ?? bank }
+    var bankName: String { face.bankName }
     var isIncome: Bool { kind == MovementKind.income.rawValue }
     /// I-2: el ojo de la app estaba cerrado (un estado viejo sin el campo: abierto).
     var isHidden: Bool { hidden ?? false }
     var isNegativeAmount: Bool { lastAmountCents.map { $0 < 0 } ?? !isIncome }
     var isPositiveAmount: Bool { lastAmountCents.map { $0 > 0 } ?? isIncome }
-    var showsBalance: Bool { balanceCents != nil || (hasBalance ?? false) }
-    var signedAmount: String {
-        guard !isHidden, let cents = lastAmountCents else {
-            return AmountMask.text(negative: isNegativeAmount, showsPlus: isPositiveAmount)
-        }
-        return (cents < 0 ? "−" : "+") + formatEUR(abs(cents))
+    var showsBalance: Bool { face.showsBalance }
+    /// Pantallas: los textos de la pantalla bloqueada salen de `LiveActivityFace` (Core), que nunca deja uno vacío.
+    var face: LiveActivityFace {
+        LiveActivityFace(bank: bank, merchant: merchant, isIncome: isIncome, lastAmountCents: lastAmountCents,
+                         balanceCents: balanceCents, hasBalance: hasBalance, hidden: isHidden, person: person ?? false)
     }
+    var signedAmount: String { face.amount }
     /// Con el ojo cerrado (o sin cifra en el estado) la cifra no rueda: sin transición numérica.
     var amountTransition: ContentTransition {
         guard !isHidden, let cents = lastAmountCents else { return .identity }
@@ -36,20 +36,10 @@ private extension MovementActivityAttributes.ContentState {
         return sign + text
     }
     /// Lo que pasó, sin repetir el importe: el comercio o, si no hay, "Pago"/"Ingreso".
-    var headline: String {
-        if let merchant { return merchant }
-        // I-2 (avisos reales): con el ojo cerrado no viaja el nombre de una persona.
-        if person == true { return personHeadline(kind: isIncome ? .income : .payment) }
-        return isIncome ? "Ingreso" : "Pago"
-    }
+    /// Con el ojo cerrado y una persona (`person`), «Pago a una persona» / «Ingreso de una persona», sin su nombre.
+    var headline: String { face.headline }
     var amountColor: Color { isIncome ? Theme.income : Theme.label }
-    var balanceText: String {
-        guard showsBalance else { return "Saldo sin configurar" }
-        guard !isHidden, let cents = balanceCents else {
-            return AmountMask.text(negative: false, showsPlus: false)
-        }
-        return formatEUR(cents)
-    }
+    var balanceText: String { face.balance }
     var balanceTransition: ContentTransition {
         guard let cents = balanceCents, !isHidden else { return .identity }
         return .numericText(value: Double(cents))

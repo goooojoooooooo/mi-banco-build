@@ -200,6 +200,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     let blocked = cancelled || foldedHasNegation(maskingSecurityWording(everything))
     let titleText: String = folded[..<titleCount].joined(separator: "\n")
     var sawAmount = false
+    var zeroGoverned = false
 
     var payment: (index: Int, line: String, cents: Int, range: Range<String.Index>)?
     var strictKind: MovementKind?
@@ -218,7 +219,8 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         // "5,40 € (6,00 USD)" vale; "$5.00" o "5,00 USD" solos no se cuentan como euros.
         let foreign = containsForeignAmount(line)
         let found = firstMovementAmount(in: line, foreign: foreign, strict: strict, blocked: blocked,
-                                        titleText: index >= titleCount ? titleText : "", sawAmount: &sawAmount)
+                                        titleText: index >= titleCount ? titleText : "", sawAmount: &sawAmount,
+                                        zeroGoverned: &zeroGoverned)
         if let found {
             payment = (index, line, found.cents, found.range)
             strictKind = found.kind
@@ -234,9 +236,12 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         if onlyBalance || everything.contains("operacion pendiente") { return .ignore }
         let counted: [String] = signCandidates.map { lines[$0] }
         if sawAmount || (strict && counted.contains(where: { !wideAmounts(in: fold($0)).isEmpty })) {
-            // Integración ronda 4 (invariante 1): con una cifra, solo se ignora el anuncio claro. Lo demás queda sin leer:
-            // una cifra de 0, una cifra fuera de una oferta, una frase de «ya pasó» o palabras de seguridad.
+            // Integración ronda 4 (invariante 1): con una cifra, solo se ignoran el anuncio claro y la cifra de 0 gobernada.
+            // Lo demás queda sin leer: una cifra fuera de una oferta, una frase de «ya pasó» o palabras de seguridad.
             if security { return .unreadable }
+            // Una frase de «ya pasó» gobierna una cifra de 0 y no hay ninguna otra cifra (una verificación de tarjeta de
+            // 0 €): no cambia el saldo, así que se ignora.
+            if hasOnlyGovernedZero(counted) { return .ignore }
             if promo, isClearAdvertisement(counted) { return .ignore }
             return .unreadable
         }
@@ -393,7 +398,7 @@ private let cardEvidenceWords: Set<String> = ["tarjeta", "card", "compra", "purc
 //      y sin ninguna marca en toda su frase;
 //   6. ninguna negación ni anulación en su frase (ni en el título);
 //   7. no es un código ni una petición de aprobar;
-//   8. la cifra no es 0.
+//   8. la cifra no es 0. Si una frase de «ya pasó» gobierna una cifra de 0 y no hay otra cifra, el aviso se IGNORA.
 // Si algo falla y hay una frase de «ya pasó» o una cifra fuera de una oferta, queda SIN LEER.
 // Un aviso sin ninguna señal se lee como siempre.
 
@@ -950,27 +955,51 @@ private func merchantOfferCut(_ text: Substring, amountEnds: Bool) -> Substring.
     return nil
 }
 
+/// ¿Son de 0 todas las cifras del aviso y a alguna la gobierna una frase de «ya pasó»? Entonces no hay nada que perder.
+/// `lines`: las líneas del aviso que cuentan, sin plegar.
+private func hasOnlyGovernedZero(_ lines: [String]) -> Bool {
+    var governed = false
+    for line in lines {
+        for match in line.matches(of: wideAmountPattern) {
+            guard let cents = wideAmountCents(line[match.range]) else { continue }
+            if fold(String(line[match.range.upperBound...])).trimmingCharacters(in: .whitespaces).hasPrefix("%") { continue }
+            if cents != 0 { return false }
+            if governing(amountContext(in: line, range: match.range).head) != nil { governed = true }
+        }
+    }
+    return governed
+}
+
 /// La primera cifra de la línea que vale como importe del movimiento. Nunca una de 0 ni una tasa («2,25 %»).
 /// - `foreign`: la línea lleva otra moneda. Solo vale una cifra marcada como euros que esté en la misma frase que el
 ///   importe en otra moneda y sin ninguna marca delante («Has pagado 12,50 $ en Amazon. Gana 5 € invitando» no da 5 €).
 /// - `strict`: hay alguna señal en el aviso; solo vale una cifra que pasa `recordableAmount`, y su sentido sale de su
 ///   frase. `blocked`: nada se puede apuntar (una anulación o una negación en el aviso).
 /// - `sawAmount`: si la línea tenía alguna cifra (también de 0).
+/// - `zeroGoverned`: si una frase de «ya pasó» gobernaba ya una cifra de 0 («Has pagado 0,00 €…»). Tras ella, otra cifra
+///   solo vale si también va gobernada: solo cuenta la cifra gobernada.
 private func firstMovementAmount(
-    in line: String, foreign: Bool, strict: Bool, blocked: Bool, titleText: String, sawAmount: inout Bool
+    in line: String, foreign: Bool, strict: Bool, blocked: Bool, titleText: String, sawAmount: inout Bool,
+    zeroGoverned: inout Bool
 ) -> (cents: Int, range: Range<String.Index>, kind: MovementKind?)? {
     for match in line.matches(of: foreign ? euroAmountPattern : amountPattern) {
         guard let cents = parseAmountToCents(line[match.range]) else { continue }
         let after: String = fold(String(line[match.range.upperBound...]))
         if after.trimmingCharacters(in: .whitespaces).hasPrefix("%") { continue }
         sawAmount = true
-        guard cents != 0 else { continue }
+        guard cents != 0 else {
+            if governing(amountContext(in: line, range: match.range).head) != nil { zeroGoverned = true }
+            continue
+        }
         if foreign {
             let context = amountContext(in: line, range: match.range)
             let sentence: String = context.rawHead + context.amount + context.rawTail
             guard containsForeignAmount(sentence), promoOffset(fold(context.rawHead)) == nil else { continue }
         }
-        guard strict else { return (cents, match.range, nil) }
+        guard strict else {
+            if zeroGoverned, governing(amountContext(in: line, range: match.range).head) == nil { continue }
+            return (cents, match.range, nil)
+        }
         if blocked { continue }
         guard let found = recordableAmount(in: line, range: match.range, titleText: titleText),
               let kind = sign(of: found.text, incomeScope: incomeScope(of: found.head)) else { continue }

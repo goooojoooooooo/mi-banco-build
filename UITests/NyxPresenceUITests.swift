@@ -205,4 +205,64 @@ final class NyxPresenceUITests: XCTestCase {
         XCTAssertTrue(value.contains("guardadas=banner"), "El aviso enseñado no quedó como «Te lo dije en la app»: \(value)")
         XCTAssertTrue(value.contains("interrupciones=1"), "El aviso enseñado no gastó exactamente una interrupción: \(value)")
     }
+
+    /// Ronda 1 (segunda retomada): mientras la lista se desplaza, el botón de Nyx nunca queda encima de un importe, una
+    /// marca, un botón o un interruptor que se vea: va en su franja opaca (`nyx-dock`) a lo ancho de la pantalla, y lo
+    /// que cae detrás de la franja no se puede tocar (no está a la vista). Inicio (columna de importes) y Ajustes
+    /// («Solo lo urgente», interruptores), a tamaño normal y con AX-XXXL + Reducir movimiento + ojo cerrado.
+    func testElBotonNuncaQuedaEncimaDeUnaFilaAlDesplazar() throws {
+        let configs: [(String, [String])] = [
+            ("tamaño normal", []),
+            ("AX-XXXL, Reducir movimiento y ojo cerrado",
+             ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+              "-MiBancoReduceMotion", "-MiBancoDemoPrivate"]),
+        ]
+        for (size, extra) in configs {
+            launch(extra)
+            XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button (\(size))")
+            for tabName in ["Inicio", "Ajustes"] {
+                let tab = app.tabBars.buttons[tabName]
+                for _ in 0..<4 where !(tab.exists && tab.isHittable) { app.swipeDown(velocity: .fast) }
+                XCTAssertTrue(tab.waitForExistence(timeout: 6), "Falta la pestaña \(tabName)")
+                tab.tap()
+                var checkedSteps = 0
+                for step in 0..<6 {
+                    if step > 0 { app.swipeUp(velocity: .slow) }
+                    Thread.sleep(forTimeInterval: 0.6)
+                    if assertNothingVisibleUnderNyxButton("\(tabName), paso \(step) (\(size))") { checkedSteps += 1 }
+                }
+                XCTAssertGreaterThan(checkedSteps, 0, "No se comprobó ningún paso en \(tabName) (\(size))")
+            }
+            app.terminate()
+        }
+    }
+
+    /// true si el botón estaba a la vista y se comprobó. El botón va dentro de su franja, la franja ocupa todo el ancho,
+    /// y ningún botón, interruptor o texto cuyo marco toque el del botón se puede tocar (está detrás de la franja).
+    @discardableResult
+    private func assertNothingVisibleUnderNyxButton(_ context: String) -> Bool {
+        let nyx = app.buttons["nyx-button"]
+        guard nyx.exists, nyx.isHittable else { return false }
+        let nyxFrame = nyx.frame
+        let dock = element("nyx-dock")
+        XCTAssertTrue(dock.exists, "Falta la franja del botón de Nyx en \(context)")
+        let dockFrame = dock.frame
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(dockFrame.insetBy(dx: -1, dy: -1).contains(nyxFrame),
+                      "En \(context) el botón (\(nyxFrame)) no va dentro de su franja (\(dockFrame))")
+        XCTAssertLessThanOrEqual(dockFrame.minX, window.minX + 1, "En \(context) la franja no empieza en el borde izquierdo")
+        XCTAssertGreaterThanOrEqual(dockFrame.maxX, window.maxX - 1, "En \(context) la franja no llega al borde derecho")
+        for query in [app.buttons, app.switches, app.staticTexts, app.cells] {
+            for el in query.allElementsBoundByIndex {
+                guard el.exists, el.identifier != "nyx-button", el.identifier != "nyx-dock" else { continue }
+                let f = el.frame
+                guard !f.isEmpty, f.intersects(nyxFrame.insetBy(dx: 2, dy: 2)) else { continue }
+                // Lo de la barra de pestañas no es contenido de la lista.
+                if el.identifier.isEmpty, app.tabBars.firstMatch.exists, app.tabBars.firstMatch.frame.contains(f) { continue }
+                XCTAssertFalse(el.isHittable,
+                               "En \(context), «\(el.label)» (\(el.identifier)) se ve y se puede tocar debajo de nyx-button: \(f) frente a \(nyxFrame)")
+            }
+        }
+        return true
+    }
 }

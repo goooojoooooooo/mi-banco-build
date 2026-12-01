@@ -30,14 +30,6 @@ struct NyxPresenceButton: View {
     let hidden: Bool
     let onTap: () -> Void
 
-    /// Distancia del botón al borde inferior de las pestañas (encima de la barra).
-    static let bottomOffset: CGFloat = 84
-    /// Ronda 1 (I-6): lo que el botón ocupa por encima de la zona segura de abajo (su alto, más aire), que las listas
-    /// dejan libre al final para que ningún control quede debajo del círculo.
-    /// Con la barra de pestañas encogida (iOS 26) la zona segura de abajo casi desaparece, así que el hueco cubre el
-    /// botón entero (84 + 52 pt) más aire.
-    static let contentFootprint: CGFloat = 140
-
     @Environment(\.motion) private var motion
     @State private var pulseTrigger = 0
 
@@ -112,5 +104,40 @@ struct NyxPresenceButton: View {
         .accessibilityValue(accessibilityValueText)
         .accessibilityHint("Pregúntale o mira lo que ha visto")
         .accessibilityInputLabels([assistantName, "Asistente"])
+    }
+}
+
+/// Ronda 1 (segunda retomada): la franja del botón de Nyx al pie de una pestaña. El botón no flota sobre las filas: va en
+/// su propia franja opaca (con un borde fundido arriba), así que ninguna fila, importe, marca ni interruptor queda nunca
+/// debajo del círculo, a cualquier tamaño de letra, con el ojo cerrado o con Reducir movimiento (no hay recorrido: solo
+/// aparece y desaparece con `motion.fade`, que pone `RootView`).
+struct NyxDock: View {
+    let newCount: Int
+    let hidden: Bool
+    let onTap: () -> Void
+
+    /// Aire por encima y por debajo del círculo dentro de la franja.
+    static let verticalPadding: CGFloat = 8
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            NyxPresenceButton(newCount: newCount, hidden: hidden, onTap: onTap)
+        }
+        .padding(.trailing, 16)
+        .padding(.vertical, Self.verticalPadding)
+        .background(alignment: .top) {
+            VStack(spacing: 0) {
+                // Borde fundido: las filas se desvanecen al entrar en la franja.
+                LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.verticalPadding)
+                Theme.canvas
+            }
+            // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nyx-dock")
     }
 }

@@ -182,10 +182,7 @@ struct RootView: View {
         }
         // Red de seguridad: si por cualquier camino sube una hoja (o el selector) con el bloqueo puesto o fuera de
         // primer plano, se cierra al instante y se borra el fichero temporal.
-        .onChange(of: sheet?.id) { old, id in
-            #if DEBUG
-            NyxDiag.shared.log("sheet \(String(describing: old)) -> \(String(describing: id)) locked=\(isLocked) fg=\(isForeground) canPresent=\(gate.canPresent)")
-            #endif
+        .onChange(of: sheet?.id) { _, id in
             if id != nil && (isLocked || !isForeground || !gate.canPresent) { closeEverything() }
         }
         .onChange(of: importing) { _, on in
@@ -406,6 +403,7 @@ struct RootView: View {
                             .accessibilityHidden(bankOverHome != nil && !demoHomeReadableUnderBank)
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -413,11 +411,13 @@ struct RootView: View {
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
                         AlertsView(model: model, onOpen: { openDetail($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
                     }
                     .badge(tab == .alerts ? 0 : seen.unseenCount(of: warnings))
                     Tab("Ajustes", systemImage: "gearshape", value: AppTab.settings) {
@@ -432,12 +432,10 @@ struct RootView: View {
                                          importTradeRepublic: { startImport(.tradeRepublic) })
                         }
                         .modifier(FadedTabContent(entrance: entrance(for: .settings)))
+                        .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
                     }
                 }
                 .modifier(MinimizesTabBarOnScroll(enabled: !keepsTabBarExpanded))
-                // Ronda 1 (I-6): mientras flota el botón de Nyx, el final de cada lista sube por encima de él (también
-                // con letra AX-XXXL): ningún control ni texto se queda debajo del círculo.
-                .contentMargins(.bottom, showsNyxButton ? NyxPresenceButton.contentFootprint : 0, for: .scrollContent)
                 // Para Pantallas (16.1): una pantalla empujada puede pedir que la barra no se encoja al desplazar.
                 .onPreferenceChange(KeepsTabBarExpandedKey.self) { keepsTabBarExpanded = $0 }
                 .onPreferenceChange(NyxButtonHiddenPreferenceKey.self) { nyxButtonHiddenByChild = $0 }
@@ -448,19 +446,8 @@ struct RootView: View {
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
                 .overlay { CardFlightLayer(flight: cardFlight, blocked: flightBlocked) }
-                // N10: botón de presencia de Nyx flotando sobre la barra de pestañas (nunca en guía, hojas, bloqueo o arranque).
-                .overlay(alignment: .bottomTrailing) {
-                    if showsNyxButton {
-                        NyxPresenceButton(
-                            newCount: NyxState.shared.newCount,
-                            hidden: preferences.privateMode,
-                            onTap: { openNyx(.ask) }
-                        )
-                        .padding(.trailing, 16)
-                        .padding(.bottom, NyxPresenceButton.bottomOffset)
-                        .transition(.opacity)
-                    }
-                }
+                // N10 + ronda 1 (segunda retomada): el botón de Nyx va en su franja (`nyxDock`), encima de la barra de
+                // pestañas y fuera de la columna del contenido (nunca en guía, hojas, bloqueo o arranque).
                 .animation(motion.fade, value: showsNyxButton)
                 .transition(.opacity)
             }
@@ -536,9 +523,6 @@ struct RootView: View {
 
     /// Hoja y selector de archivos fuera: al bloquear y al salir de primer plano.
     private func closeEverything() {
-        #if DEBUG
-        NyxDiag.shared.log("closeEverything sheet=\(String(describing: sheet?.id)) locked=\(isLocked) scene=\(scenePhase) asking=\(NyxPermissionPrompt.isAsking)")
-        #endif
         if case .share(let share) = sheet, let url = share.fileURL { BackupService.remove(url) }
         gate.generation += 1
         routeTask?.cancel()
@@ -908,15 +892,22 @@ struct RootView: View {
         rescheduleMorningReminder()
     }
 
+    /// Ronda 1 (segunda retomada): la franja del botón de Nyx, al pie de cada pestaña (`safeAreaInset`), justo encima de
+    /// la barra de pestañas sea cual sea su alto (encogida, AX-XXXL). Es opaca: las filas pasan por debajo de la franja y
+    /// nunca quedan debajo del círculo; el final de cada lista sube por encima de ella.
+    @ViewBuilder private var nyxDock: some View {
+        if showsNyxButton {
+            NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode, onTap: { openNyx(.ask) })
+                .transition(.opacity)
+        }
+    }
+
     private var showsNyxButton: Bool {
         !isLocked && !isLaunching && !model.needsOnboarding && sheet == nil
             && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
     }
 
     private func sceneChanged(_ phase: ScenePhase) {
-        #if DEBUG
-        NyxDiag.shared.log("root.sceneChanged \(phase) asking=\(NyxPermissionPrompt.isAsking) keeps=\(demoKeepsSheet)")
-        #endif
         gate.isActive = phase == .active || demoKeepsSheet
         #if DEBUG
         NyxPermissionPrompt.noteInactive(phase)

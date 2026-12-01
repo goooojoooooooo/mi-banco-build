@@ -37,18 +37,8 @@ enum NyxPermissionPrompt {
     static var inactiveWhileAsking = 0
     #endif
 
-    static func begin() {
-        isAsking = true
-        #if DEBUG
-        NyxDiag.shared.log("prompt.begin")
-        #endif
-    }
-    static func end() {
-        isAsking = false
-        #if DEBUG
-        NyxDiag.shared.log("prompt.end")
-        #endif
-    }
+    static func begin() { isAsking = true }
+    static func end() { isAsking = false }
 
     /// true si esta fase de escena viene del aviso de permiso que pidió Nyx (solo `.inactive`, nunca `.background`).
     static func explains(_ phase: ScenePhase) -> Bool {
@@ -179,9 +169,6 @@ final class NyxListener {
         permissionDenied = false
 
         // 2. Tras la espera: si se paró, se cerró la hoja, se bloqueó o la app no está activa, no se escucha.
-        #if DEBUG
-        NyxDiag.shared.log("listener.final gen=\(myGeneration == generation) canListen=\(canListen()) state=\(UIApplication.shared.applicationState.rawValue)")
-        #endif
         guard myGeneration == generation, canListen(), UIApplication.shared.applicationState == .active else {
             backend.stopRecognition()
             return
@@ -211,9 +198,6 @@ final class NyxListener {
     /// Tras cada aviso de permiso: sigue solo si nadie llamó a `stop()` y la app no está en segundo plano. Si no, cierra el
     /// paso del permiso y deja el audio parado (nunca se activó: el motor solo arranca después).
     private func permissionStepStillWanted(_ myGeneration: Int) -> Bool {
-        #if DEBUG
-        NyxDiag.shared.log("listener.afterPrompt gen=\(myGeneration == generation) state=\(UIApplication.shared.applicationState.rawValue)")
-        #endif
         guard myGeneration == generation, UIApplication.shared.applicationState != .background else {
             NyxPermissionPrompt.end()
             backend.stopRecognition()
@@ -440,28 +424,3 @@ private final class SpeechRequestBox: @unchecked Sendable {
         request?.append(buffer)
     }
 }
-
-#if DEBUG
-/// DIAGNÓSTICO TEMPORAL (ronda 1, prueba del permiso real): orden de los sucesos de escena, bloqueo, hoja y permiso.
-/// Se quita en cuanto se sepa la causa. Nada de datos: solo nombres de sucesos.
-@MainActor @Observable
-final class NyxDiag {
-    static let shared = NyxDiag()
-    private(set) var events: [String] = []
-    func log(_ event: String) {
-        events.append(event)
-        if events.count > 60 { events.removeFirst(events.count - 60) }
-    }
-}
-
-struct NyxDiagProbeView: View {
-    var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .accessibilityElement()
-            .accessibilityIdentifier("nyx-diag")
-            .accessibilityValue(NyxDiag.shared.events.joined(separator: " | "))
-            .allowsHitTesting(false)
-    }
-}
-#endif

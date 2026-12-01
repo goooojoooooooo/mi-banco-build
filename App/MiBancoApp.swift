@@ -176,7 +176,6 @@ private struct AppShellView: View {
                 if DemoMode.isActive {
                     LaunchProbeView()
                     if DemoMode.nyxScenario != nil { NyxEngineProbeView() }
-                    NyxDiagProbeView()
                 }
                 #endif
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
@@ -322,9 +321,6 @@ private struct AppShellView: View {
                 Task { await BankSync.shared.linkDidChange(bank, isUnlocked: unlocked) }
             }
             .onChange(of: scenePhase) { previous, phase in
-                #if DEBUG
-                NyxDiag.shared.log("app.scene \(previous) -> \(phase) lock=\(shell.showsLock)")
-                #endif
                 // Tirones ronda 1 (I1): al salir de segundo plano el libro se empieza a releer ya, aparte, antes de Face ID.
                 if previous == .background, phase == .inactive { model.sceneWillEnterForeground() }
                 // Conexión bancaria (tarea 9): el conector decide con su propio estado; el bloqueo no interviene.
@@ -426,9 +422,6 @@ private struct AppShellView: View {
                 }
             }
             .onChange(of: shell.showsLock) { _, isLocked in
-                #if DEBUG
-                NyxDiag.shared.log("showsLock \(isLocked)")
-                #endif
                 if isLocked {
                     speaker.stop()
                     briefing.resetConversation()

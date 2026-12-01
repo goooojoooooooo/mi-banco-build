@@ -181,4 +181,212 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(waitUntil(6) { row.exists && !row.label.contains("anual") }, "El interés no se quitó: \(row.label)")
         XCTAssertNil(row.label.rangeOfCharacter(from: .decimalDigits), "Con el ojo cerrado la fila lleva cifras: \(row.label)")
     }
+
+    // MARK: Remunerada 2 · traspasos por confirmar
+
+    /// La demo `-MiBancoDemoSavingsConfirm` añade un traspaso de 20,00 € a la remunerada del mismo día que la base, que solo
+    /// llegó como fila de solo día después de ponerla: no se suma solo, se pregunta.
+    private func launchConfirm(_ extra: [String], reset: Bool = true) -> XCUIApplication {
+        launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers"]
+               + (reset ? ["-MiBancoDemoSavingsAnswersReset"] : []) + extra)
+    }
+
+    /// La pregunta bajo la fila de la remunerada, desplazando hasta que se vean sus dos respuestas.
+    private func confirmPrompt(_ app: XCUIApplication) -> XCUIElement {
+        _ = savingsRow(app)
+        let prompt = any(app, "savings-confirm")
+        let add = app.buttons["savings-confirm-add"]
+        var tries = 0
+        while !(add.waitForExistence(timeout: 2) && add.isHittable) && tries < 4 {
+            app.swipeUp()
+            tries += 1
+        }
+        XCTAssertTrue(prompt.exists, "Falta la pregunta del traspaso por confirmar")
+        XCTAssertTrue(add.exists && add.isHittable, "Falta «No, súmalo»")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "Falta «Sí, ya estaba»")
+        return prompt
+    }
+
+    func testSameDayTransferIsAskedAndAddingItPersists() {
+        var app = launchConfirm([])
+        let prompt = confirmPrompt(app)
+        XCTAssertTrue(prompt.label.contains("ya estaba en el saldo que pusiste?"), "La pregunta no se entiende: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("Entra en la remunerada"), "No dice hacia dónde va: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("El traspaso de 20,00"), "La pregunta no dice qué traspaso es: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("de hoy"), "La pregunta no dice de qué día es: \(prompt.label)")
+        XCTAssertTrue(prompt.label.contains("To Cuenta Remunerada"), "No dice el nombre del movimiento: \(prompt.label)")
+        // Por confirmar: la fila aún no lo suma.
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(row.label.contains("5.100,00 euros"), "Un traspaso por confirmar ya mueve el saldo: \(row.label)")
+        XCTAssertEqual(app.buttons["savings-confirm-add"].label, "No, súmalo al saldo")
+        XCTAssertEqual(app.buttons["savings-confirm-included"].label, "Sí, ya estaba en el saldo")
+
+        app.buttons["savings-confirm-add"].tap()
+        XCTAssertTrue(waitUntil(6) { row.label.contains("5.120,00 euros") }, "«No, súmalo» no lo suma: \(row.label)")
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+
+        // Tras cerrar y abrir la app, la respuesta sigue: ni pregunta ni cambia el saldo.
+        app.terminate()
+        app = launchConfirm([], reset: false)
+        let again = savingsRow(app)
+        XCTAssertTrue(waitUntil(6) { again.label.contains("5.120,00 euros") }, "La respuesta no se guardó: \(again.label)")
+        XCTAssertFalse(any(app, "savings-confirm").exists, "Vuelve a preguntar tras reiniciar")
+    }
+
+    func testAnsweringAlreadyIncludedNeverAddsIt() {
+        let app = launchConfirm([])
+        _ = confirmPrompt(app)
+        app.buttons["savings-confirm-included"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+        XCTAssertTrue(row.label.contains("5.100,00 euros"), "«Sí, ya estaba» lo ha sumado: \(row.label)")
+    }
+
+    func testEyeClosedPromptHasNoDigits() {
+        let app = launchConfirm(["-MiBancoDemoPrivate"])
+        let prompt = confirmPrompt(app)
+        XCTAssertTrue(prompt.label.contains("¿El traspaso de hoy ya estaba"), "La pregunta cambió con el ojo cerrado: \(prompt.label)")
+        XCTAssertNil(prompt.label.rangeOfCharacter(from: .decimalDigits), "La pregunta lleva cifras con el ojo cerrado: \(prompt.label)")
+        // Se puede responder igual, y la fila sigue sin cifras.
+        app.buttons["savings-confirm-add"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-confirm").exists }, "La pregunta sigue tras responder")
+        XCTAssertNil(row.label.rangeOfCharacter(from: .decimalDigits), "Con el ojo cerrado la fila lleva cifras: \(row.label)")
+    }
+
+    // MARK: Remunerada 2, ronda 1 · el editor e Inicio
+
+    /// Abre la hoja de la remunerada desde Ajustes.
+    private func openEditor(_ app: XCUIApplication) {
+        savingsRow(app).tap()
+        XCTAssertTrue(app.textFields["savings-balance-field"].waitForExistence(timeout: 5), "No se abrió la hoja")
+    }
+
+    func testEditorShowsTheQuestionAndSavingUnchangedKeepsIt() {
+        let app = launchConfirm([])
+        openEditor(app)
+        let inSheet = any(app, "savings-editor-confirm")
+        XCTAssertTrue(inSheet.waitForExistence(timeout: 5), "La hoja no enseña el traspaso por confirmar")
+        XCTAssertTrue(app.buttons["savings-editor-confirm-add"].exists, "Falta «No, súmalo» en la hoja")
+        XCTAssertFalse(any(app, "savings-absorbs-pending").exists, "Avisa de base nueva sin haber cambiado el saldo")
+        // Guardar sin tocar nada: misma base, la pregunta sigue.
+        app.buttons["savings-save"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { row.exists && row.isHittable }, "La hoja no se cerró")
+        XCTAssertTrue(row.label.contains("5.100,00 euros"), "Guardar sin cambios movió el saldo: \(row.label)")
+        _ = confirmPrompt(app)
+    }
+
+    func testAnsweringInsideTheEditorAndSaving() {
+        let app = launchConfirm([])
+        openEditor(app)
+        let add = app.buttons["savings-editor-confirm-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "Falta «No, súmalo» en la hoja")
+        add.tap()
+        XCTAssertTrue(waitUntil(6) { !self.any(app, "savings-editor-confirm").exists }, "La pregunta sigue en la hoja")
+        // El campo sigue a la cifra nueva: guardar ahora no deshace el traspaso sumado.
+        let balance = app.textFields["savings-balance-field"]
+        XCTAssertTrue(waitUntil(6) { ((balance.value as? String) ?? "").contains("5.120,00") },
+                      "El campo no sigue al saldo nuevo: \(String(describing: balance.value))")
+        app.buttons["savings-save"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { row.exists && row.label.contains("5.120,00 euros") }, "Se perdió el traspaso sumado: \(row.label)")
+        XCTAssertFalse(any(app, "savings-confirm").exists, "Vuelve a preguntar")
+    }
+
+    func testANewBalanceInTheEditorSaysItIncludesThePendingTransfers() {
+        let app = launchConfirm([])
+        openEditor(app)
+        let balance = app.textFields["savings-balance-field"]
+        balance.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        balance.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16) + "5200")
+        let note = any(app, "savings-absorbs-pending")
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "No avisa de que el saldo nuevo incluye los traspasos")
+        XCTAssertEqual(note.label, "El saldo que pongas ahora ya incluye estos traspasos.")
+        app.buttons["savings-save"].tap()
+        let row = app.buttons["settings-savings"]
+        XCTAssertTrue(waitUntil(6) { row.exists && row.label.contains("5.200,00 euros") }, "No guardó el saldo nuevo: \(row.label)")
+        XCTAssertFalse(any(app, "savings-confirm").exists, "La base nueva ya los incluye: no debe preguntar")
+    }
+
+    func testHomeSaysThereIsATransferToConfirm() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset"])
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 15), "«Todo» no dice que hay un traspaso por confirmar")
+        XCTAssertEqual(link.label, "Hay un traspaso con la remunerada por confirmar. Abre Ajustes.")
+        link.tap()
+        // Ronda 2: cae delante de la pregunta, sin tener que desplazarse.
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(8) { add.exists && add.isHittable }, "Tras el enlace, «No, súmalo» no está a la vista")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "Tras el enlace, «Sí, ya estaba» no está a la vista")
+    }
+
+    /// Ronda 2: aunque Ajustes se quedara desplazado hasta abajo, el enlace de «Todo» lleva hasta la pregunta.
+    func testHomeLinkLandsOnTheQuestionFromAScrolledSettings() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset"])
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
+        app.tabBars.buttons["Ajustes"].tap()
+        for _ in 0..<5 { app.swipeUp() }
+        app.tabBars.buttons["Inicio"].tap()
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
+        link.tap()
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(8) { add.exists && add.isHittable }, "El enlace no lleva hasta la pregunta")
+    }
+
+    /// Ronda 3: con la ficha de un banco abierta en Ajustes, el enlace de «Todo» la cierra y deja la pregunta a la vista.
+    func testHomeLinkClosesAnOpenBankDetailAndShowsTheQuestion() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",
+                          "-MiBancoDemoBanks"])
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
+        app.tabBars.buttons["Ajustes"].tap()
+        let imaRow = app.buttons["settings-bank-ima"]
+        XCTAssertTrue(imaRow.waitForExistence(timeout: 10), "Falta la fila de imagin en Ajustes › Bancos")
+        imaRow.tap()
+        XCTAssertTrue(waitUntil(8) { !imaRow.isHittable }, "No se abrió la ficha del banco")
+        app.tabBars.buttons["Inicio"].tap()
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
+        link.tap()
+        let add = app.buttons["savings-confirm-add"]
+        XCTAssertTrue(waitUntil(10) { add.exists && add.isHittable }, "La ficha del banco tapa la pregunta tras el enlace")
+        XCTAssertTrue(app.buttons["savings-confirm-included"].isHittable, "«Sí, ya estaba» no está a la vista")
+    }
+
+    /// Ronda 2: con letra de accesibilidad el enlace no se corta y no pisa la línea de la remunerada.
+    func testHomeLinkAtAccessibilitySizes() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 15), "«Todo» no dice que hay un traspaso por confirmar")
+        let line = any(app, "card-savings")
+        XCTAssertTrue(line.waitForExistence(timeout: 8), "Falta la línea de la remunerada")
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44, "El enlace mide menos de 44 pt")
+        XCTAssertGreaterThanOrEqual(link.frame.minY, line.frame.maxY - 1, "El enlace pisa la línea de la remunerada")
+    }
+
+    /// Ronda 2: cambiar solo el interés avisa de que la estimación se rehace desde el día del saldo.
+    func testChangingOnlyTheRateSaysTheEstimateIsRecalculated() {
+        let app = launch(["-MiBancoDemoScreen", "ajustes"])
+        savingsRow(app).tap()
+        let rate = app.textFields["savings-rate-field"]
+        XCTAssertTrue(rate.waitForExistence(timeout: 5), "No se abrió la hoja")
+        XCTAssertFalse(any(app, "savings-rate-recalc").exists, "Avisa sin haber cambiado el interés")
+        rate.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        rate.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "3")
+        let note = any(app, "savings-rate-recalc")
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "No dice que la estimación se recalcula")
+        XCTAssertEqual(note.label, "Con el interés nuevo, la estimación se recalcula desde el día en que pusiste el saldo.")
+    }
+
+    func testHomeLineHasNoDigitsWithTheEyeClosed() {
+        let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset",
+                          "-MiBancoDemoPrivate"])
+        let link = any(app, "card-savings-confirm")
+        XCTAssertTrue(link.waitForExistence(timeout: 15), "«Todo» no dice que hay traspasos por confirmar")
+        XCTAssertNil(link.label.rangeOfCharacter(from: .decimalDigits), "La línea lleva cifras con el ojo cerrado: \(link.label)")
+        let shown = app.staticTexts["Traspasos por confirmar"]
+        XCTAssertTrue(shown.exists || link.label.contains("traspasos"), "La línea no dice «Traspasos por confirmar»")
+    }
 }

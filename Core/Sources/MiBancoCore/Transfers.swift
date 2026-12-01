@@ -204,6 +204,12 @@ private let nonCardWords: Set<String> = [
 
 private func marksNonCardOperation(_ text: String?) -> Bool {
     guard let text else { return false }
+    return nonCardMemo.value(for: text, compute: marksNonCardOperationUncached)
+}
+
+private let nonCardMemo = PureMemo<String, Bool>(limit: 8_192)
+
+private func marksNonCardOperationUncached(_ text: String) -> Bool {
     let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
     return folded.components(separatedBy: CharacterSet.alphanumerics.inverted).contains { nonCardWords.contains($0) }
 }

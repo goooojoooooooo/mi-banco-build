@@ -83,6 +83,18 @@ jobs:
             plutil -lint "$manifest"
           done
           echo ok
+      - name: Aviso ampliado nunca vacio (Info.plist de la extension de avisos)
+        run: |
+          EXT=build/MiBanco.xcarchive/Products/Applications/MiBanco.app/PlugIns/MiBancoNotification.appex
+          test -f "$EXT/Info.plist"
+          ATTR=NSExtension.NSExtensionAttributes
+          RATIO=$(plutil -extract "$ATTR.UNNotificationExtensionInitialContentSizeRatio" raw "$EXT/Info.plist")
+          HIDDEN=$(plutil -extract "$ATTR.UNNotificationExtensionDefaultContentHidden" raw "$EXT/Info.plist")
+          echo "Hueco inicial: $RATIO; texto del sistema oculto: $HIDDEN"
+          awk -v r="$RATIO" 'BEGIN { exit !(r + 0 <= 0.05) }' || { echo "El hueco inicial de la extension debe ser <= 0.05"; exit 1; }
+          test "$HIDDEN" = "false" || { echo "El texto del aviso debe verse (DefaultContentHidden = false)"; exit 1; }
+          if plutil -p "$EXT/Info.plist" | grep -q ALTAppGroups; then echo "La extension de avisos no debe pedir el grupo de apps"; exit 1; fi
+          echo ok
       - name: Empaquetar .ipa
         run: |
           mkdir Payload

@@ -1467,10 +1467,14 @@ private struct TabBarCurtain: View {
                 }
                 #if DEBUG
                 LaunchProbe.shared.tabBarUncoveredAt = Date().timeIntervalSince1970
+                PerfProbe.shared.mark("barraDestapa")
                 #endif
                 try? await Task.sleep(for: .seconds(motion.reduce ? motion.fadeDuration : motion.seconds(Self.reveal)))
                 guard !Task.isCancelled, !covered else { return }
                 mounted = false
+                #if DEBUG
+                PerfProbe.shared.mark("veloFuera")
+                #endif
             }
             #if DEBUG
             .onChange(of: covered) { _, now in if now { LaunchProbe.shared.tabBarCoveredAt = Date().timeIntervalSince1970 } }

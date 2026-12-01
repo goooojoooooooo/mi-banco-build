@@ -25,6 +25,11 @@ targets:
       - path: App/PrivacyInfo.xcprivacy
         buildPhase: resources
       - Shared/MovementActivityAttributes.swift
+      # La vista del aviso ampliado y su medida (de la extension de avisos), para la vista previa de DEBUG
+      # (`-MiBancoDemoExpandedAlert`). En la app su contenido solo existe en DEBUG (`#if DEBUG || NOTIFICATION_EXTENSION`).
+      - NotificationExt/AlertView.swift
+      - NotificationExt/AlertModel.swift
+      - NotificationExt/AlertSizing.swift
       # Logos de comercios y bancos (tools/fetch_logos.py): carpeta "Logos" dentro del paquete.
       - path: App/Resources/Logos
         type: folder
@@ -101,6 +106,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mibanco.app.notification
+        # Los ficheros de la extension que la app compila (para su vista previa de DEBUG) solo existen en la app en
+        # DEBUG; en la extension, siempre (`#if DEBUG || NOTIFICATION_EXTENSION`).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) NOTIFICATION_EXTENSION
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
         MARKETING_VERSION: "0.3.0"
@@ -111,19 +119,19 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Onyx
-        ALTAppGroups: [group.com.mibanco.shared]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.content-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationViewController
           NSExtensionAttributes:
             UNNotificationExtensionCategory: MOVEMENT
-            UNNotificationExtensionDefaultContentHidden: true
+            # Pantallas: nunca una plataforma vacia en el aviso ampliado. El texto del aviso (sin cifras con el ojo
+            # cerrado) lo pone SIEMPRE el sistema; el hueco inicial de la extension es minimo y solo crece con lo que ella
+            # anade (`preferredContentSize`). Si la extension no llega a arrancar, se ve el texto y nada mas.
+            UNNotificationExtensionDefaultContentHidden: false
             UNNotificationExtensionUserInteractionEnabled: false
-            UNNotificationExtensionInitialContentSizeRatio: 0.6
-    entitlements:
-      path: NotificationExt/MiBancoNotification.entitlements
-      properties:
-        com.apple.security.application-groups: [group.com.mibanco.shared]
+            UNNotificationExtensionInitialContentSizeRatio: 0.01
+    # Sin grupo de apps (Pantallas, ronda 1): la extension no lee nada compartido; el ojo y lo que enseña viajan en el
+    # aviso (`userInfo`). Un grupo que la firma del iPhone no cubra impediria que arrancara.
   MiBancoWidgets:
     type: app-extension
     platform: iOS

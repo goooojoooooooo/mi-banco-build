@@ -12,8 +12,6 @@ struct RootView: View {
     let speaker: BriefingSpeaker
     /// Con el bloqueo delante, Inicio no suena ni habla aunque llegue un movimiento.
     var isLocked = false
-    /// Mientras corre el arranque, no se muestra el botón de Nyx ni se piden avisos dentro de la app.
-    var isLaunching = false
     /// Sube al arrancar y al desbloquear: Inicio se monta por capas y la barra llega la última.
     var revealToken = 0
     /// C6: el aviso dentro de la app que deja enseñar la carcasa ahora (`ShellState.shownBanner`; nil con el bloqueo,
@@ -249,9 +247,6 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nyxDidDecide)) { _ in
             consumePendingNyxBannerIfReady()
         }
-        .onChange(of: isLaunching) { _, launching in
-            if !launching { consumePendingNyxBannerIfReady() }
-        }
         .onChange(of: bannerID) { old, new in
             // El número del aviso que acaba de pedirse es el de esta llegada o el de este aviso de Nyx.
             if let new, new != old {
@@ -415,7 +410,10 @@ struct RootView: View {
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
                             .nyxDockInset()
-                            .environment(\.showsNyxDock, showsNyxButton && tab == .home)
+                            // Ronda 2 (I-2): con el banco abierto encima de Inicio, el botón no se ve ni existe para VoiceOver.
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil)
+                            // Ronda 2 (I-3): Inicio ya pinta su negro hasta abajo (`TabBarFade`): un solo fundido.
+                            .environment(\.nyxDockDrawsBackground, false)
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -458,9 +456,9 @@ struct RootView: View {
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
                 .overlay { CardFlightLayer(flight: cardFlight, blocked: flightBlocked) }
-                // N10 + ronda 1 (segunda retomada): el botón de Nyx va en su franja (`nyxDock`), encima de la barra de
-                // pestañas y fuera de la columna del contenido (nunca en guía, hojas, bloqueo o arranque).
-                .animation(motion.fade, value: showsNyxButton)
+                // N10 + rondas 1 y 2: el botón de Nyx va en su franja (`NyxDock`, en la raíz de cada pestaña), encima de
+                // la barra de pestañas y fuera de la columna del contenido. La franja guarda siempre su sitio: solo el
+                // círculo aparece y desaparece (con `motion.fade`, dentro de la franja); aquí no se anima nada.
                 .transition(.opacity)
             }
         }
@@ -917,12 +915,14 @@ struct RootView: View {
     /// la barra de pestañas sea cual sea su alto (encogida, AX-XXXL). Es opaca: las filas pasan por debajo de la franja y
     /// nunca quedan debajo del círculo; el final de cada lista sube por encima de ella.
     private var showsNyxButton: Bool {
-        !isLocked && !isLaunching && !model.needsOnboarding && sheet == nil
+        !isLocked && !model.needsOnboarding && sheet == nil
             && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
     }
 
     private func sceneChanged(_ phase: ScenePhase) {
         gate.isActive = phase == .active || demoKeepsSheet
+        // Ronda 2 (R-1): la ventana del aviso de permiso sigue la escena (activa estable la alarga, el fondo la corta).
+        NyxPermissionPrompt.sceneChanged(phase)
         #if DEBUG
         NyxPermissionPrompt.noteInactive(phase)
         #endif
@@ -974,7 +974,7 @@ struct RootView: View {
     }
 
     private func consumePendingNyxBannerIfReady() {
-        guard !isLocked, !isLaunching, !model.needsOnboarding, sheet == nil, isForeground,
+        guard !isLocked, NyxState.shared.shellSettled, !model.needsOnboarding, sheet == nil, isForeground,
               let decision = NyxState.shared.consumeBannerDecision() else { return }
         bannerArrival = nil
         bannerFor = nil

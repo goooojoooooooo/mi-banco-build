@@ -220,7 +220,8 @@ final class NyxPresenceUITests: XCTestCase {
         for (size, extra) in configs {
             launch(extra)
             XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button (\(size))")
-            for tabName in ["Inicio", "Ajustes"] {
+            // Ronda 2 (m-7): las cuatro pestañas.
+            for tabName in ["Inicio", "Gasto", "Avisos", "Ajustes"] {
                 let tab = app.tabBars.buttons[tabName]
                 for _ in 0..<4 where !(tab.exists && tab.isHittable) { app.swipeDown(velocity: .fast) }
                 XCTAssertTrue(tab.waitForExistence(timeout: 6), "Falta la pestaña \(tabName)")
@@ -264,5 +265,122 @@ final class NyxPresenceUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(nyxFrame.minY, dockFrame.minY + 4,
                                     "En \(context) el botón toca el borde de arriba de su franja")
         return true
+    }
+
+    // MARK: - Ronda 2
+
+    private func dockSlotFrame() -> CGRect? {
+        let slot = element("nyx-dock-slot")
+        return slot.exists && !slot.frame.isEmpty ? slot.frame : nil
+    }
+
+    /// La fila de movimiento más baja que se ve ahora en Inicio (su índice y su marco).
+    private func lowestVisibleMovementRow() -> (index: Int, frame: CGRect)? {
+        let rows = app.descendants(matching: .any).matching(identifier: "movementRow").allElementsBoundByIndex
+        let window = app.windows.firstMatch.frame
+        var best: (index: Int, frame: CGRect)?
+        for (i, row) in rows.enumerated() where row.exists {
+            let f = row.frame
+            guard !f.isEmpty, f.maxY < window.maxY, f.minY > 0 else { continue }
+            if let current = best, current.frame.minY >= f.minY { continue }
+            best = (index: i, frame: f)
+        }
+        return best
+    }
+
+    private func movementRowFrame(_ index: Int) -> CGRect {
+        app.descendants(matching: .any).matching(identifier: "movementRow").element(boundBy: index).frame
+    }
+
+    private func waitUntilTrue(_ timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        return condition()
+    }
+
+    /// Ronda 2 (I-3): abrir y cerrar una hoja (el círculo se oculta y vuelve) no mueve la lista de Inicio ni la franja,
+    /// con la lista al final (donde un cambio del hueco de abajo sí la movería). Con Reducir movimiento.
+    func testLaFranjaNoMueveLaListaAlAbrirYCerrarUnaHoja() throws {
+        launch(["-MiBancoReduceMotion"])
+        let nyx = app.buttons["nyx-button"]
+        XCTAssertTrue(nyx.waitForExistence(timeout: 20), "Falta nyx-button")
+        for _ in 0..<8 { app.swipeUp() }
+        for _ in 0..<4 where !(nyx.exists && nyx.isHittable) { app.swipeDown(velocity: .slow) }
+        Thread.sleep(forTimeInterval: 1.0)
+        guard let row = lowestVisibleMovementRow(), let slot0 = dockSlotFrame() else {
+            return XCTFail("No hay filas de movimientos a la vista o falta el sitio de la franja")
+        }
+        nyx.tap()
+        XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 8), "No se abrió la hoja de Nyx")
+        Thread.sleep(forTimeInterval: 1.0)
+        let rowOpen = movementRowFrame(row.index)
+        app.buttons["briefing-close"].tap()
+        XCTAssertTrue(nyx.waitForExistence(timeout: 8), "El botón no volvió al cerrar la hoja")
+        Thread.sleep(forTimeInterval: 1.0)
+        let rowClosed = movementRowFrame(row.index)
+        let slot1 = dockSlotFrame()
+        XCTAssertEqual(rowOpen.minY, row.frame.minY, accuracy: 1, "Con la hoja abierta, la lista de Inicio se movió")
+        XCTAssertEqual(rowClosed.minY, row.frame.minY, accuracy: 1, "Al cerrar la hoja, la lista de Inicio se movió")
+        XCTAssertEqual(slot1?.minY ?? -1, slot0.minY, accuracy: 1, "La franja cambió de sitio")
+    }
+
+    /// Ronda 2 (I-1 e I-3): al acabar el desbloqueo (fin del fundido) la franja ya estaba en su sitio: no aparece de
+    /// golpe ni empuja nada. Se mide su sitio desde que Inicio se ve hasta pasado el fundido, con Reducir movimiento.
+    func testLaFranjaYaEstaEnSuSitioAlAcabarElDesbloqueo() throws {
+        launch(["-MiBancoDemoLock", "-MiBancoReduceMotion"])
+        XCTAssertTrue(waitUntilTrue(20) { self.dockSlotFrame() != nil }, "El sitio de la franja no aparece tras desbloquear")
+        var ys: [CGFloat] = []
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if let f = dockSlotFrame() { ys.append(f.minY) }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 6), "El botón no apareció tras desbloquear")
+        XCTAssertFalse(ys.isEmpty, "No se midió el sitio de la franja")
+        XCTAssertLessThanOrEqual((ys.max() ?? 0) - (ys.min() ?? 0), 1, "La franja se movió al acabar el desbloqueo: \(ys)")
+    }
+
+    /// Ronda 2 (I-2): con el banco abierto encima de Inicio, el botón de Nyx no existe para VoiceOver (ni se toca).
+    func testConElBancoEncimaDeInicioNoHayBotonDeNyx() throws {
+        launch(["-MiBancoDemoCardElements"])
+        XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button en Inicio")
+        let carousel = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH %@", " de 4")).firstMatch
+        XCTAssertTrue(carousel.waitForExistence(timeout: 20), "Falta el carrusel")
+        carousel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 1.6)
+        XCTAssertTrue(app.staticTexts["Tus tarjetas"].waitForExistence(timeout: 10), "No se abrió el abanico")
+        let card = app.buttons["wallet-card-rev"]
+        XCTAssertTrue(waitUntilTrue(10) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+        card.tap()
+        let back = app.buttons["bank-over-home-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "El banco no se abrió encima de Inicio")
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertFalse(app.buttons["nyx-button"].exists, "Con el banco encima de Inicio, VoiceOver llega al botón de Nyx")
+        back.tap()
+        XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 10), "El botón no volvió al cerrar el banco")
+    }
+
+    /// Ronda 2 (m-2): con la barra de pestañas encogida, el negro de la franja llega hasta abajo del todo: entre la
+    /// franja y la barra no asoma ninguna fila. Ajustes con la letra más grande.
+    func testConLaBarraEncogidaLaFranjaLlegaHastaAbajo() throws {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button")
+        app.tabBars.buttons["Ajustes"].tap()
+        for _ in 0..<5 { app.swipeUp() }
+        Thread.sleep(forTimeInterval: 1.0)
+        let collapsed = !app.tabBars.buttons["Inicio"].exists
+            || ((app.tabBars.buttons["Ajustes"].value as? String) ?? "").contains("Collapsed")
+        let band = element("nyx-dock-band")
+        XCTAssertTrue(band.waitForExistence(timeout: 6), "Falta el negro de la franja en Ajustes")
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(band.frame.maxY, window.maxY - 1,
+                                    "El negro de la franja (\(band.frame)) no llega abajo del todo (\(window)); barra encogida: \(collapsed)")
+        let dock = element("nyx-dock")
+        if dock.exists {
+            XCTAssertLessThanOrEqual(band.frame.minY, dock.frame.minY + 1, "El negro no empieza arriba de la franja")
+        }
+        XCTAssertTrue(collapsed, "La barra no llegó a encogerse: la prueba no miró el caso")
     }
 }

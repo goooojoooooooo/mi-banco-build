@@ -84,16 +84,28 @@ final class NyxAccessibilityUITests: XCTestCase {
         var seen: [String: (id: String, text: String)] = [:]
         // Una sola foto del árbol por paso (`snapshot()`): leer elemento a elemento con `element(boundBy:)` vuelve a
         // resolver la consulta cada vez y pasaba del tope de 7 minutos.
+        var skippedSymbols: Set<String> = []
         func collect() {
-            guard let root = try? scroller().snapshot() else { return }
+            // Ronda 2: si la foto del árbol falla, la prueba falla (antes se tragaba el error y no miraba nada).
+            let root: any XCUIElementSnapshot
+            do {
+                root = try scroller().snapshot()
+            } catch {
+                XCTFail("No se pudo tomar la foto del árbol de la hoja de Nyx: \(error)")
+                return
+            }
             var stack: [any XCUIElementSnapshot] = [root]
             while let el = stack.popLast() {
                 stack.append(contentsOf: el.children)
                 let id = el.identifier
                 if debugProbeIDs.contains(id) || id.hasPrefix("assistant-chip") { continue }
-                // Los símbolos decorativos (ocultos para VoiceOver con `accessibilityHidden`) siguen en el árbol de
-                // XCUITest con su descripción automática; VoiceOver no los lee.
-                if el.elementType == .image && id.contains(".") { continue }
+                // Ronda 2: solo se salta un símbolo SF decorativo cuyo NOMBRE no lleva cifras («chevron.right»,
+                // «xmark»...): su descripción automática sigue en el árbol de XCUITest aunque VoiceOver no la lea.
+                // Uno con cifras en el nombre («1.circle», «speaker.wave.2») se mira como cualquier texto.
+                if el.elementType == .image, id.contains("."), !id.contains(where: \.isNumber) {
+                    skippedSymbols.insert(id)
+                    continue
+                }
                 for text in [el.label, (el.value as? String) ?? ""] where !text.isEmpty {
                     seen["\(id)|\(text)"] = (id, text)
                 }
@@ -105,6 +117,11 @@ final class NyxAccessibilityUITests: XCTestCase {
             scroller().swipeUp()
             collect()
         }
+        // Qué símbolos se saltaron y por qué (queda en el resultado de la prueba).
+        let note = XCTAttachment(string: "Símbolos SF decorativos sin cifras en el nombre, no leídos: "
+                                 + skippedSymbols.sorted().joined(separator: ", "))
+        note.lifetime = .keepAlways
+        add(note)
         return Array(seen.values)
     }
 

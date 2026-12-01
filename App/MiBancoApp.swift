@@ -43,8 +43,8 @@ extension RootView: Equatable {
             a.model === b.model && a.portfolio === b.portfolio && a.accountBook === b.accountBook
                 && a.briefing === b.briefing && a.speaker === b.speaker
                 && a.isLocked == b.isLocked && a.revealToken == b.revealToken && a.bannerID == b.bannerID
-                // Nyx fase 2: el botón de Nyx y el aviso pendiente esperan a que acabe el arranque (`isLaunching`).
-                && a.isLaunching == b.isLaunching
+                // Nyx fase 2, ronda 2 (I-1): el fin del arranque NO entra aquí (no vuelve a evaluar Inicio); va por
+                // `NyxState.shellSettled`, que solo lee la franja del botón.
         }
     }
 }
@@ -180,7 +180,7 @@ private struct AppShellView: View {
                 #endif
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,
-                         isLocked: shell.showsLock, isLaunching: shell.showsLaunch || shell.lockFading, revealToken: homeRevealToken,
+                         isLocked: shell.showsLock, revealToken: homeRevealToken,
                          // C6: el aviso dentro de la app lo decide `ShellState` (nunca con el bloqueo ni fuera de
                          // primer plano); se calcula con la fase de escena de este instante, como la tapa.
                          bannerID: coverScene == .active ? shell.shownBanner : nil,
@@ -420,6 +420,12 @@ private struct AppShellView: View {
                 withAnimation(Theme.Motion.unlock) {
                     shell.apply(.lockSettingChanged(lockApplies: setting.applies, relocksOnBackground: setting.relocks))
                 }
+            }
+            // Nyx fase 2, ronda 2 (I-1): como `hidesBrandSlot`, el fin del arranque y del fundido del bloqueo llega a Nyx
+            // por un observable que solo lee la franja; al llegar, sale el aviso de Nyx pendiente si lo hay.
+            .onChange(of: shell.showsLaunch || shell.lockFading, initial: true) { _, launching in
+                NyxState.shared.shellSettled = !launching
+                if !launching { NotificationCenter.default.post(name: .nyxDidDecide, object: nil) }
             }
             .onChange(of: shell.showsLock) { _, isLocked in
                 if isLocked {

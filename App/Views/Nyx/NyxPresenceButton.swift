@@ -11,9 +11,12 @@ struct NyxButtonHiddenPreferenceKey: PreferenceKey {
 
 extension EnvironmentValues {
     @Entry var nyxButtonHidden = false
-    /// Ronda 1 (segunda retomada): esta pestaña enseña ahora la franja con el botón de Nyx (lo decide `RootView`: solo la
-    /// pestaña que se ve, y nunca en guía, hojas, bloqueo o arranque).
+    /// Ronda 1 (segunda retomada) y ronda 2: esta pestaña enseña AHORA el botón de Nyx (lo decide `RootView`: solo la
+    /// pestaña que se ve, sin hoja, bloqueo, guía, velo ni banco encima). Solo cambia si se ve el círculo: la franja
+    /// guarda siempre su sitio (ronda 2, I-3), así que enseñarlo u ocultarlo nunca mueve la lista.
     @Entry var showsNyxDock = false
+    /// Ronda 2 (I-3): la raíz ya pinta su propio negro hasta abajo (Inicio: `TabBarFade`); la franja no pinta otro.
+    @Entry var nyxDockDrawsBackground = true
 }
 
 extension View {
@@ -24,15 +27,16 @@ extension View {
 
 private struct NyxDockInset: ViewModifier {
     @Environment(\.showsNyxDock) private var shows
+    @Environment(\.nyxDockDrawsBackground) private var drawsBackground
     @Environment(AppPreferences.self) private var preferences
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if shows {
-                NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode,
-                        onTap: { NyxState.shared.dockTapCount += 1 })
-                    .transition(.opacity)
-            }
+            // Ronda 2 (I-1): el fin del arranque o del fundido del bloqueo (`shellSettled`) solo lo lee la franja.
+            NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode,
+                    buttonVisible: shows && NyxState.shared.shellSettled,
+                    drawsBackground: drawsBackground,
+                    onTap: { NyxState.shared.dockTapCount += 1 })
         }
     }
 }
@@ -138,7 +142,15 @@ struct NyxPresenceButton: View {
 struct NyxDock: View {
     let newCount: Int
     let hidden: Bool
+    /// Ronda 2 (I-3): el círculo se ve y se toca; si no, la franja guarda su sitio (nada se mueve) y el círculo no
+    /// existe para VoiceOver.
+    let buttonVisible: Bool
+    /// Ronda 2 (m-2): el negro de la franja llega hasta abajo del todo (detrás de la barra de cristal, encogida o no):
+    /// entre la franja y la barra nunca asoma una fila.
+    let drawsBackground: Bool
     let onTap: () -> Void
+
+    @Environment(\.motion) private var motion
 
     /// Aire por encima y por debajo del círculo dentro de la franja.
     static let verticalPadding: CGFloat = 8
@@ -147,21 +159,56 @@ struct NyxDock: View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             NyxPresenceButton(newCount: newCount, hidden: hidden, onTap: onTap)
+                .opacity(buttonVisible ? 1 : 0)
+                .allowsHitTesting(buttonVisible)
+                .accessibilityHidden(!buttonVisible)
+                .animation(motion.fade, value: buttonVisible)
         }
         .padding(.trailing, 16)
         .padding(.vertical, Self.verticalPadding)
         .background(alignment: .top) {
-            VStack(spacing: 0) {
-                // Borde fundido: las filas se desvanecen al entrar en la franja.
-                LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.verticalPadding)
-                Theme.canvas
+            if drawsBackground {
+                VStack(spacing: 0) {
+                    // Borde fundido: las filas se desvanecen al entrar en la franja.
+                    LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.verticalPadding)
+                    Theme.canvas
+                }
+                // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
+                .contentShape(Rectangle())
+                .ignoresSafeArea(edges: .bottom)
+                .modifier(DockBandProbe())
             }
-            // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
         }
+        #if DEBUG
+        // Solo pruebas (ronda 2, I-3): el sitio de la franja, se vea o no el círculo, para medir que nunca se mueve.
+        .background {
+            if DemoMode.isActive {
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityIdentifier("nyx-dock-slot")
+            }
+        }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nyx-dock")
+    }
+}
+
+/// Solo DEBUG: el marco del negro de la franja, para que las pruebas vean hasta dónde llega (ronda 2, m-2). En Release
+/// no existe para VoiceOver.
+private struct DockBandProbe: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.isActive {
+            content
+                .accessibilityElement()
+                .accessibilityIdentifier("nyx-dock-band")
+        } else {
+            content.accessibilityHidden(true)
+        }
+        #else
+        content.accessibilityHidden(true)
+        #endif
     }
 }

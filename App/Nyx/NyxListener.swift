@@ -29,16 +29,55 @@ protocol NyxSpeechBackend: AnyObject {
 
 /// Ronda 1 (C-1): Nyx está pidiendo un permiso del sistema. Su aviso pone la escena en `.inactive`; mientras dura, esa
 /// `.inactive` no cierra la hoja de Nyx ni olvida la conversación. El bloqueo y el segundo plano siguen cerrándolo todo.
+/// Ronda 2 (R-1): la ventana no se cierra con la respuesta. El aviso de SpringBoard se desmonta DESPUÉS y puede dar una
+/// inactiva tardía (en el simulador de CI llega tras la respuesta y tras la vuelta a activa): durante `grace` segundos
+/// desde la respuesta, y desde cada `.active` que ve `RootView` mientras dura, una `.inactive` sigue siendo la del aviso.
+/// 1 s: el parpadeo del aviso llega en unas décimas; más largo solo alargaría el rato en que una inactiva de verdad
+/// (Centro de control) no para la escucha, y eso nunca afecta al bloqueo ni al segundo plano, que cierran siempre.
+/// Ronda 2 (m-D): una petición por arranque (`begin` da su ficha), no un booleano: un arranque viejo que termina no
+/// cierra la ventana de otro que sigue preguntando.
 @MainActor
 enum NyxPermissionPrompt {
-    private(set) static var isAsking = false
+    private static var asking: Set<Int> = []
+    private static var nextToken = 0
+    private static var graceUntil: Date?
+    static let grace: TimeInterval = 1.0
     #if DEBUG
     /// Para las pruebas: cuántas veces la escena pasó a inactiva mientras Nyx pedía un permiso.
     static var inactiveWhileAsking = 0
     #endif
 
-    static func begin() { isAsking = true }
-    static func end() { isAsking = false }
+    /// Hay una petición en marcha o una respuesta reciente.
+    static var isAsking: Bool {
+        !asking.isEmpty || (graceUntil.map { Date() < $0 } ?? false)
+    }
+
+    /// Empieza una petición; la ficha se devuelve a `end`.
+    static func begin() -> Int {
+        nextToken += 1
+        asking.insert(nextToken)
+        return nextToken
+    }
+
+    /// La petición `token` tiene respuesta: empieza la gracia (si la petición seguía viva).
+    static func end(_ token: Int) {
+        guard asking.remove(token) != nil else { return }
+        graceUntil = Date().addingTimeInterval(grace)
+    }
+
+    /// `RootView` cuenta cada fase de escena: una `.active` durante la gracia la alarga (activa estable), y el segundo
+    /// plano la corta en seco junto con toda petición en marcha.
+    static func sceneChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            asking.removeAll()
+            graceUntil = nil
+        case .active:
+            if let until = graceUntil, Date() < until { graceUntil = Date().addingTimeInterval(grace) }
+        default:
+            break
+        }
+    }
 
     /// true si esta fase de escena viene del aviso de permiso que pidió Nyx (solo `.inactive`, nunca `.background`).
     static func explains(_ phase: ScenePhase) -> Bool {
@@ -63,6 +102,8 @@ final class NyxListener {
     private(set) var transcript = ""
     /// El micrófono o el reconocimiento de voz están denegados: el botón lo enseña y la hoja explica cómo activarlos.
     private(set) var permissionDenied = false
+    /// Ronda 2 (m-E): tras «Permitir» la escucha no pudo empezar; la hoja pide volver a tocar el micrófono.
+    private(set) var needsRetry = false
 
     @ObservationIgnored private let backend: any NyxSpeechBackend
     @ObservationIgnored private var updateHandler: (@MainActor (String) -> Void)?
@@ -130,28 +171,29 @@ final class NyxListener {
         generation += 1
         let myGeneration = generation
         transcript = ""
+        needsRetry = false
         guard backend.isAvailable else { return }
 
         // 1. Los permisos, como un paso propio y antes de tocar el audio.
         if backend.microphonePermission == .undetermined || backend.speechPermission == .undetermined {
-            NyxPermissionPrompt.begin()
+            let token = NyxPermissionPrompt.begin()
             var allowed = backend.microphonePermission == .granted
             if backend.microphonePermission == .undetermined {
                 allowed = await backend.requestMicrophone()
                 // Durante el aviso la escena está inactiva (no se mira `canListen`), pero si se cerró la hoja, se
                 // bloqueó o la app se fue al segundo plano (`stop()` cambia la generación), no se pide nada más.
-                guard permissionStepStillWanted(myGeneration) else { return }
+                guard permissionStepStillWanted(myGeneration, token: token) else { return }
             }
             if allowed && backend.speechPermission != .granted {
                 if backend.speechPermission == .undetermined {
                     allowed = await backend.requestSpeech()
-                    guard permissionStepStillWanted(myGeneration) else { return }
+                    guard permissionStepStillWanted(myGeneration, token: token) else { return }
                 } else {
                     allowed = false
                 }
             }
             guard allowed else {
-                NyxPermissionPrompt.end()
+                NyxPermissionPrompt.end(token)
                 permissionDenied = true
                 announceDenied()
                 return
@@ -159,8 +201,14 @@ final class NyxListener {
             permissionDenied = false
             // El aviso del sistema se acaba de ir: la escena vuelve a activa un instante después. Hasta entonces, una
             // inactiva sigue siendo la del aviso (no cierra la hoja); el segundo plano sí lo cierra todo.
-            await waitUntilActive(canListen)
-            NyxPermissionPrompt.end()
+            let cameBack = await waitUntilActive(canListen)
+            NyxPermissionPrompt.end(token)
+            // Ronda 2 (m-E): aceptado, pero la escena no volvió a activa en 3 s: se dice, en vez de quedarse callado.
+            if !cameBack && myGeneration == generation {
+                needsRetry = true
+                AccessibilityNotification.Announcement(Self.retryExplanation).post()
+                return
+            }
         } else if backend.microphonePermission == .denied || backend.speechPermission == .denied {
             permissionDenied = true
             announceDenied()
@@ -197,9 +245,9 @@ final class NyxListener {
 
     /// Tras cada aviso de permiso: sigue solo si nadie llamó a `stop()` y la app no está en segundo plano. Si no, cierra el
     /// paso del permiso y deja el audio parado (nunca se activó: el motor solo arranca después).
-    private func permissionStepStillWanted(_ myGeneration: Int) -> Bool {
+    private func permissionStepStillWanted(_ myGeneration: Int, token: Int) -> Bool {
         guard myGeneration == generation, UIApplication.shared.applicationState != .background else {
-            NyxPermissionPrompt.end()
+            NyxPermissionPrompt.end(token)
             backend.stopRecognition()
             return false
         }
@@ -207,16 +255,20 @@ final class NyxListener {
     }
 
     /// Espera (como mucho 3 s) a que la app vuelva a estar activa tras el aviso del permiso y la hoja lo vea.
-    private func waitUntilActive(_ canListen: @MainActor () -> Bool) async {
+    private func waitUntilActive(_ canListen: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<30 {
-            if UIApplication.shared.applicationState == .active && canListen() { return }
+            if UIApplication.shared.applicationState == .active && canListen() { return true }
             try? await Task.sleep(for: .milliseconds(100))
         }
+        return UIApplication.shared.applicationState == .active && canListen()
     }
 
     private func announceDenied() {
         AccessibilityNotification.Announcement(Self.deniedExplanation).post()
     }
+
+    /// Ronda 2 (m-E): el permiso está, pero la escucha no llegó a empezar (la app no volvió a primer plano a tiempo).
+    static let retryExplanation = "Ya tengo permiso para oírte. Toca otra vez el micrófono para hablarme."
 
     /// Ronda 1 (I-1 de la revisión B): qué pasa y cómo arreglarlo, en palabras sencillas.
     static let deniedExplanation =

@@ -327,11 +327,22 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
         app.tabBars.buttons["Ajustes"].tap()
         // Unión con Nyx fase 2: Ajustes es más largo (sección «Nyx»): para quedarse «desplazado hasta abajo» hacen falta
-        // más barridos que los 5 de antes. Si aun así la barra de pestañas de iOS 26 sigue encogida (solo «Ajustes»), se
-        // despliega con barridos hacia abajo, como en `NyxPresenceUITests`.
+        // más barridos que los 5 de antes. Tras bajar, la barra de pestañas de iOS 26 se queda encogida (solo «Ajustes»):
+        // se despliega con un arrastre CORTO y lento hacia abajo (unas décimas de pantalla, sin inercia), nunca con
+        // barridos rápidos que pueden devolver la lista arriba.
         for _ in 0..<12 { app.swipeUp() }
         let home = app.tabBars.buttons["Inicio"]
-        for _ in 0..<4 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .fast) }
+        for _ in 0..<3 where !(home.exists && home.isHittable) {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53))
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        // Ronda 2 (I-4 de la re-revisión B): justo antes de cambiar de pestaña, Ajustes sigue desplazado (la fila de la
+        // remunerada, la primera sección, no está a la vista): si no, la prueba no miraría nada.
+        let savingsRow = app.buttons["settings-savings"]
+        XCTAssertFalse(savingsRow.exists && savingsRow.isHittable,
+                       "Ajustes ya no está desplazado antes de ir a Inicio: la prueba no comprobaría el enlace")
+        XCTAssertTrue(home.exists && home.isHittable, "La barra de pestañas sigue encogida tras el arrastre corto")
         home.tap()
         let link = any(app, "card-savings-confirm")
         XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")

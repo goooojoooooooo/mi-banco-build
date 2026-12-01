@@ -817,6 +817,16 @@ struct BriefingSheet: View {
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
             .id("assistant-input-anchor")
 
+            // Ronda 2 (m-E): con permiso, pero la escucha no llegó a empezar: se dice qué hacer.
+            if NyxListener.isAvailable && listener.needsRetry && !listener.isListening && !listener.permissionDenied {
+                Text(NyxListener.retryExplanation)
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("nyx-mic-retry")
+                    .padding(.horizontal, 6)
+            }
+
             // Ronda 1 (I-1 de la revisión B): sin permiso de micrófono o de voz, se dice qué pasa y cómo activarlo.
             if NyxListener.isAvailable && listener.permissionDenied {
                 VStack(alignment: .leading, spacing: 8) {

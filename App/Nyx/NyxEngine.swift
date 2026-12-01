@@ -21,6 +21,9 @@ final class NyxState {
     static let shared = NyxState()
     /// Ronda 1 (segunda retomada): toques del botón de Nyx de la franja (`NyxDock`); `RootView` abre la hoja.
     var dockTapCount = 0
+    /// Ronda 2 (I-1): ya acabó el arranque y el fundido del bloqueo. Lo escribe la carcasa (`AppShellView`) y solo lo leen
+    /// la franja del botón y el aviso pendiente: nunca pasa por `RootView` (su `==` no lo compara a propósito).
+    var shellSettled = false
 
     private(set) var memory: NyxMemory = NyxMemory()
     var newCount: Int { memory.newCount }

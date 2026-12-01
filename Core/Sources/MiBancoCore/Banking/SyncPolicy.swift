@@ -187,8 +187,6 @@ public enum SyncPolicy {
                 return .budgetUsed(nextAt: automatic[automatic.count - room].at.addingTimeInterval(24 * 3600))
             }
             if since < userPresentSpacing { return .fresh }
-            // Cierre (B-1): nunca es la cuarta de las 24 h; esa es del dueño («Actualizar ahora»).
-            if !leavesOwnerSlot(window) { return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now) }
             // Unión con Integración: la misma reserva de la mañana que la consulta por aviso (`noticeSkip`). Solo se hace si
             // deja el hueco de la primera apertura del día —la de hoy, si aún falta, y la de mañana— y sin gastar la que se
             // guarda para el dueño (como mucho 2 automáticas y 3 en total con ella). Si se salta, lo del día de la base se
@@ -198,6 +196,10 @@ public enum SyncPolicy {
                 return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
             }
             if let skip = morningReserveSkip(window, now: now, local: local, pendingToday: pendingToday) { return skip }
+            // Cierre (B-1): además de la reserva de la mañana, nunca es la cuarta de las 24 h; esa es del dueño.
+            if !leavesOwnerSlot(window) {
+                return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
+            }
         }
         return nil
     }
@@ -218,13 +220,16 @@ public enum SyncPolicy {
         if let last = window.last(where: { $0.kind == .notice }), now.timeIntervalSince(last.at) < noticeSpacing {
             return .fresh
         }
-        // Cierre (B-1): nunca es la cuarta de las 24 h; esa es del dueño («Actualizar ahora»).
-        if !leavesOwnerSlot(window) { return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now) }
         let pendingToday = !firstOpenDone(window, now: now, local: local)
         if pendingToday, !leavesFirstOpenRoom(window, adding: 1) {
             return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
         }
-        return morningReserveSkip(window, now: now, local: local, pendingToday: pendingToday)
+        if let skip = morningReserveSkip(window, now: now, local: local, pendingToday: pendingToday) { return skip }
+        // Cierre (B-1): además de la reserva de la mañana, nunca es la cuarta de las 24 h; esa es del dueño.
+        if !leavesOwnerSlot(window) {
+            return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
+        }
+        return nil
     }
 
     /// El hueco de la primera apertura de mañana: a las 05:00 siguientes cuenta lo que siga dentro de las 24 h, más esta

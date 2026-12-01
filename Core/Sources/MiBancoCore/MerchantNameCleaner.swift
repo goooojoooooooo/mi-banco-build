@@ -18,6 +18,23 @@ public func cleanMerchantName(_ raw: String) -> String {
 /// `"MP**DIA 18145 GETAFE"` -> (`[dia]`, `[dia, 18145, getafe]`). La segunda dice qué iba tras una cadena (ver
 /// `shopContextDomain(unpeeled:)`). Se calcula UNA vez por movimiento (`spendingCategory`).
 func cleanedMerchantTokens(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
+    let names = cleanedTokensMemo.value(for: raw) {
+        let tokens = cleanedMerchantTokensUncached($0)
+        return CleanedMerchantTokens(cleaned: tokens.cleaned, unpeeled: tokens.unpeeled)
+    }
+    return (names.cleaned, names.unpeeled)
+}
+
+private let cleanedTokensMemo = PureMemo<String, CleanedMerchantTokens>(limit: 8_192)
+
+/// Las dos listas de `cleanedMerchantTokens`, como valor `Sendable` para la memoria.
+struct CleanedMerchantTokens: Sendable {
+    let cleaned: [String]
+    let unpeeled: [String]
+}
+
+/// `cleanedMerchantTokens` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func cleanedMerchantTokensUncached(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
     let folded = foldKeepingSeparators(withoutLeadingShopNumber(raw))
     guard !folded.isEmpty else { return ([], []) }
 

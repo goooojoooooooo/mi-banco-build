@@ -125,6 +125,12 @@ private func makeKeywordRules(_ lists: [(SpendingCategory, [String])]) -> [Keywo
 /// La categoría de una línea de negocio de la cadena («CARREFOUR GASOLINERA» -> transporte); nil si no hay. `tokens`:
 /// el nombre limpio.
 private func chainLineCategory(tokens: [String]) -> SpendingCategory? {
+    chainLineMemo.value(for: tokens, compute: chainLineCategoryUncached)
+}
+
+private let chainLineMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+private func chainLineCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
     return chainLineRules.first { containsRun(tokens, $0.words) }?.category
 }
@@ -171,6 +177,13 @@ public func keywordCategory(for merchant: String) -> SpendingCategory? {
 
 /// Igual, con el nombre limpio ya calculado.
 func keywordCategory(tokens: [String]) -> SpendingCategory? {
+    keywordMemo.value(for: tokens, compute: keywordCategoryUncached)
+}
+
+private let keywordMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+/// `keywordCategory(tokens:)` sin memoria (prueba cada regla contra el nombre limpio).
+func keywordCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
     if let byWord = keywordRules.first(where: { keywordRuleApplies($0, to: tokens) })?.category { return byWord }
     for glued in gluedKeywordSuffixes
@@ -190,6 +203,12 @@ private let conceptWordsThatAreNames: Set<String> = ["luz"]
 
 /// La palabra clave de concepto o factura del comercio, para un pago a una persona; nil si no hay.
 func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
+    conceptKeywordMemo.value(for: merchant, compute: conceptKeywordCategoryUncached)
+}
+
+private let conceptKeywordMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+private func conceptKeywordCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = foldedWords(merchant)
     guard !tokens.isEmpty else { return nil }
     return keywordRules.first { rule in

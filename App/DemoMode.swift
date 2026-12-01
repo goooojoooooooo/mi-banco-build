@@ -201,7 +201,7 @@ enum DemoMode {
     /// Solo carga cartera en demo cuando se pide alguna pantalla de inversiones o el resumen movido: las capturas previas no cambian.
     static var includesPortfolio: Bool {
         forcesPortfolio || showsImportFeedback || scrollsToInvestments || asksPrices || opensPosition
-            || initialCard == .investments || briefingMode == .busy
+            || initialCard == .investments || briefingMode == .busy || usesBigLedger
     }
 
     /// Entradas del resumen de demo (`-MiBancoDemoBriefing busy|quiet`, con `-MiBancoDemoShortfall` opcional):
@@ -459,6 +459,8 @@ enum DemoMode {
         if onboardingStep != nil {
             return LedgerState()
         }
+        // Tirones: el libro grande, con el volumen de meses de uso real.
+        if usesBigLedger { return BigLedgerFixture.state(now: now) }
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
 

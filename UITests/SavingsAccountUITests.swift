@@ -56,6 +56,16 @@ final class SavingsAccountUITests: XCTestCase {
             tries += 1
         }
         XCTAssertTrue(row.exists && row.isHittable, "Falta la fila de la cuenta remunerada en Ajustes › Saldos")
+        // Unión con Nyx fase 2: la franja del botón de Nyx tapa el pie de la lista, así que puede hacer falta desplazar
+        // hasta la fila; al desplazar, la barra de pestañas de iOS 26 se encoge. Se despliega con un arrastre corto y
+        // lento hacia abajo, sin perder la fila de vista.
+        let home = app.tabBars.buttons["Inicio"]
+        for _ in 0..<3 where !(home.exists && home.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "Al desplegar la barra, la fila de la remunerada dejó de verse")
         return row
     }
 

@@ -182,7 +182,7 @@ struct NyxDock: View {
                 // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
                 .contentShape(Rectangle())
                 .ignoresSafeArea(edges: .bottom)
-                .accessibilityHidden(true)
+                .modifier(DockBandAccessibility())
             }
         }
         #if DEBUG
@@ -208,3 +208,20 @@ struct NyxDock: View {
     }
 }
 
+/// El negro de la franja no existe para VoiceOver. Solo en la demo (DEBUG) es un elemento sin texto, para que XCUITest
+/// vea que tapa lo de debajo y no dé por tocable una fila escondida detrás (ronda 2, m-2).
+private struct DockBandAccessibility: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.isActive {
+            content
+                .accessibilityElement()
+                .accessibilityIdentifier("nyx-dock-band")
+        } else {
+            content.accessibilityHidden(true)
+        }
+        #else
+        content.accessibilityHidden(true)
+        #endif
+    }
+}

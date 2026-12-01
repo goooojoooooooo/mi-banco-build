@@ -42,8 +42,12 @@ final class Plan3TapTests: XCTestCase {
     }
 
     /// Gasto abierto por argumento (determinista); el cambio de pestaña con un toque se prueba aparte.
-    private func openGasto() {
-        launch(["-MiBancoDemoScreen", "gasto"])
+    /// Cierre: el «hoy» de la demo para las pruebas que necesitan el mes en curso ya avanzado (comparación «a estas
+    /// alturas» con gasto del mes anterior hasta ese día; a primeros de mes no la hay).
+    static let midMonthDay = "2026-11-18"
+
+    private func openGasto(_ extra: [String] = []) {
+        launch(["-MiBancoDemoScreen", "gasto"] + extra)
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 20), "No se ve Gasto")
     }
 
@@ -176,7 +180,8 @@ final class Plan3TapTests: XCTestCase {
     }
 
     func testCategoryRowOpensCategory() throws {
-        openGasto()
+        // Cierre: un día fijo a mitad de mes (la batería 46664941806, un día 1, no traía la comparación).
+        openGasto(["-MiBancoDemoToday", Self.midMonthDay])
         let row = element("gasto.fila.comerFuera")
         XCTAssertTrue(row.waitForExistence(timeout: 5), "No hay fila de Comer fuera")
         scrollTo(row)

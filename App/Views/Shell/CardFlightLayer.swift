@@ -139,6 +139,9 @@ struct CardFlightLayer: View {
         route = first
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
+        #if DEBUG
+        PantallasProbe.shared.stall(at: "despegue")
+        #endif
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
         // DIBUJADO está a menos de 1 pt de la llegada (`FlightClock`); el plazo de 1,5 × la respuesta solo es un respaldo

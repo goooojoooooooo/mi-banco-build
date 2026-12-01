@@ -43,7 +43,8 @@ extension DemoMode {
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
     /// `-MiBancoDemoStallMs <ms>` y `-MiBancoDemoStallAt <punto>` (cierre, ronda 3): el hilo principal se para `ms` ms
     /// (como mucho 1000) una vez por vuelo en el punto pedido: «antesDePosar» (justo antes del fundido), «primerFundido»
-    /// (en el primer fotograma del fundido), «cabecera» (cuando la cabecera del banco apunta su rótulo por primera vez) o
+    /// (en el primer fotograma del fundido), «cabecera» (cuando la cabecera del banco apunta su rótulo por primera vez), «despegue» (justo
+    /// después de echar a volar la copia) o
     /// «cadaFotograma» (en cada fotograma de la copia, todo el vuelo y el fundido).
     /// Simula el fotograma perdido de un iPhone cargado.
     static var stallMilliseconds: Double? {
@@ -84,6 +85,10 @@ extension DemoMode {
     @ObservationIgnored var traceMaxDx: Double = 0
     @ObservationIgnored var traceMaxDy: Double = 0
     @ObservationIgnored var traceEntries: [String] = []
+    /// Cuándo (ms desde el fundido) se midió el mayor desfase, y dónde estaba cada rótulo al empezar y al acabar el fundido.
+    @ObservationIgnored var traceMaxAt = "-"
+    @ObservationIgnored var copyAtFadeStart: CGRect?
+    @ObservationIgnored var headerAtFadeStart: CGRect?
     /// Cierre, ronda 3: los puntos de parada de `-MiBancoDemoStallAt` que ya han parado en este vuelo.
     @ObservationIgnored var stalledAt: Set<String> = []
     /// Del último aterrizaje: el mayor desfase (pt) entre los dos rótulos en todo el fundido cruzado (con los dos a la
@@ -93,6 +98,10 @@ extension DemoMode {
     var crossFadeMaxDy = "-"
     var crossFadeMover = "-"
     var labelTrace = "-"
+    /// Cuánto se movió (pt, en y) cada rótulo entre el principio y el final del fundido, y cuándo fue el mayor desfase.
+    var crossFadeCopyDrift = "-"
+    var crossFadeHeaderDrift = "-"
+    var crossFadeMaxAt = "-"
     /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.
     @ObservationIgnored var screenFrame: CGRect?
     /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
@@ -126,6 +135,7 @@ extension DemoMode {
         traceMaxDx = 0
         traceMaxDy = 0
         traceEntries = []
+        traceMaxAt = "-"
         stalledAt = []
     }
 
@@ -157,6 +167,7 @@ extension DemoMode {
         traceCopy = frame
         appendTrace(String(format: "c%@:%.1f,%.1f,k%.3f", traceTime(), frame.minX, frame.minY, progress))
         if inCrossFade && fading {
+            if copyAtFadeStart == nil { copyAtFadeStart = frame }
             copyAtFadeKnown = true
             measureCrossFade()
         }
@@ -179,6 +190,7 @@ extension DemoMode {
         let d = hypot(dx, dy)
         if d > traceMax {
             traceMax = d
+            traceMaxAt = traceTime()
             traceMaxDx = dx
             traceMaxDy = dy
         }
@@ -188,6 +200,8 @@ extension DemoMode {
     func beginCrossFade() {
         fadeBegan = Date()
         inCrossFade = true
+        copyAtFadeStart = nil
+        headerAtFadeStart = traceHeader
         copyAtFadeKnown = false
         appendTrace("fundido")
     }
@@ -198,8 +212,16 @@ extension DemoMode {
         // Si la copia no cambió de sitio al empezar el fundido, el que se dibujó en él es el último apuntado.
         if !copyAtFadeKnown {
             copyAtFadeKnown = true
+            if copyAtFadeStart == nil { copyAtFadeStart = traceCopy }
             measureCrossFade()
         }
+        func drift(_ a: CGRect?, _ b: CGRect?) -> String {
+            guard let a, let b else { return "nil" }
+            return String(format: "%.1f", b.minY - a.minY)
+        }
+        crossFadeCopyDrift = drift(copyAtFadeStart, traceCopy)
+        crossFadeHeaderDrift = drift(headerAtFadeStart, traceHeader)
+        crossFadeMaxAt = traceMaxAt
         inCrossFade = false
         if traceMax >= 0 {
             crossFadeMaxOffset = String(format: "%.1f", traceMax)
@@ -285,7 +307,8 @@ extension DemoMode {
             "vueloBanco=\(landedBank)", "desfaseRotulo=\(labelOffset)", "saldoPequenoAlPosarse=\(smallBalanceAtLanding)",
             "asimetria=\(asymmetry)", "anchoTarjeta=\(cardWidth)", "esperaAlPosar=\(restBeforeFade)",
             "avisoAlto=\(alertHeight)", "desfaseMax=\(crossFadeMaxOffset)", "desfaseDx=\(crossFadeMaxDx)",
-            "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "trazaRotulos=\(labelTrace)",
+            "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "derivaCopia=\(crossFadeCopyDrift)",
+            "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)", "trazaRotulos=\(labelTrace)",
         ].joined(separator: ";")
     }
 }

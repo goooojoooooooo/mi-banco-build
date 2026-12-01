@@ -225,15 +225,15 @@ final class PantallasUITests: XCTestCase {
         XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
     }
 
-    /// Cierre, ronda 3: con el hilo principal parado 150 ms (un fotograma perdido de un iPhone cargado) justo antes de
+    /// Cierre, ronda 3: con el hilo principal parado 200 ms (unos fotogramas perdido de un iPhone cargado) justo antes de
     /// posarse, en el primer fotograma del fundido o mientras la cabecera del banco apunta su rótulo, los dos rótulos
     /// siguen sin separarse en ningún fotograma del fundido.
     func testLandingHasNoDoubleExposureWithAStallBeforeLanding() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "antesDePosar"])
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "antesDePosar"])
     }
 
     func testLandingHasNoDoubleExposureWithAStallAtTheFirstCrossFadeFrame() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "primerFundido"])
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "primerFundido"])
     }
 
     /// Cierre, ronda 3: carga sostenida, el hilo principal parado 30 ms en cada fotograma de la copia (unos 20 fps).
@@ -241,8 +241,17 @@ final class PantallasUITests: XCTestCase {
         assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "30", "-MiBancoDemoStallAt", "cadaFotograma"])
     }
 
+    func testLandingHasNoDoubleExposureWithAStallAtTakeOff() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "despegue"])
+    }
+
+    /// Cierre, ronda 3: carga sostenida más fuerte, 60 ms en cada fotograma de la copia (unos 12 fps).
+    func testLandingHasNoDoubleExposureUnderHeavySustainedLoad() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "60", "-MiBancoDemoStallAt", "cadaFotograma"])
+    }
+
     func testLandingHasNoDoubleExposureWithAStallWhileTheHeaderLaysOut() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "cabecera"])
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "cabecera"])
     }
 
     /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes

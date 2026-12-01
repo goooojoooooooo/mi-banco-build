@@ -273,17 +273,20 @@ private func cancelledYesRedoneAdd() -> Ledger {
 
     @Test func answeringATiedPairOnlyStoresTheAnsweredRow() {
         // Dos pendientes por confirmar y un apuntado que puede ser de cualquiera: responder al apuntado no le pone la
-        // respuesta a ningún pendiente; los pendientes se siguen preguntando.
+        // respuesta al pendiente que sigue, que se sigue preguntando. (Cierre: mientras los dos pendientes siguen, el
+        // apuntado espera escondido; se pregunta cuando se va uno.)
         var l = Ledger(state: LedgerState())
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
         reconcile(&l, [pending("p1"), pending("p2")], now: nov(10, 13))
         reconcile(&l, [pending("p1"), pending("p2"), booked("b1")], now: nov(10, 18))
-        #expect(asked(l, now: nov(10, 20)) == ["b1", "p1", "p2"])
+        #expect(asked(l, now: nov(10, 20)) == ["p1", "p2"])
+        reconcile(&l, [pending("p2"), booked("b1")], now: nov(10, 21))
+        #expect(asked(l, now: nov(10, 22)) == ["b1", "p2"])
         l.answerSavingsTransfer(id: id(l, "b1")!, alreadyIncluded: true)
         #expect(l.state.savings?.transferAnswers?.count == 1)
         #expect(l.state.savings?.transferAnswers?[id(l, "b1")!.uuidString] == .alreadyIncluded)
-        #expect(asked(l, now: nov(10, 20)) == ["p1", "p2"])
-        #expect(moved(l, now: nov(10, 20)) == 0)
+        #expect(asked(l, now: nov(10, 22)) == ["p2"])
+        #expect(moved(l, now: nov(10, 22)) == 0)
     }
 
     // MARK: Par único: como hasta ahora

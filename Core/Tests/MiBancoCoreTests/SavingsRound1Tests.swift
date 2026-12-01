@@ -56,8 +56,12 @@ private func savings(_ base: Date, _ movements: [Movement], refreshedAt: Date? =
     }
 
     @Test func afternoonBaselineSameDay() {
-        // Escenario B: base a las 14:00, traspaso a las 15:00; la fila (mediodía) llega a las 16:00. No se pierde.
-        #expect(savings(nov(10, 14), [bankDay(-5_000, 10, imported: nov(10, 16))], now: nov(10, 20)) == 5_000)
+        // Escenario B: base a las 14:00, traspaso a las 15:00; la fila (mediodía) llega a las 16:00, sin la consulta de
+        // después de guardar. No se pierde ni se suma sin preguntar (Remunerada 2): queda por confirmar.
+        var b = Ledger(state: LedgerState(movements: [bankDay(-5_000, 10, imported: nov(10, 16))]))
+        b.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 14))
+        #expect(b.savingsBalance(now: nov(10, 20))?.cents == 100_000)
+        #expect(b.savingsTransfersToConfirm(now: nov(10, 20)).count == 1)
         // Vista antes de la base (13:00): dentro de la base.
         #expect(savings(nov(10, 14), [bankDay(-5_000, 10, imported: nov(10, 13))], now: nov(10, 20)) == 0)
         // Con refresco tras guardar (14:02): lo que trae el refresco estaba dentro; lo de después suma.

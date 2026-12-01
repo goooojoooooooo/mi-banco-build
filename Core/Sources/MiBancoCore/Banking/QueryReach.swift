@@ -17,7 +17,8 @@ public func errorNeverLeftDevice(_ error: Error) -> Bool {
     }
 }
 
-/// ¿Llegó (o pudo llegar) la consulta al banco? `answered`: alguna petición recibió respuesta HTTP (la que sea).
+/// ¿Llegó (o pudo llegar) la consulta al banco? `answered`: alguna petición recibió respuesta HTTP (la que sea, aunque
+/// solo llegaran las cabeceras).
 /// `failure`: el error de red con que acabó (`nil` si no hubo).
 public func queryReachedBank(answered: Bool, failure: Error?) -> Bool {
     if answered { return true }
@@ -25,10 +26,26 @@ public func queryReachedBank(answered: Bool, failure: Error?) -> Bool {
     return !errorNeverLeftDevice(failure)
 }
 
+/// El banco respondió (llegaron las cabeceras HTTP) y el cuerpo falló después: la consulta llegó al banco aunque el
+/// fallo del cuerpo sea de los que «no salen del iPhone» (sin red a mitad de la descarga). El cliente lo trata como
+/// cualquier otro fallo de red (`BankingClientError.offline`).
+public struct ResponseBodyFailure: Error {
+    public let underlying: any Error
+}
+
+/// El error con que el transporte acaba cuando el cuerpo falla DESPUÉS de recibir las cabeceras. Una cancelación sigue
+/// siendo una cancelación.
+public func responseBodyFailure(_ error: Error) -> Error {
+    if error is CancellationError { return error }
+    if let urlError = error as? URLError, urlError.code == .cancelled { return error }
+    return ResponseBodyFailure(underlying: error)
+}
+
 /// Transporte que envuelve al de verdad y apunta si la consulta pudo llegar al banco. Uno por consulta.
 public actor ReachRecorder: HTTPTransport {
     private let inner: any HTTPTransport
-    private var answered = false
+    /// Alguna petición recibió respuesta (al menos las cabeceras).
+    public private(set) var answered = false
     private var uncertainFailure = false
 
     public init(_ inner: any HTTPTransport) {
@@ -40,6 +57,14 @@ public actor ReachRecorder: HTTPTransport {
             let response = try await inner.send(request)
             answered = true
             return response
+        } catch let failure as ResponseBodyFailure {
+            // Llegaron las cabeceras: el banco respondió.
+            answered = true
+            throw failure
+        } catch let tooLarge as URLError where tooLarge.code == .dataLengthExceedsMaximum {
+            // El tope de tamaño salta con las cabeceras (Content-Length) o a mitad del cuerpo: también respondió.
+            answered = true
+            throw tooLarge
         } catch {
             if queryReachedBank(answered: false, failure: error) { uncertainFailure = true }
             throw error

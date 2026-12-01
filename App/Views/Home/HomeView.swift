@@ -189,6 +189,8 @@ struct HomeView: View {
         }
         // Una fila nueva: las demás le hacen sitio con el muelle de fila (con Reducir movimiento, sin animación).
         .animation(kit.reduce ? nil : kit.animation(.row), value: firstRowID)
+        // Remunerada 2: aparece o se va «N traspasos por confirmar» en «Todo»: tarjetas y lista se recolocan con el mismo muelle.
+        .animation(kit.reduce ? nil : kit.animation(.row), value: snapshot.savingsToConfirm.isEmpty)
         // Abrir o cerrar la búsqueda cambia las piezas en el acto (ningún muelle mueve la maquetación) y lo nuevo se
         // funde (`SearchSwapFade`).
         .transaction(value: searching) { $0.animation = nil }

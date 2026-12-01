@@ -1072,8 +1072,12 @@ final class MotionShellTests: XCTestCase {
         launch(["-MiBancoDemoLock", "-MiBancoDemoLockSeconds", "20"])
         let unlock = app.buttons["Desbloquear"]
         XCTAssertTrue(unlock.waitForExistence(timeout: 15), "Falta la pantalla de bloqueo")
-        XCTAssertFalse(tab.intersects(unlock.frame), "La pestaña cae sobre «Desbloquear»: \(tab) \(unlock.frame)")
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: tab.midX, dy: tab.midY)).tap()
+        // «Desbloquear» llega hasta la mitad de arriba de la pestaña (run 46727836729): se toca en su mitad de abajo, a
+        // 8 pt por debajo del botón, para no tocar «Desbloquear».
+        let point = CGPoint(x: tab.midX, y: min(max(tab.midY, unlock.frame.maxY + 8), tab.maxY - 4))
+        XCTAssertFalse(unlock.frame.contains(point), "No queda sitio de la pestaña fuera de «Desbloquear»: \(tab) \(unlock.frame)")
+        XCTAssertTrue(tab.contains(point), "No queda sitio de la pestaña fuera de «Desbloquear»: \(tab) \(unlock.frame)")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertTrue(unlock.exists, "El bloqueo se quitó antes del toque: la prueba no dice nada (\(probe()))")
         XCTAssertEqual(probe()["pestana"], "home", "Con el bloqueo delante, la pestaña de la app cambió: \(probe())")

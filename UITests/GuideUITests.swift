@@ -381,6 +381,70 @@ final class GuideUITests: XCTestCase {
         }
     }
 
+    /// Desliza hacia arriba hasta que el elemento se pueda tocar (como mucho 8 veces).
+    private func scrollTo(_ element: XCUIElement) {
+        for _ in 0..<8 where !(element.exists && element.isHittable) {
+            app.swipeUp()
+        }
+    }
+
+    /// «Últimos avisos»: una línea por banco y otra «Sin identificar», con lo que hizo Onyx y sin importes.
+    func testNoticeLogShowsEachBank() throws {
+        app.terminate()
+        app.launchArguments = base + ["-MiBancoDemoNoticeLog"]
+        app.launch()
+        openList()
+        let ids = ["rev", "ima", "tr", "none"]
+        let last = app.descendants(matching: .any).matching(identifier: "notice-log-none").firstMatch
+        scrollTo(last)
+        for id in ids {
+            let row = app.descendants(matching: .any).matching(identifier: "notice-log-\(id)").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Falta la línea de «Últimos avisos»: \(id)")
+        }
+        let rev = app.descendants(matching: .any).matching(identifier: "notice-log-rev").firstMatch
+        XCTAssertTrue(rev.label.contains("Revolut") && rev.label.contains("apuntado"), "Revolut: \(rev.label)")
+        XCTAssertTrue(last.label.contains("Sin identificar") && last.label.contains("sin identificar"), "Sin identificar: \(last.label)")
+        let ima = app.descendants(matching: .any).matching(identifier: "notice-log-ima").firstMatch
+        XCTAssertTrue(ima.label.contains("Aún no ha llegado ningún aviso"), "imagin: \(ima.label)")
+        // Sin cifras: ni importes ni saldos en ninguna línea (la hora sí lleva dígitos, así que se mira el «€»).
+        for id in ids {
+            let row = app.descendants(matching: .any).matching(identifier: "notice-log-\(id)").firstMatch
+            XCTAssertFalse(row.label.contains("€"), "\(id): \(row.label)")
+        }
+    }
+
+    /// «Probar aviso» dos veces seguidas deja UN solo aviso de prueba (el segundo sustituye al primero y la Live
+    /// Activity no lanza su propia alerta).
+    func testTestNoticeIsPostedOnce() throws {
+        app.terminate()
+        app.launchArguments = base + ["-MiBancoDemoTestNoticeProbe"]
+        app.launch()
+        openList()
+        let button = app.buttons["Probar aviso"]
+        scrollTo(button)
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "Falta «Probar aviso»")
+        let probe = app.descendants(matching: .any).matching(identifier: "test-notice-probe").firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "Falta la sonda del aviso de prueba")
+
+        button.tap()
+        // Si sale el permiso de notificaciones, el monitor lo acepta con la siguiente interacción.
+        app.navigationBars.firstMatch.tap()
+        let sent = app.staticTexts["Aviso de prueba enviado. Mantenlo pulsado para verlo en grande."]
+        let denied = app.staticTexts["Activa las notificaciones de Onyx en Ajustes del iPhone."]
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in sent.exists || denied.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [reached], timeout: 15), .completed, "«Probar aviso» no respondió")
+        if denied.exists { throw XCTSkip("Sin permiso de notificaciones en este simulador") }
+
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: button)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed)
+        button.tap()
+        let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: probe)
+        XCTAssertEqual(XCTWaiter().wait(for: [one], timeout: 10), .completed, "Sonda: \(String(describing: probe.value))")
+        // Y sigue en uno pasado un rato (no llega un segundo aviso tarde).
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "espera")], timeout: 3)
+        XCTAssertEqual(probe.value as? String, "1", "Se publicó más de un aviso de prueba")
+    }
+
     func testLastStepIsDone() throws {
         openRevolutGuide()
         let next = app.buttons["guide-next"]

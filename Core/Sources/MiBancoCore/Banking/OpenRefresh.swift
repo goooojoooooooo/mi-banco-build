@@ -93,10 +93,16 @@ private func noteClock(_ date: Date, calendar: Calendar) -> String {
     return (h < 10 ? "0" : "") + "\(h):" + (m < 10 ? "0" : "") + "\(m)"
 }
 
-/// «a partir de las 13:00» o «a partir de mañana a las 07:00».
+private let spanishWeekdays = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
+
+/// «a partir de las 13:00», «a partir de mañana a las 07:00» o, si cae más lejos en el calendario del iPhone, «a partir
+/// del lunes a las 00:20».
 private func fromWhen(_ date: Date, now: Date, calendar: Calendar) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
     let clock = noteClock(date, calendar: calendar)
-    // La próxima consulta nunca está a más de 24 h (todo caduca a las 24 h), así que como mucho es «mañana».
-    return days <= 0 ? "a partir de las \(clock)" : "a partir de mañana a las \(clock)"
+    if days <= 0 { return "a partir de las \(clock)" }
+    if days == 1 { return "a partir de mañana a las \(clock)" }
+    // Todo caduca a las 24 h, pero la noche del cambio de hora de primavera 24 h pueden caer pasado mañana.
+    let weekday = calendar.component(.weekday, from: date)
+    return "a partir del \(spanishWeekdays[(weekday - 1) % 7]) a las \(clock)"
 }

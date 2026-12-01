@@ -56,7 +56,9 @@ private let keywordRules: [KeywordRule] = {
                          // Tiendas de comida del barrio (la pastelería y la confitería, como la panadería: se compra para casa).
                          "ultramarinos", "verduleria", "charcuteria", "pescaderia", "horno", "colmado", "tienda de barrio",
                          "minimarket", "mini market", "minimercado", "hipermercado", "polleria", "pasteleria", "confiteria",
-                         "frutas"]),
+                         "frutas",
+                         // «MARKET LAVENIDA», «SUPERMARKET LOS ANGELES»: palabra entera, como «mercado» («Marketing» no).
+                         "market", "supermarket"]),
         (.comerFuera, ["bar", "restaurante", "cafe", "cafeteria", "pizzeria", "burger", "kebab", "taberna", "cerveceria",
                        "just eat", "uber eats", "deliveroo",
                        // Hostelería de barrio (la heladería, la churrería y la chocolatería: se toma allí).
@@ -81,6 +83,8 @@ private let keywordRules: [KeywordRule] = {
                     "todo a cien", "ferreteria", "papeleria", "libreria", "estanco", "tabacos", "drogueria", "perfumeria",
                     "zapateria", "calzados", "merceria", "jugueteria", "floristeria", "electronica", "moda", "modas",
                     "boutique", "joyeria", "relojeria", "regalos",
+                    // Tiendas de cartas coleccionables («MAGIC TCG»; pegado al nombre, ver `gluedKeywordSuffixes`).
+                    "tcg",
                     // Tiendas físicas de Apple: sin entrada propia en el directorio (no hay dominio propio que dar).
                     "apple store", "apple retail"]),
     ]
@@ -100,6 +104,8 @@ private let chainLineLists: [(SpendingCategory, [String])] = [
                    "estacion de servicio alcampo", "estacion servicio alcampo", "alcampo combustible"]),
     // «Repsol Comercializadora de Electricidad y Gas»: la luz y el gas de casa, no la gasolinera («REPSOL ESTACION …»).
     (.casa, ["repsol luz", "repsol electricidad", "repsol gas", "repsol comercializadora"]),
+    // «WL *STEAM PURCHASE»: una compra en la tienda de Steam (un juego), no una suscripción.
+    (.compras, ["steam purchase"]),
 ]
 
 private let chainLineRules: [KeywordRule] = makeKeywordRules(chainLineLists)
@@ -116,9 +122,15 @@ private func makeKeywordRules(_ lists: [(SpendingCategory, [String])]) -> [Keywo
     }.map(\.element)
 }
 
-/// La categoría de una línea de negocio de la cadena («CARREFOUR GASOLINERA» -> transporte); nil si no hay.
-private func chainLineCategory(for merchant: String) -> SpendingCategory? {
-    let tokens = cleanMerchantName(merchant).split(separator: " ").map(String.init)
+/// La categoría de una línea de negocio de la cadena («CARREFOUR GASOLINERA» -> transporte); nil si no hay. `tokens`:
+/// el nombre limpio.
+private func chainLineCategory(tokens: [String]) -> SpendingCategory? {
+    chainLineMemo.value(for: tokens, compute: chainLineCategoryUncached)
+}
+
+private let chainLineMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+private func chainLineCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
     return chainLineRules.first { containsRun(tokens, $0.words) }?.category
 }
@@ -131,11 +143,54 @@ private func containsRun(_ tokens: [String], _ words: [String]) -> Bool {
     return false
 }
 
+/// Finales de palabra que bastan aunque vayan pegados al nombre de la tienda («SUMUP *BOBAKTCG»): «tcg» (juego de cartas
+/// coleccionables). Ninguna palabra española o inglesa acaba así.
+private let gluedKeywordSuffixes: [(suffix: String, category: SpendingCategory)] = [("tcg", .compras)]
+
+/// Palabras de Supermercado que solo valen sin nada de comer fuera en el nombre: «Market Lavenida», «Asia Market»,
+/// «Bio Supermarket» sí; «Time Out Market», «Black Market Pub», «Market Bar» no.
+private let eatingOutSensitiveWords: Set<String> = ["market", "supermarket"]
+
+/// Palabras de comer fuera que no son palabra clave por sí solas («pub»: ver `keywordRules`) pero quitan el «market».
+private let eatingOutHints: Set<String> = ["pub", "food", "foods", "street", "gastro"]
+
+/// Mercados que no son de comida para casa: «Black Market», «Night Market», «Flea Market», «Christmas Market».
+private let nonGroceryMarketWords: Set<String> = ["black", "night", "flea", "christmas", "navidad"]
+
+/// Lo mismo, de varias palabras: «Time Out Market» es un mercado de restaurantes.
+private let eatingOutHintRuns: [[String]] = [["time", "out"]]
+
+private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category == .comerFuera }
+
+private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
+    guard containsRun(tokens, rule.words) else { return false }
+    guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
+    return !tokens.contains(where: { eatingOutHints.contains($0) || nonGroceryMarketWords.contains($0) })
+        && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
+        && !eatingOutRules.contains(where: { containsRun(tokens, $0.words) })
+}
+
 /// Categoría por palabras enteras del nombre limpio del comercio ("Bar Manolo" -> comer fuera); nil si ninguna casa.
 public func keywordCategory(for merchant: String) -> SpendingCategory? {
-    let tokens = cleanMerchantName(merchant).split(separator: " ").map(String.init)
+    keywordCategory(tokens: cleanedMerchantTokens(merchant).cleaned)
+}
+
+/// Igual, con el nombre limpio ya calculado.
+func keywordCategory(tokens: [String]) -> SpendingCategory? {
+    keywordMemo.value(for: tokens, compute: keywordCategoryUncached)
+}
+
+private let keywordMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+/// `keywordCategory(tokens:)` sin memoria (prueba cada regla contra el nombre limpio).
+func keywordCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
-    return keywordRules.first { containsRun(tokens, $0.words) }?.category
+    if let byWord = keywordRules.first(where: { keywordRuleApplies($0, to: tokens) })?.category { return byWord }
+    for glued in gluedKeywordSuffixes
+    where tokens.contains(where: { $0.count > glued.suffix.count && $0.hasSuffix(glued.suffix) }) {
+        return glued.category
+    }
+    return nil
 }
 
 /// Las categorías de CONCEPTOS y facturas: en un pago a una persona, su palabra manda («TRANSFERENCIA ALQUILER» es la
@@ -148,6 +203,12 @@ private let conceptWordsThatAreNames: Set<String> = ["luz"]
 
 /// La palabra clave de concepto o factura del comercio, para un pago a una persona; nil si no hay.
 func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
+    conceptKeywordMemo.value(for: merchant, compute: conceptKeywordCategoryUncached)
+}
+
+private let conceptKeywordMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+private func conceptKeywordCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = foldedWords(merchant)
     guard !tokens.isEmpty else { return nil }
     return keywordRules.first { rule in
@@ -158,7 +219,8 @@ func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
 }
 
 /// Categoría de un pago; nil para los ingresos. Orden: la del movimiento, la recordada del comercio, las suscripciones
-/// reconocidas (entrada de suscripción del directorio, o cobro recurrente salvo que case una cadena del directorio que no es suscripción), el MCC (ISO 18245), el resto del directorio (sobre el nombre limpio) y, después:
+/// reconocidas (entrada de suscripción del directorio, o cobro recurrente salvo que case una cadena del directorio que no es suscripción), el MCC (ISO 18245), el resto del directorio (sobre el nombre limpio; también una
+/// cadena de alias corto seguida SOLO de lo de una tienda, con número de tienda o centro comercial) y, después:
 /// - en un pago a una persona (solo con prueba, ver `isPersonPayment`): la palabra de concepto o factura si la hay
 ///   («TRANSFERENCIA ALQUILER» -> casa) y si no, Personas. Las palabras de un local no cuentan: «Bizum a Juan Horno»
 ///   es un amigo, no una panadería;
@@ -176,22 +238,44 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
     // detectada. La clave recurrente nunca gana a una cadena conocida que no es suscripción (Movistar, Iberdrola,
     // Basic-Fit): esa entrada del directorio se impone.
     var directoryHit: SpendingCategory?
+    // El nombre se limpia UNA vez por llamada (directorio, línea de negocio, cadena tras número de tienda y palabras).
+    let names = key.isEmpty ? (cleaned: [String](), unpeeled: [String]()) : cleanedMerchantTokens(merchant)
+    // La señal de persona, una sola vez y solo si hace falta.
+    var personCache: Bool?
+    func personPayment() -> Bool {
+        if let personCache { return personCache }
+        let value = isPersonPayment(movement)
+        personCache = value
+        return value
+    }
     if !key.isEmpty {
-        if let domain = merchantDomain(for: merchant, isShop: movement.isShop) {
+        var found = merchantDomain(for: merchant, cleaned: names.cleaned, unpeeled: names.unpeeled, isShop: movement.isShop,
+                                   hasMCC: cleanMCC(movement.merchantCategoryCode) != nil)
+        if found == nil { found = shopContextDomain(of: movement, unpeeled: names.unpeeled, personPayment: personPayment) }
+        if let domain = found {
             // La línea de negocio de la cadena (su gasolinera, su luz) manda sobre la categoría de la cadena.
-            directoryHit = chainLineCategory(for: merchant) ?? directoryCategory(forDomain: domain)
+            directoryHit = chainLineCategory(tokens: names.cleaned) ?? directoryCategory(forDomain: domain)
             if directoryHit == .suscripciones { return .suscripciones }
         }
         if subscriptionKeys.contains(key) { return directoryHit ?? .suscripciones }
     }
     if let fromMCC = mccCategory(movement.merchantCategoryCode) { return fromMCC }
     if let directoryHit { return directoryHit }
-    if isPersonPayment(movement) {
+    if personPayment() {
         if !key.isEmpty, let concept = conceptKeywordCategory(for: merchant) { return concept }
         return .personas
     }
-    if !key.isEmpty, let byWord = keywordCategory(for: merchant) { return byWord }
+    if !key.isEmpty, let byWord = keywordCategory(tokens: names.cleaned) { return byWord }
     return .sinCategoria
+}
+
+/// La cadena de alias corto de un movimiento sin MCC y sin señal de persona, si el texto es la cadena con lo de una
+/// tienda detrás («GAME 135 MADRID PLENILUNIO», «MP**DIA 18145»): ver `shopContextDomain(unpeeled:)`. Las filas del
+/// banco guardan `isShop` del día en que llegaron, así que una fila antigua puede tenerlo falso; con `isShop` verdadero
+/// cubre lo que el directorio no casa por llevar detrás «la» de «La Vaguada». La señal de persona se mira primero.
+private func shopContextDomain(of movement: Movement, unpeeled: [String], personPayment: () -> Bool) -> String? {
+    guard cleanMCC(movement.merchantCategoryCode) == nil, !personPayment() else { return nil }
+    return shopContextDomain(unpeeled: unpeeled, raw: movement.merchant ?? "")
 }
 
 /// Palabras de un pago A UNA PERSONA: Bizum, transferencia (y la abreviatura «transf» de los extractos), «enviado/a».

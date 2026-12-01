@@ -261,10 +261,15 @@ private struct MockActionCard: View {
     }
 }
 
-/// Tarjeta de la acción rápida «Pasar aviso a Onyx» con su único campo «Notificación».
+/// Tarjeta de la acción rápida «Pasar aviso a Onyx»: el campo «Notificación» (con la ficha «Entrada de atajo») y
+/// «Banco» («Detectar» hasta que se elige uno).
 private struct MockQuickActionCard: View {
     var filled = false
     var tray: String?
+    /// El banco elegido en «Banco»; nil = «Detectar».
+    var bank: String?
+    /// Resalta «Banco» (el paso de elegirlo).
+    var highlightBank = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -274,23 +279,8 @@ private struct MockQuickActionCard: View {
                     .font(Mock.text).foregroundStyle(Theme.label).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 6) {
-                Text(GuideNames.notificationField).font(Mock.text).foregroundStyle(Theme.label2)
-                Spacer(minLength: 0)
-                if filled {
-                    Text(GuideNames.notificationVariable)
-                        .font(Mock.small).foregroundStyle(Theme.label)
-                        .padding(.horizontal, 6).frame(height: 18)
-                        .background(Mock.bar, in: Capsule())
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                } else {
-                    Capsule().fill(Mock.bar).frame(width: 44, height: 6)
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(Mock.screen, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .pulse(!filled && tray == nil, radius: 9)
+            field(GuideNames.notificationField, value: filled ? GuideNames.shortcutInput : nil,
+                  pulses: !filled && tray == nil)
 
             if let tray {
                 HStack(spacing: 6) {
@@ -306,9 +296,31 @@ private struct MockQuickActionCard: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
             }
+
+            field(GuideNames.bankField, value: bank ?? GuideNames.detectBank, pulses: highlightBank)
         }
         .padding(8)
         .background(Mock.row, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func field(_ name: String, value: String?, pulses: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(name).font(Mock.text).foregroundStyle(Theme.label2)
+            Spacer(minLength: 0)
+            if let value {
+                Text(value)
+                    .font(Mock.small).foregroundStyle(Theme.label)
+                    .padding(.horizontal, 6).frame(height: 18)
+                    .background(Mock.bar, in: Capsule())
+                    .lineLimit(1).minimumScaleFactor(0.6)
+            } else {
+                Capsule().fill(Mock.bar).frame(width: 44, height: 6)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(Mock.screen, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .pulse(pulses, radius: 9)
     }
 }
 
@@ -612,10 +624,13 @@ struct GuideIllustrationView: View {
         case .quickDone:
             VStack(spacing: 8) {
                 MockNavBar(title: GuideNames.newAutomation, trailing: GuideNames.ok, trailingHighlighted: true)
-                MockQuickActionCard(filled: true)
+                MockQuickActionCard(filled: true, bank: track.bankName, highlightBank: true)
+                // La lista que se abre al tocar «Detectar»: el banco de esta guía, resaltado.
                 VStack(spacing: 5) {
-                    MockRow(text: BankID.rev.displayName, symbol: "bell.badge", checked: true)
-                    MockRow(text: BankID.tr.displayName, symbol: "bell.badge", checked: true)
+                    ForEach(BankID.allCases, id: \.self) { bank in
+                        MockRow(text: bank.displayName, symbol: "building.columns", checked: bank == track.bank,
+                                highlighted: bank == track.bank)
+                    }
                 }
                 Spacer(minLength: 0)
             }

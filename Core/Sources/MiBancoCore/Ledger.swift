@@ -278,13 +278,17 @@ public struct LedgerState: Codable, Equatable, Sendable {
     /// La cuenta remunerada de Revolut que puso el dueño (Plan 12); nil = no hay y no se escribe: los libros de antes se
     /// leen y se vuelven a guardar igual.
     public var savings: SavingsAccount?
+    /// Lo último que llegó por «Pasar aviso a Onyx», por banco (`quickNoticeLogKey`): solo la hora y qué se hizo, sin
+    /// cifras ni texto. nil = nunca ha llegado nada y no se escribe (los libros de antes se leen igual).
+    public var quickNoticeLog: [String: QuickNoticeSighting]?
 
     public init(balances: [BankID: ManualBalance] = [:], movements: [Movement] = [], unread: [UnreadNotice] = [],
                 alertSettings: AlertSettings = AlertSettings(), mutedMerchants: Set<String> = [],
                 categoryOverrides: [String: SpendingCategory] = [:], budgets: Budgets = Budgets(),
                 dismissedSubscriptions: Set<String> = [],
                 links: [BankID: BankLinkInfo] = [:], statementCoverage: [BankID: [DateInterval]] = [:],
-                guideSightings: [String: GuideSighting] = [:], savings: SavingsAccount? = nil) {
+                guideSightings: [String: GuideSighting] = [:], savings: SavingsAccount? = nil,
+                quickNoticeLog: [String: QuickNoticeSighting]? = nil) {
         self.balances = balances
         self.movements = movements
         self.unread = unread
@@ -297,10 +301,11 @@ public struct LedgerState: Codable, Equatable, Sendable {
         self.statementCoverage = statementCoverage
         self.guideSightings = guideSightings
         self.savings = savings
+        self.quickNoticeLog = quickNoticeLog
     }
 
     private enum CodingKeys: String, CodingKey { case balances, movements, unread, alertSettings, mutedMerchants, categoryOverrides, budgets, dismissedSubscriptions
-        case links, statementCoverage, guideSightings, savings
+        case links, statementCoverage, guideSightings, savings, quickNoticeLog
     }
 
     /// Los libros guardados antes de los avisos no traen ajustes ni silenciados: valores por defecto.
@@ -319,6 +324,8 @@ public struct LedgerState: Codable, Equatable, Sendable {
         // Tolerante: un registro ausente o estropeado no impide abrir el libro.
         guideSightings = (try? c.decodeIfPresent([String: GuideSighting].self, forKey: .guideSightings)) ?? [:]
         savings = try c.decodeIfPresent(SavingsAccount.self, forKey: .savings)
+        // Tolerante, como el registro de las guías: estropeado o ausente = nada que enseñar.
+        quickNoticeLog = (try? c.decodeIfPresent([String: QuickNoticeSighting].self, forKey: .quickNoticeLog)) ?? nil
     }
 }
 
@@ -336,6 +343,9 @@ public enum IngestOutcome: Equatable, Sendable {
     case duplicate
     case ignored
     case unread
+    /// Un aviso de dinero de `bank` sin importe: se guardó sin leer (saldo sin tocar). Es el punto de enganche para pedir
+    /// a ese banco sus datos al día (`IngestRunner.movementWithoutAmount(bank:)`).
+    case unreadWithoutAmount(bank: BankID)
 }
 
 /// Calendario de los días en la lógica de `ingest` (que no recibe calendario): gregoriano, Madrid.
@@ -434,6 +444,7 @@ public struct Ledger: Sendable {
 
     public mutating func deleteMovement(id: UUID) {
         state.movements.removeAll { $0.id == id }
+        forgetSavingsAnswer(for: id)
     }
 
     public mutating func setNote(_ note: String?, for id: UUID) {
@@ -445,6 +456,7 @@ public struct Ledger: Sendable {
     public mutating func setFlaggedNotMine(_ flagged: Bool, for id: UUID) {
         guard let i = state.movements.firstIndex(where: { $0.id == id }) else { return }
         state.movements[i].flaggedNotMine = flagged
+        if flagged { forgetSavingsAnswer(for: id) }
     }
 
     /// Pone (o quita, con nil) la categoría de un movimiento. Con `applyToMerchant` se recuerda para todo el
@@ -529,6 +541,8 @@ public struct Ledger: Sendable {
                 restored.guideSightings[key] = local
             }
         }
+        // El registro de «Pasar aviso a Onyx» es de este iPhone (dice si SU automatización funciona): no sale de una copia.
+        restored.quickNoticeLog = state.quickNoticeLog
         state = restored
     }
 
@@ -568,6 +582,11 @@ public struct Ledger: Sendable {
             switch parseNotification(bank: b, title: title, subtitle: subtitle, body: body) {
             case .ignore:
                 return .ignored
+            case .noAmount:
+                // Un movimiento sin importe nunca se tira: queda sin leer de ese banco, sin tocar el saldo.
+                let text = [title, subtitle, body].compactMap { $0 }.joined(separator: "\n")
+                let stored = storeUnread(bank: b, text: text, now: now)
+                return stored == .unread ? .unreadWithoutAmount(bank: b) : stored
             case .unreadable:
                 return storeUnread(bank: b, text: [title, subtitle, body].compactMap { $0 }.joined(separator: "\n"), now: now)
             case .movement(let m):
@@ -819,8 +838,32 @@ public struct Ledger: Sendable {
     /// banco si lo hay, sin mayúsculas ni tildes) si los dos lo traen y (4) no es ya el gemelo de otro pendiente: uno a
     /// uno, el más cercano primero.
     static func twinPairs(_ movements: [Movement], bank: BankID, base: ManualBalance) -> [(pending: Movement, booked: Movement)] {
+        let (pending, booked, pairs) = twinCandidates(movements, bank: bank, base: base)
+        var usedPending = Set<Int>(), usedBooked = Set<Int>()
+        var out: [(pending: Movement, booked: Movement)] = []
+        for pair in pairs where !usedPending.contains(pair.p) && !usedBooked.contains(pair.b) {
+            usedPending.insert(pair.p)
+            usedBooked.insert(pair.b)
+            out.append((pending[pair.p], booked[pair.b]))
+        }
+        return out
+    }
+
+    /// Un candidato a par de `twinPairs`: índices en `pending` y `booked`, días entre sus fechas y segundos entre ellas.
+    struct TwinCandidate {
+        let p: Int
+        let b: Int
+        let days: Int
+        let seconds: TimeInterval
+    }
+
+    /// Todos los candidatos a par pendiente↔apuntado según los criterios (0) a (3) de `twinPairs`, del más cercano al más
+    /// lejano (días y, a igualdad, segundos; el orden entre iguales es el de `movements`). `twinPairs` los toma uno a uno.
+    /// La remunerada (`savingsPairing`) mira todos los candidatos de la ventana, no solo el más cercano.
+    static func twinCandidates(_ movements: [Movement], bank: BankID, base: ManualBalance)
+        -> (pending: [Movement], booked: [Movement], pairs: [TwinCandidate]) {
         let pending = movements.filter { $0.bank == bank && $0.bankStatus == .pending && $0.bankRef != nil }
-        guard !pending.isEmpty else { return [] }
+        guard !pending.isEmpty else { return ([], [], []) }
         let known = base.fetchedAt ?? base.setAt
         let booked = movements.filter {
             guard $0.bank == bank, $0.source == .bank, $0.bankStatus == .booked,
@@ -831,7 +874,7 @@ public struct Ledger: Sendable {
         }
         func name(_ m: Movement) -> String { normalizeMerchant(m.bankMerchant ?? m.merchant ?? "") }
         func firstSeen(_ m: Movement) -> Date? { m.source.isBankSourced ? m.importedAt : (m.linkedAt ?? m.importedAt) }
-        var pairs: [(p: Int, b: Int, days: Int, seconds: TimeInterval)] = []
+        var pairs: [TwinCandidate] = []
         for (i, p) in pending.enumerated() {
             let pDay = madridCalendar.startOfDay(for: p.date)
             for (j, b) in booked.enumerated() where b.amountCents == p.amountCents {
@@ -840,18 +883,11 @@ public struct Ledger: Sendable {
                 guard days >= 0, days <= 5 else { continue }
                 let pn = name(p), bn = name(b)
                 if !pn.isEmpty, !bn.isEmpty, pn != bn { continue }
-                pairs.append((i, j, days, abs(b.date.timeIntervalSince(p.date))))
+                pairs.append(TwinCandidate(p: i, b: j, days: days, seconds: abs(b.date.timeIntervalSince(p.date))))
             }
         }
         pairs.sort { ($0.days, $0.seconds) < ($1.days, $1.seconds) }
-        var usedPending = Set<Int>(), usedBooked = Set<Int>()
-        var out: [(pending: Movement, booked: Movement)] = []
-        for pair in pairs where !usedPending.contains(pair.p) && !usedBooked.contains(pair.b) {
-            usedPending.insert(pair.p)
-            usedBooked.insert(pair.b)
-            out.append((pending[pair.p], booked[pair.b]))
-        }
-        return out
+        return (pending, booked, pairs)
     }
 
     /// Saldo justo después de cada movimiento de `bank` ("Te quedaban"). `movements` va de más nuevo a más antiguo.

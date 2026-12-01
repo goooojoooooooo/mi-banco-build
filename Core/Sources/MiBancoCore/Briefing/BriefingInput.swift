@@ -243,9 +243,12 @@ public func briefingInput(state: LedgerState, portfolio: Portfolio?, book: Accou
     // El cambio total solo suma bancos con saldo conocido; los que quedan fuera se dicen junto al total. Con la cuenta
     // remunerada puesta, un traspaso con ella no cambia el total: lo que sale de Revolut entra en la remunerada.
     // Se anula exactamente lo que esos traspasos movieron en el cambio de Revolut (con el mismo filtro de duplicados).
+    // Los traspasos por confirmar no se anulan: la remunerada aún no los suma, así que el total sí bajó.
     let savings = ledger.savingsBalance(now: now)
+    let awaiting = savingsTransferIDsAwaitingAnswer(in: state, now: now)
     let savingsChange = savings == nil || ledger.balance(.rev) == nil ? 0 : period
-        .filter { $0.bank == .rev && isSavingsTransfer($0) && $0.ownTransfer != false && !doubleCounted.contains($0.id) }
+        .filter { $0.bank == .rev && isSavingsTransfer($0) && $0.ownTransfer != false && !doubleCounted.contains($0.id)
+            && !awaiting.contains($0.id) }
         .reduce(0) { $0 - $1.amountCents }
     let totalChange = banks.filter { $0.cents != nil }.reduce(0) { $0 + $1.changeCents } + savingsChange
     // También los bancos conectados sin saldo conocido que no tuvieron ningún movimiento en el periodo.

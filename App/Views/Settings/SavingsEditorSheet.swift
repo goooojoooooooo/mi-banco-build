@@ -36,6 +36,20 @@ struct SavingsEditorSheet: View {
             }
             .padding(.top, 12)
 
+            // Remunerada 2: los traspasos por confirmar, con la misma pregunta que en Ajustes › Saldos.
+            if let base = model.snapshot.savings?.baselineAt, !model.snapshot.savingsToConfirm.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(model.snapshot.savingsToConfirm) { transfer in
+                        SavingsConfirmRow(transfer: transfer, baselineAt: base, now: AppClock.now, indent: 0,
+                                          idPrefix: "savings-editor-confirm",
+                                          onAnswer: { included in answer(transfer.id, included) })
+                    }
+                }
+                .padding(12)
+                .background(Theme.raised.opacity(0.5), in: .rect(cornerRadius: Theme.Radius.field))
+                .transition(.opacity)
+            }
+
             field(title: "Saldo de hoy") {
                 MaskedAmountTextField(placeholder: "0,00 €", text: $balanceText, hidden: hidden, editing: focused == .balance)
                     .keyboardType(.numbersAndPunctuation)
@@ -72,6 +86,26 @@ struct SavingsEditorSheet: View {
                 .accessibilityIdentifier("savings-no-rate")
             }
 
+            // Ronda 2: cambiar solo el interés deja la base; la estimación se rehace desde ella. Se dice antes de guardar.
+            if recalculatesEstimate {
+                Text("Con el interés nuevo, la estimación se recalcula desde el día en que pusiste el saldo.")
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("savings-rate-recalc")
+                    .transition(.opacity)
+            }
+
+            // Un saldo distinto es una base nueva: ya incluye lo que esté por confirmar. Se dice antes de guardar.
+            if absorbsPendingTransfers {
+                Text("El saldo que pongas ahora ya incluye estos traspasos.")
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("savings-absorbs-pending")
+                    .transition(.opacity)
+            }
+
             if let error {
                 Text(error)
                     .titan(.meta)
@@ -89,6 +123,9 @@ struct SavingsEditorSheet: View {
         }
         .animation(motion.fade, value: error)
         .animation(motion.fade, value: confirmingRemoval)
+        .animation(motion.fade, value: model.snapshot.savingsToConfirm.count)
+        .animation(motion.fade, value: absorbsPendingTransfers)
+        .animation(motion.fade, value: recalculatesEstimate)
         .padding(.horizontal, Theme.Space.gutter)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -99,6 +136,11 @@ struct SavingsEditorSheet: View {
             }
         }
         .onAppear(perform: load)
+        // Al sumar un traspaso por confirmar cambia el saldo que se ve: si el campo no se había tocado, sigue a la cifra
+        // nueva (guardar sin tocar nada no debe poner una base nueva con la de antes).
+        .onChange(of: model.snapshot.savings?.cents) { old, new in
+            if let old, let new, balanceText == formatEUR(old) { balanceText = formatEUR(new) }
+        }
         // Al cerrarse el ojo mientras se edita, soltar el foco en el acto y sin animación (como los demás importes).
         .onChange(of: preferences.privateMode) { _, on in
             guard on, focused != nil else { return }
@@ -186,6 +228,35 @@ struct SavingsEditorSheet: View {
         .transition(.opacity)
     }
 
+    /// Hay traspasos por confirmar y el saldo escrito no es el que se ve: guardar pondría una base nueva que ya los incluye.
+    private var absorbsPendingTransfers: Bool {
+        guard !model.snapshot.savingsToConfirm.isEmpty, let shown = model.snapshot.savings?.cents,
+              let typed = parseBalanceInput(balanceText.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return typed != shown
+    }
+
+    /// Se queda la base (mismo saldo que se ve) pero cambia el interés: la estimación se rehace desde el día de la base.
+    private var recalculatesEstimate: Bool {
+        guard let current = model.snapshot.savings,
+              parseBalanceInput(balanceText.trimmingCharacters(in: .whitespacesAndNewlines)) == current.cents else { return false }
+        let raw = rateText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = raw.isEmpty ? nil : parseAnnualRateInput(raw).flatMap { $0 > 0 ? $0 : nil }
+        guard raw.isEmpty || typed != nil else { return false }
+        return typed != current.annualRateBasisPoints
+    }
+
+    private func answer(_ id: UUID, _ included: Bool) {
+        do {
+            try model.answerSavingsTransfer(id, alreadyIncluded: included)
+            #if DEBUG
+            DemoMode.rememberSavingsAnswer(id, alreadyIncluded: included)
+            #endif
+        } catch {
+            self.error = "No se pudo guardar. Inténtalo de nuevo."
+            errorTick += 1
+        }
+    }
+
     private func remove() {
         do {
             try model.removeSavings()
@@ -238,7 +309,7 @@ struct SavingsEditorSheet: View {
             rate = parsed
         }
         do {
-            try model.setSavings(cents: cents, annualRateBasisPoints: rate)
+            try model.setSavings(cents: cents, annualRateBasisPoints: rate, shownCents: model.snapshot.savings?.cents)
             error = nil
             onClose()
         } catch {

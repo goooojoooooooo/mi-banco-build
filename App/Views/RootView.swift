@@ -78,6 +78,12 @@ struct RootView: View {
     @State private var bankOverHome: BankID?
     /// Ronda 2 (M-10): el velo de la barra de pestañas la tapa ahora (la pestaña no se puede cambiar).
     @State private var tabBarCovered = false
+    /// Cierre: cuántas pestañas tocadas con el velo delante se han rechazado. La barra de cristal cambia de pestaña al
+    /// tocarla, ANTES de preguntar al `Binding`; rechazar el cambio no la devuelve. Esto la devuelve: cambiarlo vuelve a
+    /// evaluar `RootView` (lo lee `tabsOrWelcome`) y el `TabView` vuelve a leer `tab`. Antes lo hacía de rebote cualquier
+    /// otra evaluación de `RootView` (fin del arranque, el libro publicado a mitad de la entrada); desde tirones ya no hay
+    /// ninguna mientras el velo tapa la barra (`RootView: Equatable`, la puerta del libro).
+    @State private var refusedTabTaps = 0
     @State private var tabEntrance = TabEntrance()
     @State private var detailAmountFrames = DetailAmountFrames()
     /// T1: la pestaña de antes del último cambio, cuántos cambios ha habido y hacia dónde fue el último.
@@ -316,13 +322,18 @@ struct RootView: View {
 
     /// La bienvenida (primera vez) o las pestañas. Aparte de `body` para que el compilador pueda con él.
     @ViewBuilder private func tabsOrWelcome(activeRevealToken: Int, warnings: [String]) -> some View {
+        // Cierre: una pestaña rechazada con el velo delante vuelve a evaluar esto y el `TabView` vuelve a `tab`.
+        let _ = refusedTabTaps
         ZStack {
             if model.needsOnboarding {
                 OnboardingView(model: model, onFinish: completeOnboarding)
                     .transition(.opacity)
             } else if !tabsHiddenForDemo {
-                // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña.
-                TabView(selection: Binding(get: { tab }, set: { new in if !tabBarCovered { tab = new } })) {
+                // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra
+                // vuelve a la de verdad: `refuseTab`).
+                TabView(selection: Binding(get: { tab }, set: { new in
+                    if tabBarCovered { refuseTab() } else { tab = new }
+                })) {
                     Tab("Inicio", systemImage: "house", value: AppTab.home) {
                         HomeView(model: model, portfolio: portfolio, accountBook: accountBook,
                                  isVisible: tab == .home && !isLocked,
@@ -383,6 +394,15 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    /// Cierre: la barra tocada con el velo delante vuelve a la pestaña de verdad (ver `refusedTabTaps`).
+    private func refuseTab() {
+        #if DEBUG
+        LaunchProbe.shared.refusedTabs += 1
+        if DemoMode.tabBarKeepsRefusedTab { return }
+        #endif
+        refusedTabTaps &+= 1
     }
 
     /// Solo demo (ronda 1): vuelven los defectos de I-1 / I-6 para ver sus pruebas en rojo. En Release, siempre `false`.
@@ -1139,10 +1159,14 @@ private struct TabBarCurtain: View {
                 }
                 #if DEBUG
                 LaunchProbe.shared.tabBarUncoveredAt = Date().timeIntervalSince1970
+                PerfProbe.shared.mark("barraDestapa")
                 #endif
                 try? await Task.sleep(for: .seconds(motion.reduce ? motion.fadeDuration : motion.seconds(Self.reveal)))
                 guard !Task.isCancelled, !covered else { return }
                 mounted = false
+                #if DEBUG
+                PerfProbe.shared.mark("veloFuera")
+                #endif
             }
             #if DEBUG
             .onChange(of: covered) { _, now in if now { LaunchProbe.shared.tabBarCoveredAt = Date().timeIntervalSince1970 } }

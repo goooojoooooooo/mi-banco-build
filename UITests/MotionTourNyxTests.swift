@@ -124,7 +124,9 @@ final class MotionTourNyxTests: MotionTourCase {
         ], scale: 2)
         XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 20), "No cargó Ajustes en AX-XXXL")
         let talkAX = app.buttons["nyx-talk-whenItMatters"]
-        scrollTo(talkAX)
+        // Con plan-1, Ajustes tiene más filas por encima (guía, últimos avisos, notas de cada banco): en AX-XXXL hace
+        // falta bajar más.
+        scrollTo(talkAX, swipes: 24)
         XCTAssertTrue(talkAX.waitForExistence(timeout: 8), "Falta la sección Nyx en Ajustes AX-XXXL")
         burst("nyx-ajustes-letra-grande", frames: 3, every: 0.4)
     }

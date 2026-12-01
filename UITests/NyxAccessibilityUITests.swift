@@ -81,10 +81,13 @@ final class NyxAccessibilityUITests: XCTestCase {
         }
         XCTAssertTrue(scroller().waitForExistence(timeout: 10), "Falta la lista de la hoja de Nyx")
         var seen: [String: (id: String, text: String)] = [:]
+        // Una sola foto del árbol por paso (`snapshot()`): leer elemento a elemento con `element(boundBy:)` vuelve a
+        // resolver la consulta cada vez y pasaba del tope de 7 minutos.
         func collect() {
-            let all = scroller().descendants(matching: .any)
-            for i in 0..<all.count {
-                let el = all.element(boundBy: i)
+            guard let root = try? scroller().snapshot() else { return }
+            var stack: [any XCUIElementSnapshot] = [root]
+            while let el = stack.popLast() {
+                stack.append(contentsOf: el.children)
                 let id = el.identifier
                 if debugProbeIDs.contains(id) || id.hasPrefix("assistant-chip") { continue }
                 // Los símbolos decorativos (ocultos para VoiceOver con `accessibilityHidden`) siguen en el árbol de
@@ -141,8 +144,12 @@ final class NyxAccessibilityUITests: XCTestCase {
         XCTAssertTrue(seenAndAnswer.contains { $0.id.hasPrefix("nyx-message-") || $0.id.hasPrefix("nyx-seen") },
                       "No se inspeccionó «Lo que he visto»")
         var cardTexts: [String] = []
-        for el in card.descendants(matching: .any).allElementsBoundByIndex where !el.label.isEmpty {
-            cardTexts.append(el.label)
+        if let cardSnapshot = try? card.snapshot() {
+            var stack: [any XCUIElementSnapshot] = [cardSnapshot]
+            while let el = stack.popLast() {
+                stack.append(contentsOf: el.children)
+                if !el.label.isEmpty { cardTexts.append(el.label) }
+            }
         }
         XCTAssertFalse(cardTexts.isEmpty, "La tarjeta de respuesta no tiene texto")
         for text in cardTexts {
@@ -157,14 +164,15 @@ final class NyxAccessibilityUITests: XCTestCase {
         launch(["-MiBancoDemoNyx", "banner", "-MiBancoDemoPrivate", "-MiBancoMotionScale", "2"])
         let banner = element("nyx-banner")
         XCTAssertTrue(banner.waitForExistence(timeout: 20), "No apareció nyx-banner en privado")
-        let bannerChildren = banner.descendants(matching: .any)
         var checkedBanner = 0
-        for i in 0..<bannerChildren.count {
-            let child = bannerChildren.element(boundBy: i)
-            let label = child.label
-            if !label.isEmpty {
-                checkedBanner += 1
-                assertNoDigits(label, context: "Aviso \(child.identifier)")
+        if let bannerSnapshot = try? banner.snapshot() {
+            var stack: [any XCUIElementSnapshot] = [bannerSnapshot]
+            while let child = stack.popLast() {
+                stack.append(contentsOf: child.children)
+                if !child.label.isEmpty {
+                    checkedBanner += 1
+                    assertNoDigits(child.label, context: "Aviso \(child.identifier)")
+                }
             }
         }
         XCTAssertGreaterThan(checkedBanner, 0, "No se inspeccionó ningún texto dentro de nyx-banner")

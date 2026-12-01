@@ -192,6 +192,11 @@ final class NyxAskUITests: XCTestCase {
             if b.exists { b.tap(); tapped = true; break }
         }
         if !tapped { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
+        // Si el aviso sigue delante (el toque no llegó), se vuelve a aceptar: mientras está, la app no ve su hoja.
+        for _ in 0..<3 where alert.waitForExistence(timeout: 1.5) {
+            let allow = alert.buttons.matching(identifier: "Permitir").firstMatch
+            if allow.exists { allow.tap() } else if alert.buttons.count > 0 { alert.buttons.element(boundBy: alert.buttons.count - 1).tap() }
+        }
 
         XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
                       "Tras aceptar el permiso, Nyx no escucha con la hoja delante: \(probeValue())")

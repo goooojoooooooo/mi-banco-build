@@ -165,14 +165,22 @@ func savingsTransferCandidates(in state: LedgerState, account: SavingsAccount, n
     guard !candidates.isEmpty else { return [] }
     // El par CIERTO (`savingsPairing`: un solo pendiente posible para el apuntado y un solo apuntado para el pendiente) es
     // UN traspaso: lo representa el apuntado, y manda el más temprano de los dos (si el pendiente ya estaba en el saldo
-    // puesto, su apuntado también; si alguno es dudoso, el par lo es). Sin par cierto nada se junta ni se esconde: cada
-    // fila se juzga sola, y al apuntado lo decide `carrySavingsAnswers` cuando llega o cuando se va un pendiente posible.
-    let pairs = savingsPairing(in: state.movements, answers: account.transferAnswers ?? [:],
-                               doubts: Set(account.unsureTransferIDs ?? []),
-                               settled: Set(account.settledTransferIDs ?? [])).certain
+    // puesto, su apuntado también; si alguno es dudoso, el par lo es). Sin par cierto nada se junta: cada fila se juzga
+    // sola, y al apuntado lo decide `carrySavingsAnswers` cuando se va un pendiente posible (hasta entonces, escondido).
+    let pairing = savingsPairing(in: state.movements, answers: account.transferAnswers ?? [:],
+                                 doubts: Set(account.unsureTransferIDs ?? []),
+                                 settled: Set(account.settledTransferIDs ?? []))
+    let pairs = pairing.certain
     var pendingOf: [UUID: Movement] = [:]
     for pair in pairs { pendingOf[pair.booked.id] = pair.pending }
     var skip = Set(pairs.map(\.pending.id))
+    // Cierre: el apuntado sin par cierto, sin respuesta, sin duda y sin decidir (`settled`) que aún tiene pendientes
+    // posibles en el libro espera escondido: esos pendientes ya cuentan, se preguntan o quedan fuera por sí mismos. Se
+    // decide cuando se va uno de ellos (`carrySavingsAnswers`).
+    let answered = account.transferAnswers ?? [:]
+    for (booked, _) in pairing.pendingOf where pendingOf[booked] == nil && answered[booked.uuidString] == nil {
+        skip.insert(booked)
+    }
     skip.formUnion(unconfirmedCaptureIDs(in: state, now: now))
     let rows = candidates.filter { $0.source.isBankSourced && !skip.contains($0.id) }
     var usedRows = Set<UUID>()
@@ -404,7 +412,8 @@ extension Ledger {
     /// 1. Par CIERTO cuyo pendiente se va: como siempre. Pasa su respuesta, o «ya estaba» si era de antes de la base, o la
     ///    duda (`unsureTransferIDs`), o su marca «no es mío» / «no es la remunerada»; uno claramente posterior no pasa nada.
     /// 2. Sin par cierto (el apuntado tiene dos o más pendientes posibles, o su pendiente dos o más apuntados): nada se
-    ///    deduce de la identidad. Un apuntado que llega ahora, o del que se va un pendiente posible, toma un resultado solo
+    ///    deduce de la identidad. Un apuntado del que se va un pendiente posible (no antes: mientras todos siguen espera
+    ///    escondido, ver `savingsTransferCandidates`) toma un resultado solo
     ///    si TODOS sus pendientes posibles llevan al mismo («No, súmalo» del dueño; «ya estaba», dado o de antes de la base;
     ///    claramente posterior; o la misma marca) y los apuntados del grupo no son más que los pendientes del grupo con ese
     ///    resultado. Si no, queda por confirmar. La nota y la categoría pasan solo si todos sus pendientes las comparten.
@@ -480,12 +489,12 @@ extension Ledger {
             }
             var support: [SavingsOutcome: Int] = [:]
             for pending in groupPending { support[outcome(pending), default: 0] += 1 }
-            // Se deciden los que aún no tienen nada y llegan ahora, o de los que se va un pendiente posible.
+            // Se deciden los que aún no tienen nada y de los que se va un pendiente posible. Uno que llega mientras TODOS sus
+            // pendientes posibles siguen espera escondido (`savingsTransferCandidates`): ellos ya llevan la cuenta.
             let toDecide = groupBooked.filter { booked in
                 let key = booked.id.uuidString
                 guard answers[key] == nil, !doubts.contains(key) else { return false }
-                return added.contains(booked.id)
-                    || (pairing.pendingOf[booked.id] ?? []).contains(where: { leavingIDs.contains($0.id) })
+                return (pairing.pendingOf[booked.id] ?? []).contains(where: { leavingIDs.contains($0.id) })
             }
             for booked in toDecide {
                 let candidates = pairing.pendingOf[booked.id] ?? []

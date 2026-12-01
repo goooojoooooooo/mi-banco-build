@@ -88,7 +88,8 @@ enum BankingCredentials {
         return true
     }
 
-    static func client() throws -> EnableBankingClient {
+    /// `transport`: el de verdad salvo en una consulta de BankSync, que lo envuelve para saber si llegó al banco.
+    static func client(transport: any HTTPTransport = URLSessionTransport()) throws -> EnableBankingClient {
         #if DEBUG
         if DemoMode.isActive { throw BankingCredentialsError.demo }
         #endif
@@ -97,7 +98,7 @@ enum BankingCredentials {
             throw BankingCredentialsError.invalidKey
         }
         return EnableBankingClient(
-            transport: URLSessionTransport(), signer: RSASigner(key: key), appID: appID,
+            transport: transport, signer: RSASigner(key: key), appID: appID,
             now: { Date() })
     }
 

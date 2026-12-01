@@ -32,8 +32,10 @@ enum PureMemoSwitch {
     @TaskLocal static var bypass = false
 }
 
-/// Clave de una función de texto con el indicador de compra en tienda (`merchantDomain(for:isShop:)`).
+/// Clave de una función de texto con el indicador de compra en tienda y el de código de comercio
+/// (`merchantDomain(for:cleaned:unpeeled:isShop:hasMCC:)`).
 struct MerchantShopKey: Hashable, Sendable {
     let text: String
     let isShop: Bool
+    let hasMCC: Bool
 }

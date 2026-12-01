@@ -66,6 +66,25 @@ extension Ledger {
             return true
         }
 
+        /// La fila propia que sería este registro si no se enlaza con nada (paso 4).
+        func newRow(_ r: BankRecord) -> Movement {
+            Movement(
+                bank: bank, amountCents: r.amountCents, merchant: r.merchant, kind: r.amountCents < 0 ? .payment : .income,
+                source: channelSource, date: r.timing.date, isShop: r.isShop,
+                bankRef: channel == .bank ? r.ref : nil, statementRef: channel == .statement ? r.ref : nil,
+                bankStatus: channel == .bank ? r.status : .booked, importedAt: now, dayOnly: !r.timing.isExact,
+                excludedFromSpending: r.excludedFromSpending, firstSeenStatus: channel == .bank ? r.status : nil,
+                bookedDay: channel == .bank ? r.bookedDay : nil, personPayment: r.personPayment ? true : nil,
+                merchantCategoryCode: r.merchantCategoryCode)
+        }
+
+        /// Las filas de este lote que aún no están en el libro, como quedarían de entrar tal cual (pendientes y apuntadas).
+        func incomingRows() -> [Movement] {
+            records.filter { r in
+                r.bank == bank && !state.movements.contains(where: { $0.bank == bank && ref(of: $0) == r.ref })
+            }.map(newRow)
+        }
+
         for r in records where r.bank == bank {
             // 1. La misma clave ya está en un movimiento (o la que daba una versión anterior de la app a esta misma fila de
             // extracto: se pasa a la clave nueva y no se duplica).
@@ -102,14 +121,22 @@ extension Ledger {
                }) {
                 // Sin lectura nueva el apunte no se aplica (ni se cuenta como nada): lo hará la siguiente consulta.
                 if holdPendingFlips { continue }
-                state.movements[i].bankRef = r.ref
-                state.movements[i].bankStatus = .booked
-                state.movements[i].bookedDay = r.bookedDay
-                _ = applyName(r.merchant, to: i)
-                if r.personPayment { state.movements[i].personPayment = true }
-                if let mcc = r.merchantCategoryCode { state.movements[i].merchantCategoryCode = mcc }
-                report.updated += 1
-                continue
+                // Remunerada 2 ronda 5: un traspaso con la remunerada solo se cambia en el sitio si el par es CIERTO (ningún
+                // otro pendiente del mismo importe cabe en la ventana de este apuntado, ni este pendiente tiene otro
+                // apuntado posible, contando lo que trae el lote). Si no, el apuntado entra como fila aparte y
+                // `carrySavingsAnswers` decide por el resultado, sin deducir nada de la identidad.
+                let incoming = state.savings != nil && isSavingsTransfer(state.movements[i]) ? incomingRows() : []
+                let arriving = incoming.first(where: { $0.bankRef == r.ref }) ?? newRow(r)
+                if !savingsFlipIsAmbiguous(pending: state.movements[i], booked: arriving, incoming: incoming) {
+                    state.movements[i].bankRef = r.ref
+                    state.movements[i].bankStatus = .booked
+                    state.movements[i].bookedDay = r.bookedDay
+                    _ = applyName(r.merchant, to: i)
+                    if r.personPayment { state.movements[i].personPayment = true }
+                    if let mcc = r.merchantCategoryCode { state.movements[i].merchantCategoryCode = mcc }
+                    report.updated += 1
+                    continue
+                }
             }
 
             // 3. Un movimiento de otra fuente sin clave de este canal, del mismo banco e importe y dentro de la ventana.
@@ -142,14 +169,7 @@ extension Ledger {
             }
 
             // 4. Nada que enlazar: movimiento nuevo.
-            let movement = Movement(
-                bank: bank, amountCents: r.amountCents, merchant: r.merchant, kind: r.amountCents < 0 ? .payment : .income,
-                source: channelSource, date: r.timing.date, isShop: r.isShop,
-                bankRef: channel == .bank ? r.ref : nil, statementRef: channel == .statement ? r.ref : nil,
-                bankStatus: channel == .bank ? r.status : .booked, importedAt: now, dayOnly: !r.timing.isExact,
-                excludedFromSpending: r.excludedFromSpending, firstSeenStatus: channel == .bank ? r.status : nil,
-                bookedDay: channel == .bank ? r.bookedDay : nil, personPayment: r.personPayment ? true : nil,
-                merchantCategoryCode: r.merchantCategoryCode)
+            let movement = newRow(r)
             state.movements.append(movement)
             report.added += 1
             if r.excludedFromSpending { report.addedInvestments += 1 }
@@ -158,6 +178,10 @@ extension Ledger {
 
         // Pendientes que el banco ya no devuelve (solo con cobertura y solo del canal del banco): los de dentro de lo
         // consultado y los atascados (más de `SyncPolicy.pendingReachDays` días, R52), que la ventana ya no alcanza.
+        // Remunerada 2: un apuntado que llega tras desaparecer su pendiente (en una consulta anterior) recibe su duda o su
+        // «súmalo». Antes de borrar los desaparecidos de esta consulta: lo de esta consulta lo decide `carrySavingsAnswers`.
+        if channel == .bank { settleWaitingSavingsTransfers(now: now) }
+        var toDelete = Set<UUID>()
         if channel == .bank, let coverage {
             let vanished = state.movements.indices.filter { i in
                 let m = state.movements[i]
@@ -165,7 +189,6 @@ extension Ledger {
                     && !batchRefs.contains(m.bankRef ?? "")
                     && (coverage.contains(m.date) || Ledger.isStuckPending(m.date, now: now, calendar: calendar))
             }
-            var toDelete = Set<UUID>()
             for i in vanished {
                 if state.movements[i].source == .bank {
                     toDelete.insert(state.movements[i].id)
@@ -192,10 +215,13 @@ extension Ledger {
                     }
                 }
             }
-            if !toDelete.isEmpty {
-                state.movements.removeAll { toDelete.contains($0.id) }
-                report.removed = toDelete.count
-            }
+        }
+        // Remunerada 2 ronda 5: se llama en toda consulta del banco, también cuando solo llegan filas (sin borrar nada).
+        // Un apuntado con varios pendientes posibles no se resuelve al llegar: se resuelve cuando se va uno de ellos.
+        if channel == .bank { carrySavingsAnswers(removing: toDelete, added: Set(report.addedIDs), now: now) }
+        if !toDelete.isEmpty {
+            state.movements.removeAll { toDelete.contains($0.id) }
+            report.removed = toDelete.count
         }
         return report
     }

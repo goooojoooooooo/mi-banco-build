@@ -5,27 +5,66 @@ import Foundation
 /// - elimina asteriscos y separadores raros, pasando a minúsculas y sin tildes;
 /// - quita formas jurídicas (`SL`, `S.L.`, `SLU`, `SA`, `S.A.`, `SAU`, `SRL`, `SLL`, `SLNE`, `LTD`, `LIMITED`, `GMBH`, `BV`, `SAS`, `INC`, `LLC`, `PLC`, `CORP`, `S.COOP.`);
 /// - quita ciudades y provincias españolas y código país (`ES`/`ESP`) al final;
-/// - quita números de tienda/sucursal (`1234`, `#42`, `TIENDA 12`, `SUC 05`) y códigos de referencia al final, sin romper marcas con número (`100 Montaditos`, `O2`, `Todo a 100`).
+/// - quita números de tienda/sucursal (`1234`, `#42`, `TIENDA 12`, `SUC 05`) y códigos de referencia al final, sin romper marcas con número (`100 Montaditos`, `O2`, `Todo a 100`);
+/// - quita el número de tienda delante con guion (`777 - PcComponentes`, `777-PcComponentes`; no `7-Eleven`) y el `www.`
+///   del principio, y escribe entera la farmacia abreviada (`Fcia`, `Fcia.`, y `Farm.` delante de un nombre).
+/// Los centros comerciales y calles («Plenilunio», «Gran Via») NO se pelan aquí: solo cuentan tras una cadena
+/// (`isShopTail`), para no quitárselos a «Hotel Gran Via».
 public func cleanMerchantName(_ raw: String) -> String {
-    cleanedMerchantMemo.value(for: raw, compute: cleanMerchantNameUncached)
+    cleanedMerchantTokens(raw).cleaned.joined(separator: " ")
 }
 
-private let cleanedMerchantMemo = PureMemo<String, String>(limit: 8_192)
+/// Las palabras del nombre limpio y las mismas ANTES de pelar lo del final (ciudad, número de tienda):
+/// `"MP**DIA 18145 GETAFE"` -> (`[dia]`, `[dia, 18145, getafe]`). La segunda dice qué iba tras una cadena (ver
+/// `shopContextDomain(unpeeled:)`). Se calcula UNA vez por movimiento (`spendingCategory`).
+func cleanedMerchantTokens(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
+    let names = cleanedTokensMemo.value(for: raw) {
+        let tokens = cleanedMerchantTokensUncached($0)
+        return CleanedMerchantTokens(cleaned: tokens.cleaned, unpeeled: tokens.unpeeled)
+    }
+    return (names.cleaned, names.unpeeled)
+}
 
-/// `cleanMerchantName` sin memoria.
-func cleanMerchantNameUncached(_ raw: String) -> String {
-    let folded = foldKeepingSeparators(raw)
-    guard !folded.isEmpty else { return "" }
+private let cleanedTokensMemo = PureMemo<String, CleanedMerchantTokens>(limit: 8_192)
+
+/// Las dos listas de `cleanedMerchantTokens`, como valor `Sendable` para la memoria.
+struct CleanedMerchantTokens: Sendable {
+    let cleaned: [String]
+    let unpeeled: [String]
+}
+
+/// `cleanedMerchantTokens` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func cleanedMerchantTokensUncached(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
+    let folded = foldKeepingSeparators(withoutLeadingShopNumber(raw))
+    guard !folded.isEmpty else { return ([], []) }
 
     if let appleResult = stripAppleBillPrefix(folded) {
-        if appleResult.isStandaloneApple { return "apple" }
-        return cleanTokens(from: appleResult.remainder)
+        if appleResult.isStandaloneApple { return (["apple"], ["apple"]) }
+        let tokens = prePeelTokens(from: appleResult.remainder)
+        return (peel(tokens), tokens)
     }
 
-    let withoutGateway = stripGatewayPrefixes(folded)
-    let cleaned = cleanTokens(from: withoutGateway)
-    if !cleaned.isEmpty { return cleaned }
-    return cleanTokens(from: folded)
+    let withoutGateway = prePeelTokens(from: stripGatewayPrefixes(folded))
+    let cleaned = peel(withoutGateway)
+    if !cleaned.isEmpty { return (cleaned, withoutGateway) }
+    let all = prePeelTokens(from: folded)
+    return (peel(all), all)
+}
+
+/// `"777 - Pc Plenilunio"` -> `"Pc Plenilunio"`: un número de tienda delante, separado por un guion con espacios, o de
+/// 3 cifras o más pegado al guion (`777-PcComponentes`). Sin guion no se toca (`100 Montaditos`), ni una marca con el
+/// número pegado (`7-Eleven`, `1-2-3`).
+private func withoutLeadingShopNumber(_ raw: String) -> String {
+    let digits = raw.prefix(while: { $0.isASCII && $0.isNumber })
+    guard !digits.isEmpty else { return raw }
+    let beforeDash = raw.dropFirst(digits.count)
+    let afterDigits = beforeDash.drop(while: { $0 == " " })
+    guard afterDigits.first == "-" else { return raw }
+    let afterDash = afterDigits.dropFirst()
+    let rest = afterDash.drop(while: { $0 == " " })
+    let spaced = afterDigits.count < beforeDash.count && rest.count < afterDash.count
+    guard spaced || digits.count >= 3, !rest.isEmpty else { return raw }
+    return String(rest)
 }
 
 // MARK: - Plegado y pasarelas
@@ -87,9 +126,10 @@ private func stripAppleBillPrefix(_ text: String) -> (isStandaloneApple: Bool, r
     return (false, remainder)
 }
 
-/// Pasarelas que se reconocen con `*` o `_` detrás (`SUMUP *`, `ZTL*`, `ZETTLE_*`, `PAYPAL *`, `SQ *`, `STRIPE*`, `IZ *`, `CRV*`, `GOOGLE *`).
+/// Pasarelas que se reconocen con `*` o `_` detrás (`SUMUP *`, `ZTL*`, `ZETTLE_*`, `PAYPAL *`, `SQ *`, `STRIPE*`, `IZ *`, `CRV*`, `GOOGLE *`,
+/// `HP*` y `WL *` de las tiendas de juegos, `MP*`/`MP**`). Solo con el asterisco detrás: «HP Store» o «MP Asesores» no se tocan.
 private let starredGateways: [String] = [
-    "izettle", "zettle", "square", "stripe", "paypal", "google", "sumup", "ztl", "crv", "sq", "iz", "pp",
+    "izettle", "zettle", "square", "stripe", "paypal", "google", "sumup", "ztl", "crv", "sq", "iz", "pp", "hp", "wl", "mp",
 ]
 
 /// Pasarelas inequívocas que también pueden venir separadas por espacio (tras `cleanBankMerchant`, p. ej. `PAYPAL *1234 FNAC` -> `Paypal Fnac`).
@@ -100,6 +140,11 @@ private let spacedGateways: [String] = [
 private func stripGatewayPrefixes(_ text: String) -> String {
     var current = text
     stripping: while true {
+        // «www.instant-gaming.com*…»: la web del comercio, sin el «www.».
+        if current.hasPrefix("www."), current.count > 4 {
+            current = String(current.dropFirst(4))
+            continue stripping
+        }
         for gw in starredGateways {
             if let rest = dropStarredGateway(gw, from: current), !rest.isEmpty {
                 current = rest
@@ -129,11 +174,11 @@ private func dropStarredGateway(_ gateway: String, from text: String) -> String?
 
 // MARK: - Tokenización, formas jurídicas, ciudades y códigos de tienda
 
-private func cleanTokens(from text: String) -> String {
+private func prePeelTokens(from text: String) -> [String] {
     // Eliminamos formas jurídicas con puntos antes de perder los puntos, solo si van tras la primera palabra.
-    let withoutDottedLegal = stripInternalDottedLegal(text)
+    let withoutDottedLegal = expandAbbreviations(stripInternalDottedLegal(text))
     var tokens = tokenizeASCII(withoutDottedLegal)
-    guard !tokens.isEmpty else { return "" }
+    guard !tokens.isEmpty else { return [] }
 
     // 1. Quitar formas jurídicas inequívocas en posición interior (tras la primera palabra), p. ej. «PRIMARK TIENDAS SLU GRAN VIA MADRID».
     if tokens.count > 1 {
@@ -141,8 +186,45 @@ private func cleanTokens(from text: String) -> String {
         let rest = tokens.dropFirst().filter { !unambiguousInternalLegalTokens.contains($0) }
         tokens = [first] + rest
     }
+    return tokens
+}
 
-    // 2. Pelar sufijos desde el final en bucle: país, ciudades/provincias, formas jurídicas, etiquetas/números de tienda y códigos de referencia.
+/// Abreviaturas de extracto que se escriben enteras: «Fcia» y «Fcia.» son una farmacia.
+private let abbreviations: [String: String] = ["fcia": "farmacia", "fcia.": "farmacia"]
+
+/// «Farm.» solo es una farmacia delante de su titular: un «Ldo.», «Lda.», «Lcdo.», «Dr.», «Dra.» o «Hnos.» («Farm. Ldo. Ruiz») o un nombre de
+/// pila, también tras un artículo o preposición («Farm. María López», «Farm. del Carmen»). Los artículos solos no bastan:
+/// «Farm. La Granja», «Farm. El Rancho» y «Farm. Fresh» no son farmacias.
+private let pharmacistMarkers: Set<String> = ["ldo", "lda", "ldos", "ldas", "lcdo", "lcda", "dr", "dra", "hnos", "hermanos"]
+
+/// Lo que puede ir entre «Farm.» y el nombre de pila del titular.
+private let pharmacyNameLinks: Set<String> = ["del", "de", "la", "el", "los", "las", "san", "santa", "sta"]
+
+private func expandAbbreviations(_ text: String) -> String {
+    guard text.contains("fcia") || text.contains("farm.") else { return text }
+    var words = text.split(separator: " ").map(String.init)
+    for i in words.indices {
+        if let whole = abbreviations[words[i]] {
+            words[i] = whole
+        } else if words[i] == "farm.", i + 1 < words.count {
+            let dots = CharacterSet(charactersIn: ".")
+            var j = i + 1
+            let next = words[j].trimmingCharacters(in: dots)
+            if pharmacistMarkers.contains(next) {
+                words[i] = "farmacia"
+                continue
+            }
+            while j < words.count, pharmacyNameLinks.contains(words[j].trimmingCharacters(in: dots)) { j += 1 }
+            if j < words.count, firstNames.contains(words[j].trimmingCharacters(in: dots)) { words[i] = "farmacia" }
+        }
+    }
+    return words.joined(separator: " ")
+}
+
+private func peel(_ input: [String]) -> [String] {
+    var tokens = input
+    // 2. Pelar sufijos desde el final en bucle: país, ciudades/provincias, formas jurídicas, etiquetas/números de tienda
+    // y códigos de referencia.
     peeling: while tokens.count > 1 {
         // 2a. Código país al final (`ES`, `ESP`).
         if let last = tokens.last, trailingCountryCodes.contains(last) {
@@ -151,7 +233,8 @@ private func cleanTokens(from text: String) -> String {
         }
 
         // 2b. Ciudades y provincias españolas de varias palabras al final.
-        for place in multiWordSpanishPlaces where place.count < tokens.count && Array(tokens.suffix(place.count)) == place {
+        for place in multiWordSpanishPlaces
+        where place.count < tokens.count && tokens.suffix(place.count).elementsEqual(place) {
             tokens.removeLast(place.count)
             continue peeling
         }
@@ -187,7 +270,85 @@ private func cleanTokens(from text: String) -> String {
         break
     }
 
-    return tokens.joined(separator: " ")
+    return tokens
+}
+
+/// Palabras de canal o de línea de una marca que, detrás de un alias corto, prueban que es la tienda: «ZARA.COM»,
+/// «MANGO OUTLET», «DIA EXPRESS», «BP ESTACION 123», «UBER ONE», «APPLE PAY», «O2 ONLINE». Tabla cerrada. «store» y
+/// «shop» no están: son otro negocio («Apple Store» es la tienda física, no la suscripción de apple.com).
+private let shopTailWords: Set<String> = [
+    "com", "es", "eu", "net", "online", "web", "app", "internet", "ecommerce", "home", "kids", "man", "woman", "teen",
+    "outlet", "express", "city", "go", "one", "plus", "pay", "eats", "trip", "rides", "pending", "drive", "fibra",
+    "recarga", "estacion", "servicio", "recharge", "order", "market", "gasolinera", "espana", "spain", "iberia",
+    "iberica", "copenhagen",
+]
+
+/// Formas jurídicas que, detrás de un alias corto, prueban que es una empresa: una persona no lleva «S. Coop.» ni «SL».
+/// Palabras enteras, de más a menos palabras. Las de puntos («S.L.») y las inequívocas en medio («SLU», «SCOOP») ya las
+/// quita `prePeelTokens`, y entonces el alias queda solo, que también casa.
+private let shopTailLegalForms: [[String]] = [
+    ["s", "l", "u"], ["s", "a", "u"], ["s", "l", "l"], ["s", "a", "s"],
+    ["s", "coop"], ["s", "l"], ["s", "a"], ["s", "c"], ["c", "b"], ["b", "v"],
+    ["scoop"], ["sl"], ["slu"], ["sa"], ["sau"], ["sll"], ["sc"], ["cb"], ["ltd"], ["gmbh"], ["bv"], ["sas"], ["inc"],
+]
+
+/// ¿Es de una tienda lo que va detrás de un alias corto? `tokens`: las palabras SIN pelar que siguen al alias. Cada palabra
+/// es:
+/// - prueba: un número o código de tienda de 2 cifras o más, un centro comercial («plenilunio», «la vaguada», «gran
+///   via»), una palabra de canal o línea de la marca (`shopTailWords`) o una forma jurídica (`shopTailLegalForms`);
+/// - neutra: una sola cifra, el país, una ciudad o provincia, otra forma jurídica, una etiqueta de tienda («tienda»,
+///   «suc») u otra palabra con cifras;
+/// - persona: un nombre de pila o cualquier otra palabra sin cifra («López», «of», «bar»).
+/// true si no hay ninguna palabra de persona y hay al menos una prueba: «135 MADRID PLENILUNIO», «.COM», «ES 1234
+/// MADRID». «Zara León», «Zara Toledo», «Zara 2» y «ZARA MADRID» no (solo neutras); «Zara López» y «Zara Online López»
+/// tampoco. Quien llama mira antes si no hay nada detrás.
+func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
+    var rest = tokens
+    var proof = false
+    parsing: while let first = rest.first {
+        for centre in multiWordShoppingCentres where rest.starts(with: centre) {
+            proof = true
+            rest = rest.dropFirst(centre.count)
+            continue parsing
+        }
+        for place in multiWordSpanishPlaces where rest.starts(with: place) {
+            rest = rest.dropFirst(place.count)
+            continue parsing
+        }
+        for legal in shopTailLegalForms where rest.starts(with: legal) {
+            proof = true
+            rest = rest.dropFirst(legal.count)
+            continue parsing
+        }
+        for legal in trailingLegalSuffixes where rest.starts(with: legal) {
+            rest = rest.dropFirst(legal.count)
+            continue parsing
+        }
+        if shoppingCentres.contains(first) || shopTailWords.contains(first) {
+            proof = true
+        } else if isStoreNumberOrCode(first) {
+            // Una sola cifra («Zara 2») no prueba nada, pero tampoco lo descarta («Zara 2 Plenilunio»).
+            if first.count >= 2 { proof = true }
+        } else if trailingCountryCodes.contains(first) || singleWordSpanishPlaces.contains(first)
+                    || storeNumberLabels.contains(first) || first.contains(where: { $0.isNumber }) {
+            // Neutra.
+        } else {
+            return false
+        }
+        rest = rest.dropFirst()
+    }
+    return proof
+}
+
+/// true si el texto empieza por «día» (con tilde, o «dia» en minúsculas) y un número de 1 o 2 cifras («Día 15», «día 3
+/// Madrid»): una fecha escrita como concepto. «DIA 15», «DIA 18145» y «DIA Madrid 4521» son la cadena Dia. `tokens`:
+/// las palabras sin pelar; `raw`: el texto original, que conserva la tilde y las mayúsculas.
+func startsWithDayOfMonth(_ tokens: [String], raw: String) -> Bool {
+    guard tokens.count >= 2, tokens[0] == "dia" else { return false }
+    let number = tokens[1]
+    guard (1...2).contains(number.count), number.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+    guard let word = raw.split(whereSeparator: { $0 == " " }).first else { return false }
+    return word.contains("í") || word.contains("Í") || word == "dia"
 }
 
 /// Quita formas jurídicas con puntos (`s.l.u.`, `s.a.u.`, `s.l.`, `s.a.`, `s.r.l.`, `s.a.s.`, `b.v.`, `s.coop.`)
@@ -332,6 +493,13 @@ private let multiWordSpanishPlaces: [[String]] = [
     ["el", "escorial"],
     ["tres", "cantos"],
 ]
+
+/// Centros comerciales que los extractos ponen tras la tienda («GAME 135 MADRID PLENILUNIO»). Lista corta y real. Solo
+/// cuentan tras una cadena (`isShopTail`), nunca se pelan de cualquier comercio.
+private let shoppingCentres: Set<String> = ["plenilunio", "xanadu", "vaguada", "parquesur", "islazul", "maremagnum"]
+
+/// Centros comerciales de varias palabras («Gran Via 2», «Príncipe Pío»: también son calles, por eso solo tras una cadena).
+private let multiWordShoppingCentres: [[String]] = [["la", "vaguada"], ["gran", "via"], ["principe", "pio"]]
 
 private let singleWordSpanishPlaces: Set<String> = [
     // Capitales, provincias y ciudades principales

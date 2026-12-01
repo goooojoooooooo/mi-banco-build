@@ -14,7 +14,12 @@ import Testing
         let tricky = ["", " ", "APPLE.COM/BILL", "apple.com/bill itunes.com", "GOOGLE *Play", "PAYPAL *1234", "Uber BV",
                       "Bizum a Mari Luz", "TRANSFERENCIA ALQUILER", "Envío a Lucía", "Bar La Moda", "Carrefour Gasolinera",
                       "REPSOL COMERCIALIZADORA", "ZARA ES 1234 MADRID", "Mango Bar", "Café Ñandú S.L.U.", "To EUR Savings",
-                      "Traspaso a hucha", "SUMUP *BAR PEPE", "ZETTLE_*TIENDA", "100 Montaditos", "O2", "HM Hospitales"]
+                      "Traspaso a hucha", "SUMUP *BAR PEPE", "ZETTLE_*TIENDA", "100 Montaditos", "O2", "HM Hospitales",
+                      // Unión con plan-1 (comercios 3 / detalles 2): número de tienda delante, «www.», farmacia
+                      // abreviada, cadena con lo de una tienda detrás, «market» y final pegado.
+                      "777 - PcComponentes", "777-PcComponentes", "7-Eleven", "www.instant-gaming.com*ABC123",
+                      "Fcia. Centro", "MP**DIA 18145 GETAFE", "GAME 135 MADRID PLENILUNIO", "Zara Online", "Dia 15",
+                      "Market Bar", "Asia Market", "Time Out Market", "SUMUP *BOBAKTCG", "WL *STEAM PURCHASE"]
         return Array(Set(fromLedger + tricky)).sorted()
     }
 
@@ -29,6 +34,14 @@ import Testing
                  merchantDomain(for: text, isShop: false), keywordCategory(for: text), conceptKeywordCategory(for: text),
                  isGenericPayee(text), saysPersonPayment(text), mentionsOwnAccount(text))
             }
+            // Unión con plan-1: el nombre limpio en palabras y el dominio con y sin código de comercio, como los pide
+            // `spendingCategory`.
+            let beforeNames = reference { cleanedMerchantTokens(text) }
+            let beforeWithMCC = reference {
+                merchantDomain(for: text, cleaned: beforeNames.cleaned, unpeeled: beforeNames.unpeeled, isShop: true,
+                               hasMCC: true)
+            }
+            let beforeWords = reference { keywordCategory(tokens: beforeNames.cleaned) }
             // Dos veces: la primera llena la memoria, la segunda lee de ella.
             for _ in 0..<2 {
                 #expect(normalizeMerchant(text) == before.0, "normalizar «\(text)»")
@@ -41,6 +54,11 @@ import Testing
                 #expect(isGenericPayee(text) == before.6)
                 #expect(saysPersonPayment(text) == before.7)
                 #expect(mentionsOwnAccount(text) == before.8)
+                let names = cleanedMerchantTokens(text)
+                #expect(names.cleaned == beforeNames.cleaned && names.unpeeled == beforeNames.unpeeled, "palabras «\(text)»")
+                #expect(merchantDomain(for: text, cleaned: names.cleaned, unpeeled: names.unpeeled, isShop: true,
+                                       hasMCC: true) == beforeWithMCC, "dominio con MCC «\(text)»")
+                #expect(keywordCategory(tokens: names.cleaned) == beforeWords, "palabras clave en palabras «\(text)»")
             }
         }
     }
@@ -62,6 +80,7 @@ import Testing
         var balances: [Int?] = []
         var estimated: [Bool?] = []
         var savings: SavingsBalance?
+        var savingsToConfirm: [Movement] = []
         var total: Int?
         var transfers = Set<UUID>()
         var notSpending = Set<UUID>()
@@ -94,6 +113,7 @@ import Testing
             out.balances = BankID.allCases.map { ledger.balance($0)?.cents }
             out.estimated = BankID.allCases.map { ledger.balance($0)?.estimated }
             out.savings = ledger.savingsBalance(now: now)
+            out.savingsToConfirm = ledger.savingsTransfersToConfirm(now: now)
             out.total = ledger.total(now: now)
             out.unconfirmed = unconfirmedCaptureIDs(in: state, now: now)
             out.histories = merchantHistories(in: state.movements, now: now, calendar: cal, notSpending: notSpending)
@@ -123,6 +143,7 @@ import Testing
             let after = everything()
             #expect(after.balances == before.balances && after.estimated == before.estimated)
             #expect(after.savings == before.savings && after.total == before.total)
+            #expect(after.savingsToConfirm == before.savingsToConfirm)
             #expect(after.transfers == before.transfers && after.notSpending == before.notSpending)
             #expect(after.unconfirmed == before.unconfirmed)
             #expect(after.subscriptions == before.subscriptions)

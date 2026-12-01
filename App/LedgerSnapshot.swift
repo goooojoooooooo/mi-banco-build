@@ -119,6 +119,8 @@ struct LedgerSnapshot: Equatable, Sendable {
     var balances: [BankID: BalanceInfo] = [:]
     /// La cuenta remunerada de Revolut (base + traspasos + intereses estimados); nil si el dueño no la ha puesto.
     var savings: SavingsBalance?
+    /// Remunerada 2: traspasos con la remunerada por confirmar (no están en `savings` ni en `total` hasta que el dueño responde).
+    var savingsToConfirm: [Movement] = []
     /// Los saldos de los bancos más la cuenta remunerada.
     var total: Int?
     /// Lista de cada tarjeta, agrupada por día, recortada a `maxRows` y ya aplanada.
@@ -186,6 +188,7 @@ struct LedgerSnapshot: Equatable, Sendable {
             }
         }
         savings = ledger.savingsBalance(now: now)
+        savingsToConfirm = ledger.savingsTransfersToConfirm(now: now)
         // Lo mismo que `ledger.total(now:)`, con la remunerada ya calculada.
         total = Ledger.total(banks: ledger.banksTotal(), savings: savings)
         let unconfirmedSet = unconfirmedCaptureIDs(in: state, now: now)

@@ -47,7 +47,8 @@ private func link(validUntil: Date = at(2027, 5, 19)) -> BankLinkInfo {
     }
 
     @Test func freshOnOpen() {
-        var l = link()
+        // Saldo 2 ronda 1: la primera apertura del día ya consultó a las 10:30; la siguiente espera 4 h.
+        var l = link().recordingAttempt(at: at(2026, 11, 20, 10, 30), kind: .firstOpen)
         l.lastSuccessAt = at(2026, 11, 20, 10, 30)
         l.historyLoaded = true
         #expect(SyncPolicy.decide(l, trigger: .appOpen, now: now, calendar: madrid) == .skip(.fresh))

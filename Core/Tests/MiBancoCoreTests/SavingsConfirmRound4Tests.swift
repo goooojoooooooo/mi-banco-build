@@ -279,6 +279,40 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(asked(l, now: nov(11, 20)).isEmpty)
         #expect(l.state.savings?.transferAnswers?[id(l, "b1")!.uuidString] == .alreadyIncluded)
     }
+
+    @Test func olderLingeringPendingNeverExcludesANewerTransferOfAnotherDay() {
+        // Par seguro (días distintos): `p1` es del día 9, de antes de la base; `p2` del día 10, posterior, con su apuntado
+        // `b2` ya en el libro. `p2` se va y el banco sigue dando `p1`: sin marca, `b2` quedaría emparejado con `p1` y fuera
+        // del saldo en silencio. Queda por confirmar.
+        var l = Ledger(state: LedgerState())
+        reconcile(&l, [pending("p1", day: 9)], now: nov(9, 20))
+        l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
+        l.noteSavingsRefresh(syncedAt: nov(10, 10, 0, 30))
+        reconcile(&l, [pending("p1", day: 9), pending("p2")], now: nov(10, 15))
+        #expect(moved(l, now: nov(10, 20)) == 2_000)
+        reconcile(&l, [pending("p1", day: 9), pending("p2"), booked("b2", day: 11)], now: nov(11, 9))
+        #expect(moved(l, now: nov(11, 10)) == 2_000)
+        #expect(asked(l, now: nov(11, 10)).isEmpty)
+        reconcile(&l, [pending("p1", day: 9), booked("b2", day: 11)], now: nov(11, 14))
+        #expect(refs(l) == ["b2", "p1"])
+        #expect(asked(l, now: nov(11, 20)) == ["b2"])
+    }
+
+    @Test func surePairIsStillChangedInPlaceWhileAnOlderPendingLingers() {
+        // Lo mismo, pero `p2` se va en la consulta en que llega `b2` (un día después: par seguro, sin empate con `p1`, que es
+        // dos días anterior): como siempre, el pendiente pasa a apuntado en el sitio y sigue contando sin preguntar.
+        var l = Ledger(state: LedgerState())
+        reconcile(&l, [pending("p1", day: 9)], now: nov(9, 20))
+        l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
+        l.noteSavingsRefresh(syncedAt: nov(10, 10, 0, 30))
+        reconcile(&l, [pending("p1", day: 9), pending("p2")], now: nov(10, 15))
+        let redone = id(l, "p2")
+        reconcile(&l, [pending("p1", day: 9), booked("b2", day: 11)], now: nov(11, 9))
+        #expect(refs(l) == ["b2", "p1"])
+        #expect(id(l, "b2") == redone)
+        #expect(moved(l, now: nov(11, 20)) == 2_000)
+        #expect(asked(l, now: nov(11, 20)).isEmpty)
+    }
 }
 
 // MARK: - B · la consulta de después de guardar tiene su propia cuenta automática

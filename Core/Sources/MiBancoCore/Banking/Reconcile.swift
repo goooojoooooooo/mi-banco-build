@@ -66,6 +66,18 @@ extension Ledger {
             return true
         }
 
+        /// La fila propia que sería este registro si no se enlaza con nada (paso 4).
+        func newRow(_ r: BankRecord) -> Movement {
+            Movement(
+                bank: bank, amountCents: r.amountCents, merchant: r.merchant, kind: r.amountCents < 0 ? .payment : .income,
+                source: channelSource, date: r.timing.date, isShop: r.isShop,
+                bankRef: channel == .bank ? r.ref : nil, statementRef: channel == .statement ? r.ref : nil,
+                bankStatus: channel == .bank ? r.status : .booked, importedAt: now, dayOnly: !r.timing.isExact,
+                excludedFromSpending: r.excludedFromSpending, firstSeenStatus: channel == .bank ? r.status : nil,
+                bookedDay: channel == .bank ? r.bookedDay : nil, personPayment: r.personPayment ? true : nil,
+                merchantCategoryCode: r.merchantCategoryCode)
+        }
+
         for r in records where r.bank == bank {
             // 1. La misma clave ya está en un movimiento (o la que daba una versión anterior de la app a esta misma fila de
             // extracto: se pasa a la clave nueva y no se duplica).
@@ -102,14 +114,19 @@ extension Ledger {
                }) {
                 // Sin lectura nueva el apunte no se aplica (ni se cuenta como nada): lo hará la siguiente consulta.
                 if holdPendingFlips { continue }
-                state.movements[i].bankRef = r.ref
-                state.movements[i].bankStatus = .booked
-                state.movements[i].bookedDay = r.bookedDay
-                _ = applyName(r.merchant, to: i)
-                if r.personPayment { state.movements[i].personPayment = true }
-                if let mcc = r.merchantCategoryCode { state.movements[i].merchantCategoryCode = mcc }
-                report.updated += 1
-                continue
+                // Remunerada 2 ronda 4: si otro traspaso con la remunerada del mismo importe empata con este pendiente para
+                // ser el del apuntado, no se cambia en el sitio (se llevaría su respuesta por un desempate): el apuntado
+                // entra como fila aparte y `carrySavingsAnswers` decide al borrar los pendientes que ya no vienen.
+                if !savingsFlipIsAmbiguous(pending: state.movements[i], booked: newRow(r)) {
+                    state.movements[i].bankRef = r.ref
+                    state.movements[i].bankStatus = .booked
+                    state.movements[i].bookedDay = r.bookedDay
+                    _ = applyName(r.merchant, to: i)
+                    if r.personPayment { state.movements[i].personPayment = true }
+                    if let mcc = r.merchantCategoryCode { state.movements[i].merchantCategoryCode = mcc }
+                    report.updated += 1
+                    continue
+                }
             }
 
             // 3. Un movimiento de otra fuente sin clave de este canal, del mismo banco e importe y dentro de la ventana.
@@ -142,14 +159,7 @@ extension Ledger {
             }
 
             // 4. Nada que enlazar: movimiento nuevo.
-            let movement = Movement(
-                bank: bank, amountCents: r.amountCents, merchant: r.merchant, kind: r.amountCents < 0 ? .payment : .income,
-                source: channelSource, date: r.timing.date, isShop: r.isShop,
-                bankRef: channel == .bank ? r.ref : nil, statementRef: channel == .statement ? r.ref : nil,
-                bankStatus: channel == .bank ? r.status : .booked, importedAt: now, dayOnly: !r.timing.isExact,
-                excludedFromSpending: r.excludedFromSpending, firstSeenStatus: channel == .bank ? r.status : nil,
-                bookedDay: channel == .bank ? r.bookedDay : nil, personPayment: r.personPayment ? true : nil,
-                merchantCategoryCode: r.merchantCategoryCode)
+            let movement = newRow(r)
             state.movements.append(movement)
             report.added += 1
             if r.excludedFromSpending { report.addedInvestments += 1 }

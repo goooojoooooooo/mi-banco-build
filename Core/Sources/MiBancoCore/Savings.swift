@@ -399,6 +399,18 @@ extension Ledger {
         state.savings = account
     }
 
+    /// Ronda 4. La conciliación iba a cambiar EN EL SITIO el pendiente `pending` (que el banco ya no da) por el apuntado
+    /// `booked`, que llega con otra clave (el movimiento seguiría siendo el mismo, con su respuesta). ¿Hay duda de que sea
+    /// el suyo? La hay si otro pendiente con la remunerada, venga o no en esta consulta, también podía ser el de ese apuntado
+    /// y el par no es seguro (`savingsPairing`). Sin remunerada puesta, o si no son traspasos con ella, nunca.
+    func savingsFlipIsAmbiguous(pending: Movement, booked: Movement) -> Bool {
+        guard let account = state.savings, isSavingsTransfer(pending), isSavingsTransfer(booked) else { return false }
+        let pairing = savingsPairing(in: state.movements + [booked], answers: account.transferAnswers ?? [:],
+                                     doubts: Set(account.unsureTransferIDs ?? []))
+        if pairing.sure[pending.id]?.id == booked.id { return false }
+        return pairing.candidates.contains { $0.key != pending.id && $0.value.contains(booked.id) }
+    }
+
     /// La sincronización va a borrar estos movimientos (pendientes que el banco ya no da). Lo que decidía cada uno (su
     /// respuesta; «ya estaba» si era de antes de la base; la duda si era dudoso; nada si era claramente posterior) sigue al
     /// traspaso, según `savingsPairing` (ronda 4):

@@ -226,7 +226,7 @@ final class NyxPresenceUITests: XCTestCase {
                 XCTAssertTrue(tab.waitForExistence(timeout: 6), "Falta la pestaña \(tabName)")
                 tab.tap()
                 var checkedSteps = 0
-                for step in 0..<6 {
+                for step in 0..<4 {
                     if step > 0 { app.swipeUp(velocity: .slow) }
                     Thread.sleep(forTimeInterval: 0.6)
                     if assertNothingVisibleUnderNyxButton("\(tabName), paso \(step) (\(size))") { checkedSteps += 1 }

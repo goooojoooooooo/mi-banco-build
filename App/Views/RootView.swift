@@ -403,7 +403,7 @@ struct RootView: View {
                             .accessibilityHidden(bankOverHome != nil && !demoHomeReadableUnderBank)
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .home) }
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -411,13 +411,13 @@ struct RootView: View {
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .spending) }
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
                         AlertsView(model: model, onOpen: { openDetail($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
-                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
+                            .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .alerts) }
                     }
                     .badge(tab == .alerts ? 0 : seen.unseenCount(of: warnings))
                     Tab("Ajustes", systemImage: "gearshape", value: AppTab.settings) {
@@ -432,7 +432,7 @@ struct RootView: View {
                                          importTradeRepublic: { startImport(.tradeRepublic) })
                         }
                         .modifier(FadedTabContent(entrance: entrance(for: .settings)))
-                        .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { nyxDock(for: .settings) }
                     }
                 }
                 .modifier(MinimizesTabBarOnScroll(enabled: !keepsTabBarExpanded))
@@ -895,8 +895,10 @@ struct RootView: View {
     /// Ronda 1 (segunda retomada): la franja del botón de Nyx, al pie de cada pestaña (`safeAreaInset`), justo encima de
     /// la barra de pestañas sea cual sea su alto (encogida, AX-XXXL). Es opaca: las filas pasan por debajo de la franja y
     /// nunca quedan debajo del círculo; el final de cada lista sube por encima de ella.
-    @ViewBuilder private var nyxDock: some View {
-        if showsNyxButton {
+    /// Solo en la pestaña que se ve: las pestañas de detrás siguen montadas y un segundo botón con la misma id confundiría
+    /// a VoiceOver y a las pruebas (un solo botón de Nyx en pantalla).
+    @ViewBuilder private func nyxDock(for owner: AppTab) -> some View {
+        if showsNyxButton && tab == owner {
             NyxDock(newCount: NyxState.shared.newCount, hidden: preferences.privateMode, onTap: { openNyx(.ask) })
                 .transition(.opacity)
         }

@@ -649,7 +649,7 @@ private struct BalanceRow: View {
                 origin: info.origin,
                 setAt: info.setAt,
                 now: now,
-                calendar: DateText.madridCalendar
+                calendar: .autoupdatingCurrent
             )
         }
         guard let info else { return "Sin saldo todavía" }

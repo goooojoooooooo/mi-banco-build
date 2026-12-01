@@ -175,10 +175,13 @@ private func prePeelTokens(from text: String) -> [String] {
 /// Abreviaturas de extracto que se escriben enteras: «Fcia» y «Fcia.» son una farmacia.
 private let abbreviations: [String: String] = ["fcia": "farmacia", "fcia.": "farmacia"]
 
-/// «Farm.» solo es una farmacia delante del nombre de su titular («Farm. Ldo. Ruiz», «Farm. del Carmen», «Farm. María
-/// López»): «Farm. Fresh» o «Farm Shop» no.
-private let pharmacyOwnerWords: Set<String> = ["ldo", "lda", "ldos", "ldas", "del", "de", "la", "el", "san", "santa", "sta",
-                                               "dr", "dra", "hnos", "hermanos"]
+/// «Farm.» solo es una farmacia delante de su titular: un «Ldo.», «Lda.», «Lcdo.», «Dr.», «Dra.» o «Hnos.» («Farm. Ldo. Ruiz») o un nombre de
+/// pila, también tras un artículo o preposición («Farm. María López», «Farm. del Carmen»). Los artículos solos no bastan:
+/// «Farm. La Granja», «Farm. El Rancho» y «Farm. Fresh» no son farmacias.
+private let pharmacistMarkers: Set<String> = ["ldo", "lda", "ldos", "ldas", "lcdo", "lcda", "dr", "dra", "hnos", "hermanos"]
+
+/// Lo que puede ir entre «Farm.» y el nombre de pila del titular.
+private let pharmacyNameLinks: Set<String> = ["del", "de", "la", "el", "los", "las", "san", "santa", "sta"]
 
 private func expandAbbreviations(_ text: String) -> String {
     guard text.contains("fcia") || text.contains("farm.") else { return text }
@@ -187,8 +190,15 @@ private func expandAbbreviations(_ text: String) -> String {
         if let whole = abbreviations[words[i]] {
             words[i] = whole
         } else if words[i] == "farm.", i + 1 < words.count {
-            let next = words[i + 1].trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            if pharmacyOwnerWords.contains(next) || firstNames.contains(next) { words[i] = "farmacia" }
+            let dots = CharacterSet(charactersIn: ".")
+            var j = i + 1
+            let next = words[j].trimmingCharacters(in: dots)
+            if pharmacistMarkers.contains(next) {
+                words[i] = "farmacia"
+                continue
+            }
+            while j < words.count, pharmacyNameLinks.contains(words[j].trimmingCharacters(in: dots)) { j += 1 }
+            if j < words.count, firstNames.contains(words[j].trimmingCharacters(in: dots)) { words[i] = "farmacia" }
         }
     }
     return words.joined(separator: " ")
@@ -246,23 +256,39 @@ private func peel(_ input: [String]) -> [String] {
     return tokens
 }
 
-/// true si TODO lo que va detrás de una cadena es de una tienda (números o códigos de tienda, el país, ciudades,
-/// provincias, centros comerciales) y hay al menos un número/código de tienda o un centro comercial: «135 MADRID
-/// PLENILUNIO», «18145», «PARQUESUR», «LA VAGUADA», «GRAN VIA 2». Una ciudad o el país solos no bastan («Zara Toledo»
-/// puede ser una persona), ni nada que no se reconozca («3 López», «Madrid García», «of Thrones»).
+/// Palabras de canal o de línea de una marca que, detrás de un alias corto, prueban que es la tienda: «ZARA.COM»,
+/// «MANGO OUTLET», «DIA EXPRESS», «BP ESTACION 123», «UBER ONE», «APPLE PAY», «O2 ONLINE». Tabla cerrada. «store» y
+/// «shop» no están: son otro negocio («Apple Store» es la tienda física, no la suscripción de apple.com).
+private let shopTailWords: Set<String> = [
+    "com", "es", "eu", "net", "online", "web", "app", "internet", "ecommerce", "home", "kids", "man", "woman", "teen",
+    "outlet", "express", "city", "go", "one", "plus", "pay", "eats", "trip", "rides", "pending", "drive", "fibra",
+    "recarga", "estacion", "servicio", "recharge", "order", "market", "gasolinera", "espana", "spain", "iberia",
+    "iberica", "copenhagen",
+]
+
+/// Formas jurídicas que, detrás de un alias corto, prueban que es una empresa: una persona no lleva «S. Coop.» ni «SL».
+/// Palabras enteras, de más a menos palabras. Las de puntos («S.L.») y las inequívocas en medio («SLU», «SCOOP») ya las
+/// quita `prePeelTokens`, y entonces el alias queda solo, que también casa.
+private let shopTailLegalForms: [[String]] = [
+    ["s", "l", "u"], ["s", "a", "u"], ["s", "l", "l"], ["s", "a", "s"],
+    ["s", "coop"], ["s", "l"], ["s", "a"], ["s", "c"], ["c", "b"], ["b", "v"],
+    ["scoop"], ["sl"], ["slu"], ["sa"], ["sau"], ["sll"], ["sc"], ["cb"], ["ltd"], ["gmbh"], ["bv"], ["sas"], ["inc"],
+]
+
+/// ¿Es de una tienda lo que va detrás de un alias corto? `tokens`: las palabras SIN pelar que siguen al alias. Cada palabra
+/// es:
+/// - prueba: un número o código de tienda de 2 cifras o más, un centro comercial («plenilunio», «la vaguada», «gran
+///   via»), una palabra de canal o línea de la marca (`shopTailWords`) o una forma jurídica (`shopTailLegalForms`);
+/// - neutra: una sola cifra, el país, una ciudad o provincia, otra forma jurídica, una etiqueta de tienda («tienda»,
+///   «suc») u otra palabra con cifras;
+/// - persona: un nombre de pila o cualquier otra palabra sin cifra («López», «of», «bar»).
+/// true si no hay ninguna palabra de persona y hay al menos una prueba: «135 MADRID PLENILUNIO», «.COM», «ES 1234
+/// MADRID». «Zara León», «Zara Toledo», «Zara 2» y «ZARA MADRID» no (solo neutras); «Zara López» y «Zara Online López»
+/// tampoco. Quien llama mira antes si no hay nada detrás.
 func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
     var rest = tokens
     var proof = false
     parsing: while let first = rest.first {
-        if isStoreNumberOrCode(first) || shoppingCentres.contains(first) {
-            proof = true
-            rest = rest.dropFirst()
-            continue parsing
-        }
-        if trailingCountryCodes.contains(first) || singleWordSpanishPlaces.contains(first) {
-            rest = rest.dropFirst()
-            continue parsing
-        }
         for centre in multiWordShoppingCentres where rest.starts(with: centre) {
             proof = true
             rest = rest.dropFirst(centre.count)
@@ -272,9 +298,40 @@ func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
             rest = rest.dropFirst(place.count)
             continue parsing
         }
-        return false
+        for legal in shopTailLegalForms where rest.starts(with: legal) {
+            proof = true
+            rest = rest.dropFirst(legal.count)
+            continue parsing
+        }
+        for legal in trailingLegalSuffixes where rest.starts(with: legal) {
+            rest = rest.dropFirst(legal.count)
+            continue parsing
+        }
+        if shoppingCentres.contains(first) || shopTailWords.contains(first) {
+            proof = true
+        } else if isStoreNumberOrCode(first) {
+            // Una sola cifra («Zara 2») no prueba nada, pero tampoco lo descarta («Zara 2 Plenilunio»).
+            if first.count >= 2 { proof = true }
+        } else if trailingCountryCodes.contains(first) || singleWordSpanishPlaces.contains(first)
+                    || storeNumberLabels.contains(first) || first.contains(where: { $0.isNumber }) {
+            // Neutra.
+        } else {
+            return false
+        }
+        rest = rest.dropFirst()
     }
     return proof
+}
+
+/// true si el texto empieza por «día» (con tilde, o «dia» en minúsculas) y un número de 1 o 2 cifras («Día 15», «día 3
+/// Madrid»): una fecha escrita como concepto. «DIA 15», «DIA 18145» y «DIA Madrid 4521» son la cadena Dia. `tokens`:
+/// las palabras sin pelar; `raw`: el texto original, que conserva la tilde y las mayúsculas.
+func startsWithDayOfMonth(_ tokens: [String], raw: String) -> Bool {
+    guard tokens.count >= 2, tokens[0] == "dia" else { return false }
+    let number = tokens[1]
+    guard (1...2).contains(number.count), number.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+    guard let word = raw.split(whereSeparator: { $0 == " " }).first else { return false }
+    return word.contains("í") || word.contains("Í") || word == "dia"
 }
 
 /// Quita formas jurídicas con puntos (`s.l.u.`, `s.a.u.`, `s.l.`, `s.a.`, `s.r.l.`, `s.a.s.`, `b.v.`, `s.coop.`)

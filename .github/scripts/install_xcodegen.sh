@@ -13,7 +13,8 @@ BIN="${WORKDIR}/xcodegen/bin/xcodegen"
 if [ ! -x "$BIN" ]; then
   rm -rf "$WORKDIR"
   mkdir -p "$WORKDIR"
-  curl -fsSL --proto '=https' --tlsv1.2 "$URL" -o "$ZIP"
+  # La descarga falla a veces en el runner (curl 56 / HTTP 618): se reintenta. La huella SHA-256 de abajo sigue mandando.
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 6 --retry-all-errors --retry-delay 5 --retry-max-time 180 "$URL" -o "$ZIP"
   printf '%s  %s\n' "$SHA256" "$ZIP" | shasum -a 256 -c -
   unzip -q "$ZIP" -d "$WORKDIR"
   rm -f "$ZIP"

@@ -349,8 +349,11 @@ private struct CardFlyer: View {
     private func probe(_ labelOpacity: Double, balance: Double) -> Bool {
         #if DEBUG
         if DemoMode.isActive {
+            // Mientras la copia espera quieta a la cabecera (ruta sin recorrido) no ha «llegado» a ningún sitio: si no,
+            // la sonda contaría como tiempo muerto todo el vuelo.
+            let left = route.length > 0 ? clock.remaining(over: route.length) : .infinity
             PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, balanceOpacity: balance,
-                                                    remaining: clock.remaining(over: route.length), fading: fading)
+                                                    remaining: left, fading: fading)
         }
         #endif
         return true

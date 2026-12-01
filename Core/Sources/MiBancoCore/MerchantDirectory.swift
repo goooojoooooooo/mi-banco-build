@@ -34,24 +34,36 @@ public func merchantDomain(for merchant: String) -> String? {
 }
 
 /// Con `isShop` false (envíos, ingresos, avisos sin " en "), los alias cortos o ambiguos ("Zara", "Mango", "HM", "Game"...)
-/// no casan nunca: pueden ser una persona o una "HM Hospitales". Con `isShop` true casan si lo que sigue
-/// solo parece tienda/ciudad/número ("ZARA ES 1234 MADRID"), no otro negocio ("Mango Bar", "Shell Mercado").
+/// no casan nunca: pueden ser una persona o una "HM Hospitales". Con `isShop` true casan si no llevan nada detrás o si
+/// lo que sigue, en las palabras SIN pelar, es de una tienda ("ZARA.COM", "ZARA ES 1234 MADRID", "TIGER LA VAGUADA",
+/// ver `isShopTail`); no con otro negocio ("Mango Bar") ni con una persona ("Zara López", "Zara León", "Zara 2").
+/// «Día 15» es una fecha, no la cadena. Sin código de comercio (MCC): quien lo tenga usa `spendingCategory`.
 public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
-    merchantDomain(for: merchant, cleaned: cleanedMerchantTokens(merchant).cleaned, isShop: isShop)
+    let names = cleanedMerchantTokens(merchant)
+    return merchantDomain(for: merchant, cleaned: names.cleaned, unpeeled: names.unpeeled, isShop: isShop, hasMCC: false)
 }
 
-/// Igual, con el nombre limpio ya calculado (`cleanedMerchantTokens(merchant).cleaned`): `spendingCategory` limpia una vez.
-func merchantDomain(for merchant: String, cleaned: [String], isShop: Bool) -> String? {
-    // Primero sobre el nombre limpio (sin pasarelas, formas jurídicas, ciudades ni códigos de tienda).
-    if !cleaned.isEmpty, let hit = longestAlias(in: cleaned, isShop: isShop) { return hit }
+/// Igual, con el nombre ya limpiado (`cleanedMerchantTokens(merchant)`): `spendingCategory` limpia una vez. Con código de
+/// comercio (`hasMCC`), un alias corto en una compra en tienda casa como antes: basta con que no siga otro negocio.
+func merchantDomain(for merchant: String, cleaned: [String], unpeeled: [String], isShop: Bool, hasMCC: Bool) -> String? {
+    let ambiguousAllowed = isShop && !startsWithDayOfMonth(unpeeled, raw: merchant)
+    func alias(in tokens: [String], tail: [String]) -> String? {
+        longestAlias(in: tokens, tail: tail, ambiguousAllowed: ambiguousAllowed, requireShopTail: !hasMCC)
+    }
+    // Primero sobre el nombre limpio (sin pasarelas, formas jurídicas, ciudades ni códigos de tienda); lo que sigue al
+    // alias se mira sin pelar.
+    if !cleaned.isEmpty, let hit = alias(in: cleaned, tail: unpeeled) { return hit }
 
     // Respaldo sobre el nombre normalizado (cubre p. ej. «GOOGLE *Play» -> google.com, «PAYPAL *1234» -> paypal.com, «Uber BV»).
     let tokens = normalizeMerchant(merchant).split(separator: " ").map(String.init)
     guard !tokens.isEmpty else { return nil }
     var start = 0
     while start < tokens.count - 1, processorPrefixes.contains(tokens[start]) { start += 1 }
-    if start > 0, let hit = longestAlias(in: Array(tokens[start...]), isShop: isShop) { return hit }
-    return longestAlias(in: tokens, isShop: isShop)
+    if start > 0 {
+        let rest = Array(tokens[start...])
+        if let hit = alias(in: rest, tail: rest) { return hit }
+    }
+    return alias(in: tokens, tail: tokens)
 }
 
 /// El dominio de una cadena de alias corto o ambiguo («Game», «Dia», «Zara») cuando el texto es la cadena y, detrás,
@@ -60,8 +72,11 @@ func merchantDomain(for merchant: String, cleaned: [String], isShop: Bool) -> St
 /// García», «Zara Toledo», «Game of Thrones Tour», «Juan Game». Nunca da una entrada de suscripción («Max 24 Horas»).
 /// Quien llama comprueba que no hay señal de pago a persona ni MCC. `unpeeled` son las palabras sin pelar de
 /// `cleanedMerchantTokens`. Solo mira los alias ambiguos por su primera palabra (tabla precalculada).
-func shopContextDomain(unpeeled: [String]) -> String? {
-    guard let first = unpeeled.first, let entries = shopContextAliases[first] else { return nil }
+func shopContextDomain(unpeeled: [String], raw: String) -> String? {
+    guard let first = unpeeled.first, let entries = shopContextAliases[first],
+          !startsWithDayOfMonth(unpeeled, raw: raw) else {
+        return nil
+    }
     var best: AliasEntry?
     for entry in entries {
         let alias = entry.tokens
@@ -119,7 +134,10 @@ public var merchantDirectoryDomains: [String] {
 
 // MARK: - Tabla
 
-private func longestAlias(in tokens: [String], isShop: Bool) -> String? {
+/// `ambiguousAllowed`: los alias cortos pueden casar (compra en tienda). `requireShopTail` (sin código de comercio):
+/// entonces, lo que sigue al alias en `tail` (las palabras sin pelar) no puede ser de una persona y tiene que probar la
+/// tienda (`isShopTail`), o no haber nada.
+private func longestAlias(in tokens: [String], tail: [String], ambiguousAllowed: Bool, requireShopTail: Bool) -> String? {
     var best: (length: Int, domain: String)?
     for entry in aliasTable {
         let alias = entry.tokens
@@ -127,9 +145,16 @@ private func longestAlias(in tokens: [String], isShop: Bool) -> String? {
         // Algunos alias solo valen como nombre completo ("Bizum" sí; "Bizum de Laura" es una persona).
         if entry.exactOnly && alias.count != tokens.count { continue }
         if entry.ambiguous {
-            guard isShop else { continue }
-            let rest = tokens[alias.count...]
-            if rest.contains(where: { genericMerchantWords.contains($0) || otherBusinessWords.contains($0) }) { continue }
+            guard ambiguousAllowed else { continue }
+            // Un alias con cifra («O2 MADRID») no es un nombre: basta, como con MCC, con que no siga otro negocio.
+            if requireShopTail && !entry.hasDigit {
+                // «Zara López», «Zara León», «Zara 2»: una persona, no la cadena. «ZARA.COM», «MANGO OUTLET»: la tienda.
+                let after = tail.starts(with: alias) ? tail[alias.count...] : tokens[alias.count...]
+                if !after.isEmpty, !isShopTail(after) { continue }
+            } else {
+                let rest = tokens[alias.count...]
+                if rest.contains(where: { genericMerchantWords.contains($0) || otherBusinessWords.contains($0) }) { continue }
+            }
         }
         if alias.count > (best?.length ?? 0) { best = (alias.count, entry.domain) }
     }
@@ -142,20 +167,23 @@ private struct AliasEntry: Sendable {
     let exactOnly: Bool
     /// Alias corto o palabra corriente: solo en una compra en tienda (ver `merchantDomain(for:isShop:)`).
     let ambiguous: Bool
+    /// El alias lleva una cifra («O2»): no puede ser el nombre de una persona.
+    let hasDigit: Bool
 }
 
 private let aliasTable: [AliasEntry] = merchantAliases.flatMap { entry in
     entry.aliases.map { alias in
         let normalized = normalizeMerchant(alias)
         return AliasEntry(tokens: normalized.split(separator: " ").map(String.init), domain: entry.domain,
-                          exactOnly: exactOnlyDomains.contains(entry.domain), ambiguous: ambiguousAliases.contains(normalized))
+                          exactOnly: exactOnlyDomains.contains(entry.domain), ambiguous: ambiguousAliases.contains(normalized),
+                          hasDigit: normalized.contains(where: { $0.isNumber }))
     }
 }
 
 /// Alias cortos o que son palabras/nombres corrientes.
 private let ambiguousAliases: Set<String> = [
     "hm", "h m", "h and m", "bp", "dia", "digi", "mango", "orange", "apple", "steam", "bolt", "shell", "zara",
-    "vips", "consum", "galp", "nike", "max", "hbo", "primor", "lowi", "yelmo", "alsa", "uber", "temu", "fnac",
+    "vips", "consum", "galp", "nike", "hbo", "primor", "lowi", "yelmo", "alsa", "uber", "temu", "fnac",
     "game", "tgb", "kfc", "ikea", "o2", "cex", "jysk", "tiger", "rodilla", "ginos", "lateral", "spar", "lupa",
     "veritas", "melia",
 ]
@@ -401,7 +429,7 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     ("obramat.es", ["Obramat", "Bricomart"]),
     ("bricodepot.es", ["Brico Depot", "Bricodepot"]),
     ("conforama.es", ["Conforama"]),
-    ("jysk.es", ["JYSK"]),
+    ("jysk.es", ["JYSK", "JYSK DBL"]), // «JYSK DBL IBERIA», la sociedad española de JYSK
     ("maisonsdumonde.com", ["Maisons du Monde"]),
     ("flyingtiger.com", ["Flying Tiger", "Tiger", "Tiger Stores"]),
     ("ale-hop.org", ["Ale-Hop", "Ale Hop", "Alehop"]),

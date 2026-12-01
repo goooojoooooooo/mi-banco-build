@@ -241,6 +241,15 @@ final class PantallasUITests: XCTestCase {
         assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "30", "-MiBancoDemoStallAt", "cadaFotograma"])
     }
 
+    /// Cierre, ronda 3: paradas más largas justo antes de posarse (400 y 800 ms).
+    func testLandingHasNoDoubleExposureWithALongStallBeforeLanding() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "400", "-MiBancoDemoStallAt", "antesDePosar"])
+    }
+
+    func testLandingHasNoDoubleExposureWithAVeryLongStallBeforeLanding() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "800", "-MiBancoDemoStallAt", "antesDePosar"])
+    }
+
     func testLandingHasNoDoubleExposureWithAStallAtTakeOff() throws {
         assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "despegue"])
     }

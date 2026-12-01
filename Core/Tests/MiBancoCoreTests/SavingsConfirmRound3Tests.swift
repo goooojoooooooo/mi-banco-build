@@ -40,8 +40,9 @@ private func id(_ l: Ledger, _ ref: String) -> UUID? {
     @Test func cancelledTransferRedoneWithTheSameAmountCountsTheNewOne() {
         // P1 (pendiente del día 9, visto antes de poner la base: ya estaba dentro) se cancela. El dueño pone la base el
         // día 10 a las 10:00 y la consulta de después de guardar la cubre (10:01). Por la tarde rehace el traspaso: P2. Al día
-        // siguiente P1 y P2 desaparecen y llega B2, el apuntado de P2 con otra clave. B2 cuenta (P2 era posterior); el
-        // «ya estaba» de P1 no se lo lleva.
+        // siguiente P1 y P2 desaparecen y llega B2 con otra clave. Ronda 5 (regla del controlador): los dos caben en la
+        // ventana de B2 y llevan a resultados distintos, así que ya no decide «el más cercano»: B2 queda por confirmar. El
+        // «ya estaba» de P1 no se lo lleva en silencio, y al responder «No, súmalo» el nuevo cuenta.
         var l = Ledger(state: LedgerState())
         reconcile(&l, [record("p1", .transactionDay(nov(9)), status: .pending)], now: nov(9, 20))
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
@@ -51,10 +52,14 @@ private func id(_ l: Ledger, _ ref: String) -> UUID? {
         #expect(moved(l, now: nov(10, 20)) == 2_000)
         reconcile(&l, [record("b2", .bookingDay(nov(11)), status: .booked)], now: nov(11, 9))
         #expect(l.state.movements.map(\.bankRef) == ["b2"])
-        #expect(moved(l, now: nov(11, 20)) == 2_000)
-        #expect(l.savingsTransfersToConfirm(now: nov(11, 20)).isEmpty)
-        // Y una consulta más tarde no lo cambia (la lista de espera no lo empareja: llegó en la misma consulta).
+        #expect(moved(l, now: nov(11, 20)) == 0)
+        #expect(l.savingsTransfersToConfirm(now: nov(11, 20)).map(\.bankRef) == ["b2"])
+        // Y una consulta más tarde no lo cambia.
         reconcile(&l, [record("b2", .bookingDay(nov(11)), status: .booked)], now: nov(11, 14))
+        #expect(l.savingsTransfersToConfirm(now: nov(11, 20)).map(\.bankRef) == ["b2"])
+        if let doubtful = l.savingsTransfersToConfirm(now: nov(11, 20)).first {
+            l.answerSavingsTransfer(id: doubtful.id, alreadyIncluded: false)
+        }
         #expect(moved(l, now: nov(11, 20)) == 2_000)
     }
 

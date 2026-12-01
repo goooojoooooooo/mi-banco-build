@@ -87,28 +87,33 @@ private func cancelledYesRedoneAdd() -> Ledger {
     }
 
     @Test func cancelledYesVanishesWhileTheRedoneStaysAndItsBookedRowArrives() {
-        // `pc` («Sí, ya estaba») desaparece; llegan juntos `p2` (sigue pendiente) y `b2`, su apuntado con otra clave. Los
-        // dos pendientes empatan para `b2`: el «ya estaba» de `pc` no pasa; `b2` queda por confirmar, nunca fuera en silencio.
+        // `pc` («Sí, ya estaba») desaparece; llegan juntos `p2` (sigue pendiente) y `b2`, un apuntado con otra clave que puede
+        // ser de cualquiera de los dos. El «ya estaba» de `pc` no pasa: `b2` queda por confirmar, nunca fuera en silencio, y
+        // `p2`, que sigue, conserva lo suyo (ronda 5: cuenta por sí mismo).
         var l = cancelledAndRedone()
         reconcile(&l, [pending("p2"), booked("b2")], now: nov(10, 18))
         #expect(refs(l) == ["b2", "p2"])
         #expect(asked(l, now: nov(10, 20)) == ["b2"])
-        #expect(l.state.savings?.transferAnswers?[id(l, "b2")!.uuidString] == nil)
-        // El dueño responde «No, súmalo»: cuenta una vez, también cuando `p2` se va.
-        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: false)
         #expect(moved(l, now: nov(10, 20)) == 2_000)
-        reconcile(&l, [booked("b2")], now: nov(11, 9))
-        #expect(refs(l) == ["b2"])
+        #expect(l.state.savings?.transferAnswers?[id(l, "b2")!.uuidString] == nil)
+        // El dueño responde que `b2` ya estaba (era el primero): el rehecho sigue contando una vez, también al apuntarse.
+        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: true)
+        #expect(moved(l, now: nov(10, 20)) == 2_000)
+        let redone = id(l, "p2")
+        reconcile(&l, [booked("b2"), booked("b3", day: 11)], now: nov(11, 9))
+        #expect(refs(l) == ["b2", "b3"])
+        #expect(id(l, "b3") == redone)
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).isEmpty)
     }
 
-    @Test func nothingChangesWhileBothPendingRowsAndTheBookedRowArePresent() {
-        // Los tres presentes: un traspaso excluido y otro contado, sea cual sea el par.
+    @Test func bookedRowArrivingWhileBothPendingRowsStayIsAsked() {
+        // Los tres presentes (ronda 5): el apuntado tiene dos pendientes posibles con resultados distintos, así que se
+        // pregunta; los pendientes, que siguen, conservan lo suyo: uno fuera y otro contado.
         var l = cancelledAndRedone()
         reconcile(&l, [pending("pc"), pending("p2"), booked("b2")], now: nov(10, 18))
         #expect(moved(l, now: nov(10, 20)) == 2_000)
-        #expect(asked(l, now: nov(10, 20)).isEmpty)
+        #expect(asked(l, now: nov(10, 20)) == ["b2"])
     }
 
     @Test func bothPendingRowsVanishInTheSyncWhereTheBookedRowArrives() {
@@ -159,12 +164,16 @@ private func cancelledYesRedoneAdd() -> Ledger {
     // MARK: A · «No, súmalo» explícito
 
     @Test func explicitAddCountsOnceWhenBothPendingRowsVanishTogether() {
+        // Ronda 5: «Sí» en uno y «No, súmalo» en el otro llevan a resultados distintos para el apuntado: se pregunta (ninguna
+        // respuesta se aplica por identidad). Al responder «No, súmalo», cuenta exactamente una vez.
         var l = cancelledYesRedoneAdd()
         reconcile(&l, [booked("b2", day: 11)], now: nov(11, 9))
         #expect(refs(l) == ["b2"])
+        #expect(asked(l, now: nov(11, 20)) == ["b2"])
+        #expect(moved(l, now: nov(11, 20)) == 0)
+        #expect(l.state.savings?.transferAnswers == nil)
+        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: false)
         #expect(moved(l, now: nov(11, 20)) == 2_000)
-        #expect(asked(l, now: nov(11, 20)).isEmpty)
-        #expect(l.state.savings?.transferAnswers?[id(l, "b2")!.uuidString] == .add)
         // Otra consulta no lo cambia: la lista de espera no toca un apuntado con respuesta.
         reconcile(&l, [booked("b2", day: 11)], now: nov(11, 14))
         #expect(moved(l, now: nov(11, 20)) == 2_000)
@@ -172,30 +181,37 @@ private func cancelledYesRedoneAdd() -> Ledger {
     }
 
     @Test func explicitAddCountsOnceWhenTheCancelledOneVanishesFirst() {
+        // El cancelado («Sí») se va y llega `b2` mientras el rehecho («No, súmalo») sigue: `b2` se pregunta y el rehecho
+        // sigue contando por sí mismo, con su respuesta intacta.
         var l = cancelledYesRedoneAdd()
         reconcile(&l, [pending("p2"), booked("b2")], now: nov(10, 18))
         #expect(refs(l) == ["b2", "p2"])
         #expect(moved(l, now: nov(10, 20)) == 2_000)
-        #expect(asked(l, now: nov(10, 20)).isEmpty)
+        #expect(asked(l, now: nov(10, 20)) == ["b2"])
+        #expect(l.state.savings?.transferAnswers?[id(l, "p2")!.uuidString] == .add)
+        // El rehecho se va sin otro apuntado: `b2` sigue por confirmar y, al responder «No, súmalo», cuenta una vez.
         reconcile(&l, [booked("b2")], now: nov(11, 9))
         #expect(refs(l) == ["b2"])
+        #expect(asked(l, now: nov(11, 20)) == ["b2"])
+        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: false)
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).isEmpty)
-        #expect(l.state.savings?.transferAnswers?[id(l, "b2")!.uuidString] == .add)
     }
 
     @Test func explicitAddCountsOnceWhenTheCancelledOneLingers() {
-        // `p2` («No, súmalo») se va y llega `b2`; el cancelado `pc` («Sí, ya estaba») sigue un día más. El «súmalo» manda.
+        // `p2` («No, súmalo») se va y llega `b2`; el cancelado `pc` («Sí, ya estaba») sigue un día más. Resultados distintos:
+        // se pregunta; el «ya estaba» de `pc` nunca se queda en `b2`, ni cuando `pc` por fin se va.
         var l = cancelledYesRedoneAdd()
         reconcile(&l, [pending("pc"), booked("b2")], now: nov(10, 18))
         #expect(refs(l) == ["b2", "pc"])
-        #expect(moved(l, now: nov(10, 20)) == 2_000)
-        #expect(asked(l, now: nov(10, 20)).isEmpty)
+        #expect(asked(l, now: nov(10, 20)) == ["b2"])
         reconcile(&l, [booked("b2")], now: nov(11, 9))
         #expect(refs(l) == ["b2"])
+        #expect(asked(l, now: nov(11, 20)) == ["b2"])
+        #expect(l.state.savings?.transferAnswers == nil)
+        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: false)
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).isEmpty)
-        #expect(l.state.savings?.transferAnswers?[id(l, "b2")!.uuidString] == .add)
     }
 
     // MARK: A · dos traspasos de verdad distintos, mismo importe, mismo día
@@ -231,8 +247,9 @@ private func cancelledYesRedoneAdd() -> Ledger {
     }
 
     @Test func oneInsideTheBaselineAndOneLaterAreNeverMerged() {
-        // `p1` se vio antes de la base (ya estaba dentro); `p2` es posterior. Los dos se apuntan el mismo día: uno cuenta y
-        // el otro, que hereda la duda del «ya estaba» implícito, se pregunta. Ninguno se funde con el otro.
+        // `p1` se vio antes de la base (ya estaba dentro); `p2` es posterior. Los dos se apuntan el mismo día: cada apuntado
+        // puede ser de cualquiera y los resultados son distintos, así que se pregunta por los dos (ronda 5). Con un «Sí» y un
+        // «No, súmalo» queda uno contado. Ninguno se funde con el otro.
         var l = Ledger(state: LedgerState())
         reconcile(&l, [pending("p1")], now: nov(10, 9))
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
@@ -241,27 +258,26 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(moved(l, now: nov(10, 14)) == 2_000)
         reconcile(&l, [booked("b1", day: 11), booked("b2", day: 11)], now: nov(11, 9))
         #expect(refs(l) == ["b1", "b2"])
-        #expect(moved(l, now: nov(11, 20)) == 2_000)
-        #expect(asked(l, now: nov(11, 20)).count == 1)
-        if let doubtful = l.savingsTransfersToConfirm(now: nov(11, 20)).first {
-            l.answerSavingsTransfer(id: doubtful.id, alreadyIncluded: true)
-        }
+        #expect(moved(l, now: nov(11, 20)) == 0)
+        #expect(asked(l, now: nov(11, 20)) == ["b1", "b2"])
+        l.answerSavingsTransfer(id: id(l, "b1")!, alreadyIncluded: true)
+        l.answerSavingsTransfer(id: id(l, "b2")!, alreadyIncluded: false)
         #expect(moved(l, now: nov(11, 20)) == 2_000)
         #expect(asked(l, now: nov(11, 20)).isEmpty)
     }
 
     @Test func answeringATiedPairOnlyStoresTheAnsweredRow() {
         // Dos pendientes por confirmar y un apuntado que puede ser de cualquiera: responder al apuntado no le pone la
-        // respuesta a un pendiente elegido por desempate; el otro traspaso se sigue preguntando.
+        // respuesta a ningún pendiente; los pendientes se siguen preguntando.
         var l = Ledger(state: LedgerState())
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
         reconcile(&l, [pending("p1"), pending("p2")], now: nov(10, 13))
         reconcile(&l, [pending("p1"), pending("p2"), booked("b1")], now: nov(10, 18))
-        #expect(asked(l, now: nov(10, 20)).count == 2)
+        #expect(asked(l, now: nov(10, 20)) == ["b1", "p1", "p2"])
         l.answerSavingsTransfer(id: id(l, "b1")!, alreadyIncluded: true)
         #expect(l.state.savings?.transferAnswers?.count == 1)
         #expect(l.state.savings?.transferAnswers?[id(l, "b1")!.uuidString] == .alreadyIncluded)
-        #expect(asked(l, now: nov(10, 20)).count == 1)
+        #expect(asked(l, now: nov(10, 20)) == ["p1", "p2"])
         #expect(moved(l, now: nov(10, 20)) == 0)
     }
 
@@ -281,9 +297,9 @@ private func cancelledYesRedoneAdd() -> Ledger {
     }
 
     @Test func olderLingeringPendingNeverExcludesANewerTransferOfAnotherDay() {
-        // Par seguro (días distintos): `p1` es del día 9, de antes de la base; `p2` del día 10, posterior, con su apuntado
-        // `b2` ya en el libro. `p2` se va y el banco sigue dando `p1`: sin marca, `b2` quedaría emparejado con `p1` y fuera
-        // del saldo en silencio. Queda por confirmar.
+        // `p1` es del día 9, de antes de la base; `p2` del día 10, posterior. Llega `b2` (día 11) con los dos presentes:
+        // puede ser de cualquiera (los dos caben en la ventana) y los resultados son distintos, así que se pregunta desde
+        // que llega (ronda 5) y sigue así cuando `p2` se va. `p1` nunca lo deja fuera en silencio.
         var l = Ledger(state: LedgerState())
         reconcile(&l, [pending("p1", day: 9)], now: nov(9, 20))
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
@@ -292,15 +308,17 @@ private func cancelledYesRedoneAdd() -> Ledger {
         #expect(moved(l, now: nov(10, 20)) == 2_000)
         reconcile(&l, [pending("p1", day: 9), pending("p2"), booked("b2", day: 11)], now: nov(11, 9))
         #expect(moved(l, now: nov(11, 10)) == 2_000)
-        #expect(asked(l, now: nov(11, 10)).isEmpty)
+        #expect(asked(l, now: nov(11, 10)) == ["b2"])
         reconcile(&l, [pending("p1", day: 9), booked("b2", day: 11)], now: nov(11, 14))
         #expect(refs(l) == ["b2", "p1"])
         #expect(asked(l, now: nov(11, 20)) == ["b2"])
+        #expect(moved(l, now: nov(11, 20)) == 0)
     }
 
-    @Test func surePairIsStillChangedInPlaceWhileAnOlderPendingLingers() {
-        // Lo mismo, pero `p2` se va en la consulta en que llega `b2` (un día después: par seguro, sin empate con `p1`, que es
-        // dos días anterior): como siempre, el pendiente pasa a apuntado en el sitio y sigue contando sin preguntar.
+    @Test func twoCandidatesOfDifferentDaysAreNotACertainPair() {
+        // Ronda 5: «el más cercano» ya no decide. `p1` (día 9, de antes de la base) sigue y `p2` (día 10, posterior) se va
+        // cuando llega `b2` (día 11): los dos caben en la ventana, así que no hay par cierto ni cambio en el sitio; con
+        // resultados distintos, se pregunta.
         var l = Ledger(state: LedgerState())
         reconcile(&l, [pending("p1", day: 9)], now: nov(9, 20))
         l.setSavings(balanceCents: 100_000, annualRateBasisPoints: nil, now: nov(10, 10))
@@ -309,9 +327,9 @@ private func cancelledYesRedoneAdd() -> Ledger {
         let redone = id(l, "p2")
         reconcile(&l, [pending("p1", day: 9), booked("b2", day: 11)], now: nov(11, 9))
         #expect(refs(l) == ["b2", "p1"])
-        #expect(id(l, "b2") == redone)
-        #expect(moved(l, now: nov(11, 20)) == 2_000)
-        #expect(asked(l, now: nov(11, 20)).isEmpty)
+        #expect(id(l, "b2") != redone)
+        #expect(asked(l, now: nov(11, 20)) == ["b2"])
+        #expect(moved(l, now: nov(11, 20)) == 0)
     }
 }
 
@@ -365,11 +383,11 @@ private func fetches(_ link: BankLinkInfo, _ trigger: SyncTrigger, at now: Date,
         let link = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .open), (nov(20, 14), .open)])
         #expect(!fetches(link, trigger, at: nov(20, 15)))
         #expect(fetches(link, .manual, at: nov(20, 15)))
-        // Dos automáticas y una a mano: queda hueco automático (2 < 3) y hueco total (3 < 4).
-        let mixed = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 14), .open)])
+        // Una automática y dos a mano: queda hueco automático (ronda 5: menos de 2) y hueco total (3 < 4).
+        let mixed = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 14), .manual)])
         #expect(fetches(mixed, trigger, at: nov(20, 15)))
         // Cuatro entre todas: nada más hasta que caduque la más antigua.
-        let full = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 12), .manual), (nov(20, 14), .open)])
+        let full = limitedLink([(nov(20, 6), .firstOpen), (nov(20, 10), .manual), (nov(20, 12), .manual), (nov(20, 14), .manual)])
         #expect(!fetches(full, trigger, at: nov(20, 15)))
     }
 

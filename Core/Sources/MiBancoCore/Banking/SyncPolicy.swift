@@ -187,6 +187,8 @@ public enum SyncPolicy {
                 return .budgetUsed(nextAt: automatic[automatic.count - room].at.addingTimeInterval(24 * 3600))
             }
             if since < userPresentSpacing { return .fresh }
+            // Cierre (B-1): nunca es la cuarta de las 24 h; esa es del dueño («Actualizar ahora»).
+            if !leavesOwnerSlot(window) { return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now) }
             // Unión con Integración: la misma reserva de la mañana que la consulta por aviso (`noticeSkip`). Solo se hace si
             // deja el hueco de la primera apertura del día —la de hoy, si aún falta, y la de mañana— y sin gastar la que se
             // guarda para el dueño (como mucho 2 automáticas y 3 en total con ella). Si se salta, lo del día de la base se
@@ -216,6 +218,8 @@ public enum SyncPolicy {
         if let last = window.last(where: { $0.kind == .notice }), now.timeIntervalSince(last.at) < noticeSpacing {
             return .fresh
         }
+        // Cierre (B-1): nunca es la cuarta de las 24 h; esa es del dueño («Actualizar ahora»).
+        if !leavesOwnerSlot(window) { return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now) }
         let pendingToday = !firstOpenDone(window, now: now, local: local)
         if pendingToday, !leavesFirstOpenRoom(window, adding: 1) {
             return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
@@ -261,6 +265,12 @@ public enum SyncPolicy {
             return .budgetUsed(nextAt: oldest.at.addingTimeInterval(24 * 3600))
         }
         return nil
+    }
+
+    /// Cierre (B-1): la consulta por aviso y la de guardar la remunerada solo se hacen si, contándolas, quedan como mucho
+    /// 3 consultas en las 24 h móviles: la cuarta es siempre del dueño. Las aperturas y «Actualizar ahora» no cambian.
+    private static func leavesOwnerSlot(_ window: [QuotaEntry]) -> Bool {
+        window.count + 1 <= perDay - 1
     }
 
     /// Con `adding` consultas automáticas más, ¿queda sitio para una primera apertura (una automática y no la cuarta)?

@@ -56,6 +56,8 @@ private func fold(_ s: String) -> String {
 private let requestVerbs: Set<String> = [
     "confirma", "confirmar", "aprueba", "aprobar", "autoriza", "autorizar", "approve", "confirm", "authorize",
     "authorise", "verifica", "verificar", "verify",
+    // Cierre: «Abre la app para aprobarlo».
+    "aprobarlo", "aprobarla", "confirmarlo", "confirmarla", "autorizarlo", "autorizarla", "verificarlo", "verificarla",
 ]
 /// «Usa 482913 para…», «Introduce el código…»: solo son una petición si su frase lleva un código o una palabra de código
 /// («Usa Revolut Pay» no lo es).
@@ -81,7 +83,7 @@ private let cardEndingWords: Set<String> = [
     "tarjeta", "card", "no", "n", "num", "numero", "number", "ending", "terminada", "acabada", "cuenta", "account", "ref",
     "referencia",
 ]
-private let cardEndingMarks: Set<Character> = ["•", "*", "·", "#", "x", "X"]
+private let cardEndingMarks: Set<Character> = ["•", "*", "·", "#", "x", "X", "…"]
 /// Las palabras del nombre de la app, que pueden ir delante del texto: ni abren la frase ni son el nombre de un comercio.
 private let appNameWords: Set<String> = ["revolut", "imagin", "imaginbank", "trade", "republic", "traderepublic"]
 
@@ -89,9 +91,19 @@ private let appNameWords: Set<String> = ["revolut", "imagin", "imaginbank", "tra
 /// aviso queda sin leer (o se ignora si es un anuncio claro). Futuro, fallo sin negación e información.
 private let notDoneWords: Set<String> = [
     "recordatorio", "manana", "proximo", "proxima", "proximos", "proximas", "previsto", "prevista", "previstos",
-    "previstas", "vence", "reminder", "upcoming", "scheduled", "due", "unsuccessful", "refused", "limite", "limites",
-    "limit", "limits",
+    "previstas", "vence", "reminder", "upcoming", "scheduled", "due", "unsuccessful", "refused",
+    // Cierre: aprobaciones y futuros que no estaban en las listas («necesita tu aprobación», «requiere autenticación»).
+    // «autoriz…» NO: «Autorización pendiente: 8,40 € en Café Central» es un pago pendiente de verdad.
+    "aprobacion", "approval", "autenticacion", "authentication", "firmar", "necesita", "requiere", "tomorrow",
 ]
+/// Cierre: frases enteras (con sus palabras completas) de lo mismo.
+private let notDoneWholePhrases = [
+    "pendiente de firma", "needs your", "requires your", "se realizara", "se efectuara", "will be taken", "will be debited",
+    "will be collected",
+]
+/// Cierre (punto 6): «límite» / «limit». Solo impiden apuntar una cifra si van en su frase o en el título («Tu límite de
+/// compra es de 500,00 €»); un pie con el límite en otra frase no estropea un pago limpio.
+private let limitWords: Set<String> = ["limite", "limites", "limit", "limits"]
 /// …y frases (sobre las palabras del aviso unidas por un espacio). Las últimas son fallos dichos con una negación: van
 /// aquí para que también cuenten cuando van en otra frase que la cifra («No se ha podido completar. Pago de 12,50 €…»).
 private let notDonePhrases = [
@@ -210,7 +222,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         let hasAmount = everything.matches(of: wideAmountPattern).contains { (wideAmountCents(everything[$0.range]) ?? 0) != 0 }
         guard levels.contains(2) else {
             if hasAmount { return .unreadable }
-            return security ? .noAmount : .ignore
+            return security || hasUnambiguousHappenedPhrase(scanned, anyCode: anyCode) ? .noAmount : .ignore
         }
         if security { return hasAmount ? .unreadable : .noAmount }
         let bodyWording = levels[titleCount...].contains(2)
@@ -225,6 +237,12 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
                 if bodyWording { return .unreadable }
             }
         }
+        // Cierre (m-e): una petición no ignora un aviso que dice sin ambigüedad que algo ya pasó («Has recibido una
+        // transferencia. Verifica el importe en la app»): queda sin leer, con cifra o, sin ella, para el banco. Un
+        // rechazo sigue como siempre.
+        if !folded.contains(where: foldedIsDeclined), hasUnambiguousHappenedPhrase(scanned, anyCode: anyCode) {
+            return hasAmount ? .unreadable : .noAmount
+        }
         return .ignore
     }
     // Un aviso corriente y limpio (sin publicidad, sin negación, sin anulación, sin palabras de seguridad y sin palabras
@@ -235,7 +253,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     // Ronda 5 (N4): con una palabra de futuro, de fallo o de información, nada se apunta.
     let blocked = isNotADoneMovement(scanned)
     let strict = blocked || promo || cancelled || security || foldedHasNegation(everything)
-        || attemptStems.contains(where: { everything.contains($0) })
+        || attemptStems.contains(where: { everything.contains($0) }) || hasLimitWording(scanned)
     let titleText: String = folded[..<titleCount].joined(separator: "\n")
     var sawAmount = false
     var zeroGoverned = false
@@ -526,16 +544,33 @@ private func foldedHasCancellation(_ folded: String) -> Bool {
     return cancelStems.contains(where: { text.contains($0) })
 }
 
-/// ¿Lleva la etiqueta (plegada, lo que va antes de «:») alguna palabra que no es una marca de oferta ni el nombre de la
-/// app? «gana fitness» y «get juice» sí: son un nombre. «consigue», «oferta» y «black friday» no: son un encabezado de
-/// oferta, y lo que sigue nunca se apunta (ronda 5, N2).
+/// ¿Lleva la etiqueta (plegada, lo que va antes de «:») alguna palabra que es un NOMBRE? «gana fitness» y «get juice» sí.
+/// Una palabra no es un nombre si es una marca de oferta, si empieza por la raíz de una («regalo», «regalos»,
+/// «regalamos» por «regal»), si es el nombre de la app o si tiene una o dos letras. Las frases de oferta se quitan con
+/// lo que lleven pegado detrás («black fridays»). «consigue», «oferta», «regalo» y «black fridays» son un encabezado de
+/// oferta, y lo que sigue nunca se apunta (ronda 5, N2; cierre, I-4).
 private func labelHasNameWord(_ label: String) -> Bool {
     var text = label
-    for phrase in promoPhrases { text = text.replacingOccurrences(of: phrase, with: " ") }
-    return text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { word in
-        let w = String(word)
-        return !promoWords.contains(w) && !promoSentenceOpeners.contains(w) && !appNameWords.contains(w)
+    var stems: [String] = []
+    for phrase in promoPhrases {
+        let trimmed = phrase.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains(" ") else {
+            if !trimmed.contains("/") { stems.append(trimmed) }
+            continue
+        }
+        while let found = text.range(of: trimmed) {
+            let end = text[found.upperBound...].firstIndex(where: { !$0.isLetter && !$0.isNumber }) ?? text.endIndex
+            text.replaceSubrange(found.lowerBound..<end, with: " ")
+        }
     }
+    for word in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+        let w = String(word)
+        if w.count <= 2 || appNameWords.contains(w) { continue }
+        if promoWords.contains(where: { w.hasPrefix($0) }) || promoSentenceOpeners.contains(where: { w.hasPrefix($0) })
+            || stems.contains(where: { w.hasPrefix($0) }) { continue }
+        return true
+    }
+    return false
 }
 
 /// Frases fuertes de un movimiento ya hecho. En el aviso, si van antes de la primera marca de su trozo, impiden darlo
@@ -971,6 +1006,11 @@ private func recordableAmount(in line: String, range: Range<String.Index>, title
     if foldedHasNegation(sentence) || foldedHasNegation(maskingSecurityWording(titleText)) { return nil }
     if foldedHasCancellation(sentence) || foldedHasCancellation(titleText) { return nil }
     if attemptStems.contains(where: { sentence.contains($0) || titleText.contains($0) }) { return nil }
+    // Cierre (punto 6): «límite» / «limit» en su frase (fuera del nombre del comercio) o en el título.
+    let limitScope: String = fold(context.rawHead) + " " + region + " " + fold(context.rest) + " " + titleText
+    if limitScope.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { limitWords.contains(String($0)) }) {
+        return nil
+    }
     // El sentido sale de la frase que gobierna, la cifra y lo que va antes del comercio: el nombre del comercio no cuenta.
     let shown: String = isLabel ? String(context.head[governed.start...]) : context.head
     let beforePayee: String = hidden.payee.map { String(context.clause[..<$0.leadStart]) } ?? context.clause
@@ -1023,6 +1063,10 @@ private func hasCodeNumber(_ piece: String) -> Bool {
         // Ni decimales ni miles: nada de «.»/«,» pegado delante, ni detrás seguido de otra cifra.
         if start > 0, chars[start - 1] == "." || chars[start - 1] == "," { continue }
         if end + 1 < chars.count, chars[end] == "." || chars[end] == ",", chars[end + 1].isNumber { continue }
+        // Cierre (m-d): ni parte de una fecha o de una hora («01/12/2026», «12:3045»).
+        let dateMarks: Set<Character> = ["/", "-", ":"]
+        if start >= 2, dateMarks.contains(chars[start - 1]), chars[start - 2].isNumber { continue }
+        if end + 1 < chars.count, dateMarks.contains(chars[end]), chars[end + 1].isNumber { continue }
         var before = start
         while before > 0, chars[before - 1] == " " || chars[before - 1] == "\u{00A0}" { before -= 1 }
         if before > 0, cardEndingMarks.contains(chars[before - 1]) { continue }
@@ -1052,8 +1096,9 @@ nonisolated(unsafe) private let secureLabelPattern = #/(?:3-?d secure|3ds)\s*:/#
 /// Es una duda (1) si un nombre de código abre una frase pero el aviso no trae ningún código («Clave de Sol»), si un
 /// imperativo de petición va en mitad de una frase («Tap to verify…») o si, en una línea sin mayúsculas y minúsculas
 /// mezcladas, no se sabe si lo que sigue al imperativo es un nombre.
-/// En texto con mayúsculas y minúsculas, una palabra con mayúscula inicial que no abre su frase es parte de un nombre
-/// («Compra con tarjeta en PIN UP…») y no cuenta.
+/// En texto con mayúsculas y minúsculas, un nombre de código con mayúscula inicial que no abre su frase es parte de un
+/// nombre («Compra con tarjeta en PIN UP…») y no cuenta. Un imperativo de petición en mitad de la frase es siempre una
+/// duda, lleve o no mayúscula (cierre, I-1).
 private func requestLevel(_ line: String, anyCode: Bool) -> Int {
     let foldedLine = fold(line)
     if ignoredPhrases.contains(where: { foldedLine.contains($0) }) { return 2 }
@@ -1104,24 +1149,22 @@ private func requestLevel(_ line: String, anyCode: Bool) -> Int {
             }
         }
         if hasCodeNumber(piece), words.indices.contains(where: { isCodeWord(words[$0]) && !isName($0) }) { return 2 }
-        if words.indices.contains(where: { $0 > first && requestVerbs.contains(words[$0]) && !isName($0) }) {
+        // Cierre (I-1): un imperativo de petición en mitad de la frase es una duda lleve o no mayúscula inicial («Please
+        // Approve Payment…»); el nombre de un comercio tras « en » / « at » ya lo tapó `scanLine`.
+        if words.indices.contains(where: { $0 > first && requestVerbs.contains(words[$0]) }) {
             level = max(level, 1)
         }
     }
     return level
 }
 
-/// Las palabras (plegadas) de una línea pasada por `scanLine` que cuentan como señal: en texto con mayúsculas y
-/// minúsculas, una palabra con mayúscula inicial que no abre su frase es parte de un nombre («Mañana Café») y no cuenta.
+/// Las palabras (plegadas) de una línea pasada por `scanLine`: todas cuentan como señal, lleven o no mayúscula inicial
+/// (cierre, I-2: «Payment Unsuccessful», «Pago Devuelto»). El nombre de un comercio tras « en » / « at » después de una
+/// cifra gobernada ya lo quitó `scanLine` («Has pagado 5,00 € en Mañana Café» es un pago).
 private func signalWords(_ line: String) -> [String] {
-    let mixed = isMixedCase(line)
     var out: [String] = []
     for piece in promoPieces(line) {
-        for (k, range) in wordRanges(piece).enumerated() {
-            let token = piece[range]
-            if mixed, k > 0, token.first?.isUppercase ?? false { continue }
-            out.append(fold(String(token)))
-        }
+        for range in wordRanges(piece) { out.append(fold(String(piece[range]))) }
     }
     return out
 }
@@ -1134,6 +1177,92 @@ private func isNotADoneMovement(_ scanned: [String]) -> Bool {
         if words.contains(where: { notDoneWords.contains($0) }) { return true }
         let joined: String = words.joined(separator: " ")
         if notDonePhrases.contains(where: { joined.contains($0) }) { return true }
+        let padded: String = " " + joined + " "
+        if notDoneWholePhrases.contains(where: { padded.contains(" " + $0 + " ") }) { return true }
+    }
+    return isFailureStatedWithNegation(scanned)
+}
+
+/// Cierre (I-5): palabras de haber terminado. Con una negación pegada delante («no autorizada», «not approved», «no se
+/// ha efectuado»), en CUALQUIER frase del aviso, el movimiento no se hizo.
+private let completionStems = [
+    "realizad", "autorizad", "aprobad", "procesad", "efectuad", "complet", "approved", "authorised", "authorized",
+    "processed", "successful",
+]
+/// Lo que puede ir entre la negación y la palabra de terminar («no SE HA efectuado», «was not BEEN processed»).
+private let negationGapWords: Set<String> = [
+    "se", "ha", "han", "he", "sido", "fue", "ser", "was", "been", "be", "is", "are", "has", "have", "had", "it", "podido",
+    "posible", "possible", "to", "yet", "aun", "todavia",
+]
+
+/// Las frases de una línea (sin plegar) y si cada una es una pregunta.
+private func sentences(of line: String) -> [(text: String, question: Bool)] {
+    let dots = Set(sentenceDots(line).map(\.lowerBound))
+    var out: [(text: String, question: Bool)] = []
+    var current = ""
+    var index = line.startIndex
+    while index < line.endIndex {
+        let c = line[index]
+        if c == "?" {
+            out.append((current, true))
+            current = ""
+        } else if c == "!" || c == ";" || c == "…" || c == "—" || c == "–" || c.isNewline || (c == "." && dots.contains(index)) {
+            out.append((current, false))
+            current = ""
+        } else {
+            current.append(c)
+        }
+        index = line.index(after: index)
+    }
+    out.append((current, false))
+    return out.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+}
+
+/// Cierre (I-5): ¿dice alguna frase del aviso (líneas pasadas por `scanLine`) que el movimiento NO se hizo, con una
+/// negación pegada a una palabra de terminar? «Operación no autorizada», «Not approved», «It wasn't processed», «No se
+/// ha efectuado». No cuenta una pregunta ni una condición al dueño («Si no has realizado esta compra, bloquea tu
+/// tarjeta», «¿No has realizado esta compra?»): son el pie de seguridad de un pago hecho.
+private func isFailureStatedWithNegation(_ scanned: [String]) -> Bool {
+    for line in scanned {
+        for sentence in sentences(of: line) where !sentence.question {
+            var folded: String = fold(sentence.text)
+                .replacingOccurrences(of: "n't", with: " not ")
+                .replacingOccurrences(of: "n\u{2019}t", with: " not ")
+            if folded.contains("¿") { continue }
+            folded = folded.replacing(numberAbbreviationPattern, with: " ")
+            let words: [String] = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            for (i, word) in words.enumerated() where negationWords.contains(word) {
+                if words[..<i].contains(where: { $0 == "si" || $0 == "if" }) { break }
+                var next = i + 1
+                var gap = 0
+                while next < words.count, negationGapWords.contains(words[next]), gap < 3 {
+                    next += 1
+                    gap += 1
+                }
+                if next < words.count, completionStems.contains(where: { words[next].hasPrefix($0) }) { return true }
+            }
+        }
+    }
+    return false
+}
+
+/// Cierre (punto 6): ¿lleva el aviso «límite» / «limit» fuera del nombre de un comercio? Pasa al camino seguro; solo
+/// impide apuntar la cifra si va en su frase o en el título (`recordableAmount`).
+private func hasLimitWording(_ scanned: [String]) -> Bool {
+    scanned.contains { line in signalWords(line).contains(where: { limitWords.contains($0) }) }
+}
+
+/// Cierre (m-e): ¿lleva el aviso (líneas pasadas por `scanLine`) un verbo de «ya pasó» sin ambigüedad («has pagado»,
+/// «has recibido», «paid», «received», «pago realizado») fuera de la frase de la petición o del rechazo? Entonces una
+/// petición nunca lo ignora: queda sin leer.
+private func hasUnambiguousHappenedPhrase(_ scanned: [String], anyCode: Bool) -> Bool {
+    for line in scanned {
+        for piece in promoPieces(line) {
+            let folded = fold(piece)
+            if foldedIsDeclined(folded) || requestLevel(piece, anyCode: anyCode) > 0 { continue }
+            let words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            if words.contains(where: { governingVerbs.contains(String($0)) }) { return true }
+        }
     }
     return false
 }

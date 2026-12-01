@@ -326,11 +326,12 @@ final class SavingsAccountUITests: XCTestCase {
         let app = launch(["-MiBancoDemoSavingsConfirm", "-MiBancoDemoPersistSavingsAnswers", "-MiBancoDemoSavingsAnswersReset"])
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
         app.tabBars.buttons["Ajustes"].tap()
-        for _ in 0..<5 { app.swipeUp() }
-        // Unión con Nyx fase 2: Ajustes es más largo (sección «Nyx») y tras desplazarse la barra de pestañas de iOS 26 se
-        // queda encogida (solo «Ajustes»); un barrido corto hacia abajo la despliega sin volver arriba de la lista.
+        // Unión con Nyx fase 2: Ajustes es más largo (sección «Nyx»): para quedarse «desplazado hasta abajo» hacen falta
+        // más barridos que los 5 de antes. Si aun así la barra de pestañas de iOS 26 sigue encogida (solo «Ajustes»), se
+        // despliega con barridos hacia abajo, como en `NyxPresenceUITests`.
+        for _ in 0..<12 { app.swipeUp() }
         let home = app.tabBars.buttons["Inicio"]
-        for _ in 0..<3 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .slow) }
+        for _ in 0..<4 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .fast) }
         home.tap()
         let link = any(app, "card-savings-confirm")
         XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")

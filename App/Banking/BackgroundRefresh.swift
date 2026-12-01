@@ -18,6 +18,8 @@ enum BackgroundRefresh {
     /// El Plan 4 añade aquí su tarea de precios.
     static func run() async {
         schedule()
+        // Pantallas: una Live Activity caducada no se queda días en la pantalla bloqueada esperando a que se abra la app.
+        await LiveActivityController.endStale()
         // Segundo plano: nunca envía cabeceras PSU (cupo de 4 cada 24 h).
         _ = await BankSync.shared.refresh(trigger: .background, isUnlocked: false)
         if !Task.isCancelled {

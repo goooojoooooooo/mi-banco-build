@@ -392,7 +392,12 @@ struct BankLinkView: View {
                     Text(bank.displayName)
                         .titan(.cardTitle)
                         .foregroundStyle(Theme.label)
+                        // Igual que el rótulo de la tarjeta que vuela (una línea, mismo ancho): coinciden al posarse.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                // Donde se posa el rótulo de la tarjeta que vuela desde Inicio.
+                .cardFlightLabelDestination()
                 .motionEntrance(0)
 
                 if progress.showsSuccess {
@@ -449,7 +454,9 @@ struct BankLinkView: View {
                     .allowsHitTesting(!clearing)
                 }
             }
-            // Donde aterriza la tarjeta que vuela desde Inicio.
+            // Donde aterriza la tarjeta que vuela desde Inicio: siempre la columna entera (ronda 3, R-1). Sin saldo nada la
+            // estiraba y medía lo que su texto: la tarjeta se posaba estrecha y a la izquierda.
+            .modifier(FlightDestinationWidth())
             .cardFlightDestination()
 
             if !progress.showsSuccess {
@@ -904,5 +911,21 @@ struct BankLinkView: View {
         case .unknownFormat, .empty, .unreadable:
             return "No reconozco este archivo. Usa el CSV que exporta tu banco."
         }
+    }
+}
+
+/// La cabecera donde aterriza la tarjeta que vuela ocupa la columna entera, tenga o no saldo (Pantallas, ronda 3).
+/// Solo DEBUG, `-MiBancoDemoOldLandingSquash`: el defecto de antes (al ancho de su texto), para ver en rojo su prueba.
+private struct FlightDestinationWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.oldLandingSquash {
+            content
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        #else
+        content.frame(maxWidth: .infinity, alignment: .leading)
+        #endif
     }
 }

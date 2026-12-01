@@ -235,6 +235,27 @@ check_privacy_manifests() {
   fi
 }
 
+
+# k) Aviso ampliado (Pantallas): nunca una plataforma vacia. En la extension de avisos, el hueco inicial es minimo
+#    (InitialContentSizeRatio <= 0.05), el texto del aviso lo pone el sistema (DefaultContentHidden: false) y la
+#    extension no depende del grupo de apps (sin application-groups ni ALTAppGroups): todo viaja en el aviso.
+check_aviso_ampliado() {
+  [ -f project.yml ] || return 0
+  local bloque ratio oculto
+  bloque=$(awk '/^  MiBancoNotification:/{d=1; print; next} d && /^  [A-Za-z]/{exit} d{print}' project.yml)
+  [ -n "$bloque" ] || return 0
+  ratio=$(grep -E 'UNNotificationExtensionInitialContentSizeRatio:' <<<"$bloque" | sed -E 's/.*: *//' | tr -d '[:space:]' || true)
+  if [ -z "$ratio" ] || ! awk -v r="$ratio" 'BEGIN { exit !(r + 0 <= 0.05) }'; then
+    fallo "Aviso ampliado: UNNotificationExtensionInitialContentSizeRatio debe ser <= 0.05 (hay: ${ratio:-nada})" "project.yml (MiBancoNotification)"
+  fi
+  oculto=$(grep -E 'UNNotificationExtensionDefaultContentHidden:' <<<"$bloque" | sed -E 's/.*: *//' | tr -d '[:space:]' || true)
+  if [ "$oculto" != "false" ]; then
+    fallo "Aviso ampliado: UNNotificationExtensionDefaultContentHidden debe ser false (hay: ${oculto:-nada})" "project.yml (MiBancoNotification)"
+  fi
+  if grep -qE 'application-groups|ALTAppGroups' <<<"$bloque"; then
+    fallo "Aviso ampliado: la extension de avisos no debe usar el grupo de apps" "project.yml (MiBancoNotification)"
+  fi
+}
 resumen() {
   if [ "$FALLOS" -eq 0 ]; then
     echo "Comprobaciones: OK"
@@ -254,6 +275,7 @@ ejecutar_todo() {
   check_demomode
   check_nombre
   check_privacy_manifests
+  check_aviso_ampliado
 }
 
 # --self-test: cada regla debe detectar su caso en un directorio temporal fuera del repo.
@@ -285,7 +307,7 @@ self_test() {
   printf 'public let appDisplayName = "Onyx"\n' > Core/Sources/MiBancoCore/AppName.swift
   printf 'Text("Mi Banco")\nlet k = "com.mibanco.banking"\nlet x = "Abre MiBanco ya"\nlet a = ["-MiBancoDemoToday", "group.com.mibanco.shared"]\nlet f = "MiBanco-%s.json"\n// en mibanco://cb\n' '\\(dia)' > App/Views/Nombre.swift
   printf '<title>Mi Banco</title>\n' > Redirect/index.html
-  printf 'targets:\n  A:\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n        CFBundleDisplayName: Mi Banco\n' > project.yml
+  printf 'targets:\n  A:\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n        CFBundleDisplayName: Mi Banco\n  MiBancoNotification:\n    info:\n      properties:\n        ALTAppGroups: [g]\n        NSExtension:\n          NSExtensionAttributes:\n            UNNotificationExtensionDefaultContentHidden: true\n            UNNotificationExtensionInitialContentSizeRatio: 0.6\n' > project.yml
   git -c core.autocrlf=false -c core.safecrlf=false add -A >/dev/null 2>&1
   o=$(correr)
   esperar "registros: print" "$o" 'App/Log\.swift:2:'
@@ -317,6 +339,9 @@ self_test() {
   esperar "manifiesto ausente en App" "$o" 'App/PrivacyInfo\.xcprivacy$'
   esperar "manifiesto ausente en NotificationExt" "$o" 'NotificationExt/PrivacyInfo\.xcprivacy$'
   esperar "manifiesto ausente en Widgets" "$o" 'Widgets/PrivacyInfo\.xcprivacy$'
+  esperar "aviso ampliado: hueco inicial grande" "$o" 'InitialContentSizeRatio debe ser <= 0.05 \(hay: 0.6\)'
+  esperar "aviso ampliado: texto del sistema oculto" "$o" 'DefaultContentHidden debe ser false \(hay: true\)'
+  esperar "aviso ampliado: grupo de apps en la extension" "$o" 'extension de avisos no debe usar el grupo de apps'
   esperar "resumen con fallos" "$o" 'Comprobaciones: [0-9]+ fallo'
 
   printf 'UIPasteboard.general\n' > App/MoveMoney/Pasteboard.swift
@@ -332,7 +357,7 @@ self_test() {
   mkdir -p App NotificationExt Widgets Core/Sources/MiBancoCore .github/workflows
   printf 'public let appDisplayName = "Onyx"\n' > Core/Sources/MiBancoCore/AppName.swift
   printf 'let k = "com.mibanco.banking"\nlet s = "mibanco"\nlet t = AppIdentity.displayName\n' > App/Ids.swift
-  printf 'targets:\n  A:\n    sources:\n      - path: App/PrivacyInfo.xcprivacy\n      - path: NotificationExt/PrivacyInfo.xcprivacy\n      - path: Widgets/PrivacyInfo.xcprivacy\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n' > project.yml
+  printf 'targets:\n  A:\n    sources:\n      - path: App/PrivacyInfo.xcprivacy\n      - path: NotificationExt/PrivacyInfo.xcprivacy\n      - path: Widgets/PrivacyInfo.xcprivacy\n    info:\n      properties:\n        CFBundleDisplayName: Onyx\n  MiBancoNotification:\n    info:\n      properties:\n        NSExtension:\n          NSExtensionAttributes:\n            UNNotificationExtensionDefaultContentHidden: false\n            UNNotificationExtensionInitialContentSizeRatio: 0.01\n' > project.yml
   for m in App/PrivacyInfo.xcprivacy NotificationExt/PrivacyInfo.xcprivacy Widgets/PrivacyInfo.xcprivacy; do
     printf '<plist><dict><key>NSPrivacyTracking</key><false/><key>NSPrivacyTrackingDomains</key><array/><key>NSPrivacyCollectedDataTypes</key><array/><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>\n' > "$m"
   done

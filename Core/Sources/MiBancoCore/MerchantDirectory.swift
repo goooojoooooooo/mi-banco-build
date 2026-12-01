@@ -4,6 +4,13 @@
 /// "MERCADONA Torrejón, S.A." -> "mercadona torrejon".
 /// Minúsculas, sin tildes, sin apóstrofos, el resto de signos como espacio y sin sufijos societarios al final.
 public func normalizeMerchant(_ raw: String) -> String {
+    normalizedMerchantMemo.value(for: raw, compute: normalizeMerchantUncached)
+}
+
+private let normalizedMerchantMemo = PureMemo<String, String>(limit: 8_192)
+
+/// `normalizeMerchant` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func normalizeMerchantUncached(_ raw: String) -> String {
     var out = ""
     for ch in raw.lowercased() {
         if ch == "'" || ch == "’" || ch == "`" || ch == "´" { continue }
@@ -45,7 +52,18 @@ public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
 
 /// Igual, con el nombre ya limpiado (`cleanedMerchantTokens(merchant)`): `spendingCategory` limpia una vez. Con código de
 /// comercio (`hasMCC`), un alias corto en una compra en tienda casa como antes: basta con que no siga otro negocio.
+/// `cleaned` y `unpeeled` SIEMPRE salen de `cleanedMerchantTokens(merchant)`, así que la memoria va por el texto.
 func merchantDomain(for merchant: String, cleaned: [String], unpeeled: [String], isShop: Bool, hasMCC: Bool) -> String? {
+    merchantDomainMemo.value(for: MerchantShopKey(text: merchant, isShop: isShop, hasMCC: hasMCC)) {
+        merchantDomainUncached(for: $0.text, cleaned: cleaned, unpeeled: unpeeled, isShop: $0.isShop, hasMCC: $0.hasMCC)
+    }
+}
+
+private let merchantDomainMemo = PureMemo<MerchantShopKey, String?>(limit: 8_192)
+
+/// `merchantDomain(for:cleaned:unpeeled:isShop:hasMCC:)` sin memoria (recorre el directorio hasta tres veces).
+func merchantDomainUncached(for merchant: String, cleaned: [String], unpeeled: [String], isShop: Bool,
+                            hasMCC: Bool) -> String? {
     let ambiguousAllowed = isShop && !startsWithDayOfMonth(unpeeled, raw: merchant)
     func alias(in tokens: [String], tail: [String]) -> String? {
         longestAlias(in: tokens, tail: tail, ambiguousAllowed: ambiguousAllowed, requireShopTail: !hasMCC)

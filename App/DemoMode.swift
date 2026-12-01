@@ -201,7 +201,7 @@ enum DemoMode {
     /// Solo carga cartera en demo cuando se pide alguna pantalla de inversiones o el resumen movido: las capturas previas no cambian.
     static var includesPortfolio: Bool {
         forcesPortfolio || showsImportFeedback || scrollsToInvestments || asksPrices || opensPosition
-            || initialCard == .investments || briefingMode == .busy
+            || initialCard == .investments || briefingMode == .busy || usesBigLedger
     }
 
     /// Entradas del resumen de demo (`-MiBancoDemoBriefing busy|quiet`, con `-MiBancoDemoShortfall` opcional):
@@ -459,6 +459,8 @@ enum DemoMode {
         if onboardingStep != nil {
             return LedgerState()
         }
+        // Tirones: el libro grande, con el volumen de meses de uso real.
+        if usesBigLedger { return BigLedgerFixture.state(now: now) }
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
 
@@ -478,7 +480,7 @@ enum DemoMode {
             calendar.date(byAdding: .month, value: -months, to: date) ?? date
         }
 
-        let balances: [BankID: ManualBalance] = if banksConnected {
+        var balances: [BankID: ManualBalance] = if banksConnected {
             [
                 .rev: ManualBalance(cents: 34_020, setAt: now, origin: .bank, fetchedAt: now),
                 .ima: ManualBalance(cents: 128_455, setAt: now, origin: .bank, fetchedAt: now),
@@ -492,6 +494,8 @@ enum DemoMode {
                 .tr: ManualBalance(cents: 215_000, setAt: now, fromBank: false),
             ]
         }
+        // Pantallas, ronda 3 (`-MiBancoDemoRevolutNoBalance`): Revolut sin saldo, para el posado de una tarjeta sin cifra.
+        if revolutWithoutBalance { balances[.rev] = nil }
 
         // Gasto: lo de este mes se fecha siempre dentro del mes en curso y nunca en el futuro, sea el día que sea.
         // Hora fija (R19): el día sale de la fracción del mes transcurrido y la hora es siempre las 9:00 (hoy, las 0:30),

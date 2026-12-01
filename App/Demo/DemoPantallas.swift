@@ -43,7 +43,8 @@ extension DemoMode {
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
     /// `-MiBancoDemoStallMs <ms>` y `-MiBancoDemoStallAt <punto>` (cierre, ronda 3): el hilo principal se para `ms` ms
     /// (como mucho 1000) una vez por vuelo en el punto pedido: «antesDePosar» (justo antes del fundido), «primerFundido»
-    /// (en el primer fotograma del fundido) o «cabecera» (cuando la cabecera del banco apunta su rótulo por primera vez).
+    /// (en el primer fotograma del fundido), «cabecera» (cuando la cabecera del banco apunta su rótulo por primera vez) o
+    /// «cadaFotograma» (en cada fotograma de la copia, todo el vuelo y el fundido).
     /// Simula el fotograma perdido de un iPhone cargado.
     static var stallMilliseconds: Double? {
         guard isActive, let ms = value(after: "-MiBancoDemoStallMs").flatMap(Double.init), ms.isFinite, ms > 0 else {
@@ -132,7 +133,8 @@ extension DemoMode {
     /// una vez por vuelo, en el punto pedido («antesDePosar», «primerFundido», «cabecera»). Simula un fotograma perdido.
     func stall(at point: String) {
         guard DemoMode.stallPoint == point, let ms = DemoMode.stallMilliseconds, !stalledAt.contains(point) else { return }
-        stalledAt.insert(point)
+        // «cadaFotograma»: en cada fotograma de la copia, todo el vuelo y el fundido (un iPhone cargado de forma sostenida).
+        if point != "cadaFotograma" { stalledAt.insert(point) }
         Thread.sleep(forTimeInterval: ms / 1000)
     }
 
@@ -148,6 +150,7 @@ extension DemoMode {
 
     /// Un sitio nuevo del rótulo de la copia (lo apunta la copia), con su avance `k` y si ya se está fundiendo.
     func traceCopyLabel(_ frame: CGRect, progress: CGFloat, fading: Bool) {
+        stall(at: "cadaFotograma")
         if inCrossFade, let old = traceCopy, hypot(frame.minX - old.minX, frame.minY - old.minY) > 0.25, copyAtFadeKnown {
             traceCopyMoves += 1
         }

@@ -236,6 +236,11 @@ final class PantallasUITests: XCTestCase {
         assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "primerFundido"])
     }
 
+    /// Cierre, ronda 3: carga sostenida, el hilo principal parado 30 ms en cada fotograma de la copia (unos 20 fps).
+    func testLandingHasNoDoubleExposureUnderSustainedLoad() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "30", "-MiBancoDemoStallAt", "cadaFotograma"])
+    }
+
     func testLandingHasNoDoubleExposureWithAStallWhileTheHeaderLaysOut() throws {
         assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "150", "-MiBancoDemoStallAt", "cabecera"])
     }

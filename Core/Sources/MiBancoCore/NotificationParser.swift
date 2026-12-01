@@ -292,10 +292,10 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         merchant = t
         // Título de un pago con tarjeta ("Mercadona" + "Has pagado 12,50 €"): tienda solo si el directorio la conoce.
         // Un título puede ser una persona ("Aitziber Zubizarreta", «Max Schmidt»): de un título nunca se adivina una web.
-        // Integración (m-N5): sin pista de tarjeta o compra en el texto, solo valen los nombres que no son también de
-        // persona (alias no ambiguos); con ella («Pago con tarjeta» + título «Zara»), también los ambiguos.
-        let cardEvidence = bodyWords.contains { cardEvidenceWords.contains($0) }
-        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: cardEvidence) != nil
+        // Integración (m-N5) y unión con plan-1: el directorio ya no casa una persona con nombre de marca («Zara López»,
+        // «Mango García»): un alias corto solo casa solo o con lo de una tienda detrás («ZARA», «ZARA.COM», «MANGO
+        // OUTLET»). Por eso el título se mira como compra en tienda, sin pedir además una pista de tarjeta en el texto.
+        isShop = kind == .payment && hit == nil && !isTransfer && merchantDomain(for: t, isShop: true) != nil
     }
 
     // «Lucía Prados te ha enviado dinero» (el aviso real de Revolut, en cualquier línea y orden): quien envía es una
@@ -372,10 +372,6 @@ private let moneyMovedRoots = [
     // Integración (m-N6). «cobr» a secas no: casa con «cobertura».
     "cobrad", "cobro", "pagad", "adeudo", "domicili", "withdraw", "purchase", "added", "anadid",
 ]
-
-/// Palabras enteras (plegadas) del cuerpo que dicen que el pago fue con tarjeta o una compra: con ellas, el título de un
-/// pago puede ser una tienda de alias ambiguo («Zara»).
-private let cardEvidenceWords: Set<String> = ["tarjeta", "card", "compra", "purchase", "contactless", "tpv"]
 
 // MARK: - Publicidad, duda y seguridad (Integración ronda 4)
 //

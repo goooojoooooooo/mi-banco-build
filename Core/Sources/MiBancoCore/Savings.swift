@@ -490,12 +490,17 @@ extension Ledger {
             var support: [SavingsOutcome: Int] = [:]
             for pending in groupPending { support[outcome(pending), default: 0] += 1 }
             // Se deciden los que aún no tienen nada y de los que se va un pendiente posible. Uno que llega mientras TODOS sus
-            // pendientes posibles siguen espera escondido (`savingsTransferCandidates`): ellos ya llevan la cuenta.
+            // pendientes posibles siguen espera escondido (`savingsTransferCandidates`): ellos ya llevan la cuenta. Como mucho
+            // tantos como pendientes del grupo se van en esta consulta (el más antiguo primero; a igual fecha, por id): cada
+            // decidido sustituye a uno que se va, y los demás siguen escondidos tras los pendientes que quedan.
+            let leavingHere = groupPending.filter { leavingIDs.contains($0.id) }.count
             let toDecide = groupBooked.filter { booked in
                 let key = booked.id.uuidString
                 guard answers[key] == nil, !doubts.contains(key) else { return false }
                 return (pairing.pendingOf[booked.id] ?? []).contains(where: { leavingIDs.contains($0.id) })
             }
+            .sorted { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+            .prefix(leavingHere)
             for booked in toDecide {
                 let candidates = pairing.pendingOf[booked.id] ?? []
                 let results = Set(candidates.map(outcome))

@@ -216,8 +216,8 @@ extension Ledger {
                 }
             }
         }
-        // Remunerada 2 ronda 5: se decide también cuando solo llegan filas (sin borrar nada): un apuntado con varios
-        // pendientes posibles se resuelve al llegar.
+        // Remunerada 2 ronda 5: se llama en toda consulta del banco, también cuando solo llegan filas (sin borrar nada).
+        // Un apuntado con varios pendientes posibles no se resuelve al llegar: se resuelve cuando se va uno de ellos.
         if channel == .bank { carrySavingsAnswers(removing: toDelete, added: Set(report.addedIDs), now: now) }
         if !toDelete.isEmpty {
             state.movements.removeAll { toDelete.contains($0.id) }

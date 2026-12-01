@@ -158,11 +158,16 @@ struct NyxDock: View {
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            NyxPresenceButton(newCount: newCount, hidden: hidden, onTap: onTap)
-                .opacity(buttonVisible ? 1 : 0)
-                .allowsHitTesting(buttonVisible)
-                .accessibilityHidden(!buttonVisible)
-                .animation(motion.fade, value: buttonVisible)
+            // El hueco del círculo siempre mide lo mismo; el círculo solo existe cuando se ve (así no queda un botón
+            // invisible al alcance de VoiceOver ni de las pruebas).
+            ZStack {
+                if buttonVisible {
+                    NyxPresenceButton(newCount: newCount, hidden: hidden, onTap: onTap)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: 52, height: 52)
+            .animation(motion.fade, value: buttonVisible)
         }
         .padding(.trailing, 16)
         .padding(.vertical, Self.verticalPadding)

@@ -247,9 +247,14 @@ final class NyxPresenceUITests: XCTestCase {
         let nyx = app.buttons["nyx-button"]
         guard nyx.exists, nyx.isHittable else { return false }
         let nyxFrame = nyx.frame
-        let dock = element("nyx-dock")
-        XCTAssertTrue(dock.exists, "Falta la franja del botón de Nyx en \(context)")
-        let dockFrame = dock.frame
+        // Ronda 2: el sitio de la franja (su negro llega hasta abajo, detrás de la barra: el contenedor `nyx-dock` mide
+        // también eso).
+        // Las pestañas de detrás también guardan su sitio: vale el de la pestaña que se ve (el que lleva el círculo).
+        let slots = app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").allElementsBoundByIndex
+        let mine = slots.first { $0.exists && $0.frame.insetBy(dx: -1, dy: -1).contains(nyxFrame) }
+        XCTAssertNotNil(mine, "El botón no va dentro del sitio de su franja en \(context)")
+        guard let slot = mine else { return true }
+        let dockFrame = slot.frame
         let window = app.windows.firstMatch.frame
         XCTAssertTrue(dockFrame.insetBy(dx: -1, dy: -1).contains(nyxFrame),
                       "En \(context) el botón (\(nyxFrame)) no va dentro de su franja (\(dockFrame))")
@@ -377,9 +382,9 @@ final class NyxPresenceUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertGreaterThanOrEqual(band.frame.maxY, window.maxY - 1,
                                     "El negro de la franja (\(band.frame)) no llega abajo del todo (\(window)); barra encogida: \(collapsed)")
-        let dock = element("nyx-dock")
-        if dock.exists {
-            XCTAssertLessThanOrEqual(band.frame.minY, dock.frame.minY + 1, "El negro no empieza arriba de la franja")
+        let slot = element("nyx-dock-slot")
+        if slot.exists {
+            XCTAssertLessThanOrEqual(band.frame.minY, slot.frame.minY + 1, "El negro no empieza arriba de la franja")
         }
         XCTAssertTrue(collapsed, "La barra no llegó a encogerse: la prueba no miró el caso")
     }

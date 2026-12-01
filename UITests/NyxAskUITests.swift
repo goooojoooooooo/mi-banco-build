@@ -165,7 +165,8 @@ final class NyxAskUITests: XCTestCase {
     }
 
     private func probeValue() -> String {
-        (element("nyx-mic-probe").value as? String) ?? ""
+        let probe = element("nyx-mic-probe")
+        return probe.exists ? ((probe.value as? String) ?? "") : "sin-sonda"
     }
 
     /// Ronda 1 (C-1): el primer toque del micrófono pide el permiso del sistema (su aviso pone la escena en inactiva).

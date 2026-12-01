@@ -146,15 +146,17 @@ final class NyxListener {
                     allowed = false
                 }
             }
-            NyxPermissionPrompt.end()
             guard allowed else {
+                NyxPermissionPrompt.end()
                 permissionDenied = true
                 announceDenied()
                 return
             }
             permissionDenied = false
-            // El aviso del sistema se acaba de ir: la escena vuelve a activa un instante después.
+            // El aviso del sistema se acaba de ir: la escena vuelve a activa un instante después. Hasta entonces, una
+            // inactiva sigue siendo la del aviso (no cierra la hoja); el segundo plano sí lo cierra todo.
             await waitUntilActive(canListen)
+            NyxPermissionPrompt.end()
         } else if backend.microphonePermission == .denied || backend.speechPermission == .denied {
             permissionDenied = true
             announceDenied()

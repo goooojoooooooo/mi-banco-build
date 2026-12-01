@@ -770,7 +770,7 @@ private func governing(_ head: String) -> Governing? {
 }
 
 /// El comercio o destinatario de una cláusula (sin plegar): dónde empieza su enlace, dónde su nombre y dónde acaba.
-private struct Payee {
+private struct NoticePayee {
     let leadStart: String.Index
     let nameStart: String.Index
     let end: String.Index
@@ -781,7 +781,7 @@ private struct Payee {
 /// Regla 3 (i): lo que va tras « en »/« at »/« a »/« to » después de la cifra es el comercio o el destinatario, también
 /// si empieza por un artículo («en La Primera Taberna»). Para quien paga un ingreso vale « de »/« from » si lo siguiente
 /// empieza por mayúscula o cifra («de Win Ltd») y la línea no va toda en mayúsculas.
-private func payee(in clause: String, line: String) -> Payee? {
+private func payee(in clause: String, line: String) -> NoticePayee? {
     var best: (range: Range<String.Index>, shop: Bool)?
     for lead in payeeLeads {
         guard let r = clause.range(of: lead, options: .caseInsensitive) else { continue }
@@ -797,7 +797,7 @@ private func payee(in clause: String, line: String) -> Payee? {
     }
     guard let found = best else { return nil }
     let end = clause[found.range.upperBound...].firstIndex(where: { payeeStops.contains($0) }) ?? clause.endIndex
-    return Payee(leadStart: found.range.lowerBound, nameStart: found.range.upperBound, end: end, shop: found.shop)
+    return NoticePayee(leadStart: found.range.lowerBound, nameStart: found.range.upperBound, end: end, shop: found.shop)
 }
 
 /// Las palabras de un comercio que NO son su nombre: las que van en minúscula («Zara con cada compra» → «con cada
@@ -810,7 +810,7 @@ private func visiblePayeeWords(_ text: Substring, allCaps: Bool) -> String {
 }
 
 /// La cláusula de una cifra sin el nombre de su comercio, y el comercio (si lo hay).
-private func hidingPayeeName(_ clause: String, line: String) -> (text: String, payee: Payee?) {
+private func hidingPayeeName(_ clause: String, line: String) -> (text: String, payee: NoticePayee?) {
     guard let p = payee(in: clause, line: line) else { return (clause, nil) }
     let kept = visiblePayeeWords(clause[p.nameStart..<p.end], allCaps: line == line.uppercased())
     let text: String = String(clause[..<p.nameStart]) + kept + String(clause[p.end...])

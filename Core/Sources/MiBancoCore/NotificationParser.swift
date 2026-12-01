@@ -147,7 +147,9 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     let everything = folded.joined(separator: "\n")
     // Palabras enteras: "Barcode" no es un código y "confirmado" no es una petición de confirmar.
     let words = everything.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-    if ignoredStems.contains(where: { everything.contains($0) })
+    // Integración ronda 2: un aviso de seguridad («Si no reconoces este pago, recházalo») nunca se ignora.
+    let security = foldedHasSecurityWording(everything)
+    if !security, ignoredStems.contains(where: { everything.contains($0) })
         || ignoredPhrases.contains(where: { everything.contains($0) })
         || words.contains(where: { ignoredWords.contains($0) }) { return .ignore }
 
@@ -167,7 +169,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         if containsForeignAmount(line) {
             // "5,40 € (6,00 USD)" vale; "$5.00" o "5,00 USD" solos no se cuentan como euros.
             if let a = explicitEuroAmount(in: line) { payment = (index, line, a.cents, a.range) } else { sawForeignAmount = true }
-        } else if let a = firstMovementAmount(in: line) {
+        } else if let a = firstMovementAmount(in: line, security: security) {
             payment = (index, line, a.cents, a.range)
         }
     }
@@ -177,6 +179,8 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
         // (sin leer). Solo el saldo, una operación pendiente sin cifra o publicidad: se ignora.
         let onlyBalance = balance != nil && signCandidates.isEmpty
         if onlyBalance || everything.contains("operacion pendiente") { return .ignore }
+        // Integración ronda 2: un aviso de seguridad sin importe queda sin leer para ese banco.
+        if security { return .noAmount }
         // Integración (iii): publicidad sin un importe de movimiento («Te puede interesar…», «Gana hasta un 2,25 % TAE»,
         // «Recibe tu nómina… y gana 50 €»: esas cifras son de la publicidad). Con un importe real nunca se llega aquí.
         if foldedIsPromotional(everything) { return .ignore }
@@ -210,6 +214,9 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     if let hit {
         var m = after[hit.1.upperBound...]
         if let stop = m.range(of: ". ") { m = m[..<stop.lowerBound] }
+        // Integración ronda 2: tampoco sigue tras una raya, «!», «?», «;» o «…», ni en « y consigue…» (la oferta).
+        if let stop = m.firstIndex(where: { $0 != ":" && sentenceBreaks.contains($0) }) { m = m[..<stop] }
+        if let offer = merchantOfferCut(m) { m = m[..<offer] }
         let name = m.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
         merchant = name.isEmpty ? nil : name
         isShop = merchant != nil && kind == .payment && !isTransfer && (hit.0 == " en " || hit.0 == " at ")
@@ -312,8 +319,23 @@ private let promoSentenceOpeners: Set<String> = [
 /// Integración ronda 2 (N1): palabras de oferta en cualquier sitio de la frase (imperativo, condición u «hasta»).
 private let promoWords: Set<String> = [
     "gana", "ganar", "ganas", "gane", "consigue", "conseguir", "consigues", "llevate", "haz", "activa", "invita",
-    "invitando", "descubre", "aprovecha", "earn", "get", "win", "hasta", "cuando", "si",
+    "invitando", "descubre", "aprovecha", "earn", "get", "win", "hasta", "cuando",
 ]
+/// Integración ronda 2: una condición («si», «if») solo es publicidad con una palabra de oferta o un «%» en su frase
+/// («Si pagas con tarjeta, te devolvemos el 2 %»); «Si no reconoces este pago de 20 €…» no lo es.
+private let conditionalWords: Set<String> = ["si", "if"]
+/// Integración ronda 2: palabras de seguridad. Un aviso con ellas nunca es publicidad ni se ignora: con importe y
+/// sentido se apunta como siempre; si no, queda sin leer para ese banco.
+private let securityPhrases = [
+    "no reconoces", "no reconocid", "no has sido tu", "no fuiste tu", "no eres tu", "sospechos", "no autorizad",
+    "if you don't recogni", "if you don\u{2019}t recogni", "if you do not recogni", "wasn't you", "wasn\u{2019}t you",
+    "was not you", "suspicious", "unrecogni",
+]
+
+/// ¿Dice el aviso (ya plegado) algo de seguridad («Si no reconoces este pago…», «¿No has sido tú?», «pago sospechoso»)?
+func foldedHasSecurityWording(_ folded: String) -> Bool {
+    securityPhrases.contains { folded.contains($0) }
+}
 /// …y frases en cualquier sitio de la frase (ofertas y condiciones).
 private let promoPhrases = [
     "nueva forma", "ahora puedes", "te puede interesar", "sin comisiones", "now you can",
@@ -342,16 +364,23 @@ private func foldedSentences(_ folded: String) -> [String] {
 /// «gana», «haz», «activa», «hasta», «cuando», «si»…), una frase de oferta o condición («con cada», «en tu primera»,
 /// «por cada», «when you», «sin comisiones»…) o una palabra de publicidad al empezar («Prueba…», «Recibe tu nómina…»).
 private func sentenceIsPromotional(_ sentence: String) -> Bool {
-    let words = sentence.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    hasPromoMarker(sentence, sentenceHasPercent: sentence.contains("%")) || opensWithPromo(Substring(sentence))
+}
+
+/// ¿Hay en este trozo de frase una marca de publicidad: palabra de oferta, frase de oferta o condición, o «si»/«if» si la
+/// frase lleva un «%» (`sentenceHasPercent`)? No mira la primera palabra (eso es `opensWithPromo`).
+private func hasPromoMarker(_ text: String, sentenceHasPercent: Bool) -> Bool {
+    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
     if words.contains(where: { promoWords.contains($0) }) { return true }
-    if promoPhrases.contains(where: { sentence.contains($0) }) { return true }
-    return opensWithPromo(Substring(sentence))
+    if promoPhrases.contains(where: { text.contains($0) }) { return true }
+    return sentenceHasPercent && words.contains(where: { conditionalWords.contains($0) })
 }
 
 /// ¿Es publicidad un aviso SIN importe de movimiento (texto ya plegado)? Lo es si alguna frase lleva una marca de
 /// publicidad (o «% TAE») y ninguna frase SIN marca dice que el movimiento ya pasó: «Activa el pago con tarjeta en tu
 /// móvil» es publicidad; «Pago con tarjeta en Zara. Sin comisiones en el extranjero» no.
 func foldedIsPromotional(_ folded: String) -> Bool {
+    if foldedHasSecurityWording(folded) { return false }
     let sentences = foldedSentences(folded)
     let marked = sentences.map(sentenceIsPromotional)
     guard marked.contains(true) || folded.contains(#/%\s*tae/#) else { return false }
@@ -371,10 +400,10 @@ private func opensWithPromo(_ sentence: Substring) -> Bool {
 }
 
 /// Integración ronda 2 (N1): ¿es esta cifra de la publicidad y no del movimiento? Se decide por SU frase (lo que va entre
-/// el corte anterior y el siguiente: «. », saltos de línea, «:», «;», «!», «?», «…», rayas): lo es si va seguida de «%»
-/// o si su frase lleva una marca de publicidad (`sentenceIsPromotional`), aunque diga «compra de» o «pago con
-/// tarjeta» («Consigue 10 € en tu primera compra de 20 €», «Haz tu compra de 50 € y gana 5 €»). Lo que va en otra frase
-/// no cuenta: «Pago de 20,00 € a Ana. Invita a tus amigos y gana 50 €» → 20,00 € no es publicidad.
+/// el corte anterior y el siguiente: «. », saltos de línea, «:», «;», «!», «?», «…», rayas) y por su sitio en ella: es de
+/// publicidad si va seguida de «%», si hay una marca de publicidad DELANTE («Consigue 10 € en tu primera compra de 20 €»:
+/// las dos), o si solo la hay DETRÁS y delante no dice que el dinero ya se movió. «Has pagado 50 € y gana hasta 100 €»
+/// → 50 € es real. Lo que va en otra frase no cuenta: «Pago de 20,00 € a Ana. Invita a tus amigos y gana 50 €» → 20,00 €.
 private func isPromotionalFigure(in line: String, range: Range<String.Index>) -> Bool {
     let before: String = fold(String(line[..<range.lowerBound]))
     let after: String = fold(String(line[range.upperBound...]))
@@ -387,16 +416,41 @@ private func isPromotionalFigure(in line: String, range: Range<String.Index>) ->
     if let i = after.firstIndex(where: { $0.isNewline || sentenceBreaks.contains($0) }) { end = i }
     if let dot = after.range(of: ". "), dot.lowerBound < end { end = dot.lowerBound }
     let tail: String = String(after[..<end])
-    let sentence: String = head + " " + tail
-    return sentenceIsPromotional(sentence)
+    let sentenceHasPercent: Bool = head.contains("%") || tail.contains("%")
+    // Una marca delante de la cifra (o la frase empieza como publicidad): es de la oferta («Gana 5 € con cada pago con
+    // tarjeta de 20 €»: las dos).
+    if hasPromoMarker(head, sentenceHasPercent: sentenceHasPercent) || opensWithPromo(Substring(head)) { return true }
+    // Una marca solo detrás: es real si antes de la cifra la frase dice que el dinero ya se movió («Has pagado 50 € y gana
+    // hasta 100 €» → 50 €; «Pago con tarjeta de 12,50 € en Zara y consigue un 5 % de descuento» → 12,50 €).
+    if hasPromoMarker(tail, sentenceHasPercent: sentenceHasPercent) {
+        return !strongMovementPhrases.contains(where: { head.contains($0) })
+    }
+    return false
+}
+
+/// Dónde empieza una oferta pegada al comercio («Zara y consigue un 5 %…»): en « y »/« and » seguido de una palabra de
+/// oferta. nil si no hay.
+private func merchantOfferCut(_ text: Substring) -> Substring.Index? {
+    var search: Substring.Index = text.startIndex
+    while search < text.endIndex {
+        let rest: Substring = text[search...]
+        let joints: [Range<Substring.Index>] = [" y ", " and "].compactMap { rest.range(of: $0) }
+        guard let joint = joints.min(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
+        let nextWord: String? = text[joint.upperBound...].split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .first.map { fold(String($0)) }
+        if let nextWord, promoWords.contains(nextWord) || promoSentenceOpeners.contains(nextWord) { return joint.lowerBound }
+        search = joint.upperBound
+    }
+    return nil
 }
 
 /// El primer importe de la línea que no es una cifra de publicidad (mismo formato que `firstAmount`). «Pago de 20,00 €
 /// a Ana. Invita a tus amigos y gana 50 €» → 20,00 €; «Recibe tu nómina en Revolut y gana 50 €» → ninguno.
-private func firstMovementAmount(in line: String) -> (cents: Int, range: Range<String.Index>)? {
+/// Con palabras de seguridad (`security`) ninguna cifra es de publicidad: vale la primera de la línea.
+private func firstMovementAmount(in line: String, security: Bool) -> (cents: Int, range: Range<String.Index>)? {
     for match in line.matches(of: amountPattern) {
         guard let cents = parseAmountToCents(line[match.range]) else { continue }
-        if !isPromotionalFigure(in: line, range: match.range) { return (cents, match.range) }
+        if security || !isPromotionalFigure(in: line, range: match.range) { return (cents, match.range) }
     }
     return nil
 }
@@ -423,6 +477,7 @@ func amountlessNoticeKind(_ text: String) -> MovementKind? {
 /// Un aviso sin importe solo se guarda (sin leer) si dice que se movió dinero: pago, ingreso, envío, intereses…
 func textSaysMoneyMoved(_ text: String) -> Bool {
     let folded = fold(text)
+    if foldedHasSecurityWording(folded) { return true }
     return !foldedIsPromotional(folded) && foldedSaysMoneyMoved(folded)
 }
 

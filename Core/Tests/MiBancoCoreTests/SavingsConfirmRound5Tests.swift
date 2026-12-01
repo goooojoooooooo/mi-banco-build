@@ -214,6 +214,47 @@ private func baseAtTen() -> Ledger {
         #expect(!encodedSavings(l).contains("settledTransferIDs"))
     }
 
+    @Test func twoHiddenBookedRowsAndOnePendingLeavingDecideOnlyOne() {
+        // Los dos apuntados llegan con los dos pendientes listados (escondidos). Se va `p11`: se decide UN apuntado (el más
+        // antiguo), no los dos; el otro sigue con `p12`. Dos traspasos en cada paso, no tres.
+        var l = baseAtTen()
+        l.noteSavingsRefresh(syncedAt: nov(10, 10, 0, 30))
+        reconcile(&l, [pending("p11", day: 11)], now: nov(11, 9))
+        reconcile(&l, [pending("p11", day: 11), pending("p12", day: 12)], now: nov(12, 9))
+        #expect(moved(l, now: nov(12, 10)) == 4_000)
+        reconcile(&l, [pending("p11", day: 11), pending("p12", day: 12), booked("b11", day: 12), booked("b12", day: 13)],
+                  now: nov(13, 9))
+        #expect(moved(l, now: nov(13, 10)) == 4_000)
+        #expect(asked(l, now: nov(13, 10)).isEmpty)
+        reconcile(&l, [pending("p12", day: 12), booked("b11", day: 12), booked("b12", day: 13)], now: nov(13, 18))
+        #expect(refs(l) == ["b11", "b12", "p12"])
+        #expect(moved(l, now: nov(13, 20)) == 4_000)
+        #expect(asked(l, now: nov(13, 20)).isEmpty)
+        reconcile(&l, [booked("b11", day: 12), booked("b12", day: 13)], now: nov(14, 9))
+        #expect(refs(l) == ["b11", "b12"])
+        #expect(moved(l, now: nov(14, 20)) == 4_000)
+        #expect(asked(l, now: nov(14, 20)).isEmpty)
+    }
+
+    @Test func secondBookedRowArrivingWhenOnePendingLeavesIsNotDecidedToo() {
+        // `b11` llega con los dos pendientes listados (escondido). Después se va `p11` y llega `b12` a la vez: se decide un
+        // solo apuntado; el otro sigue con `p12`. Dos traspasos en cada paso.
+        var l = baseAtTen()
+        l.noteSavingsRefresh(syncedAt: nov(10, 10, 0, 30))
+        reconcile(&l, [pending("p11", day: 11)], now: nov(11, 9))
+        reconcile(&l, [pending("p11", day: 11), pending("p12", day: 12)], now: nov(12, 9))
+        reconcile(&l, [pending("p11", day: 11), pending("p12", day: 12), booked("b11", day: 12)], now: nov(12, 18))
+        #expect(moved(l, now: nov(12, 20)) == 4_000)
+        reconcile(&l, [pending("p12", day: 12), booked("b11", day: 12), booked("b12", day: 13)], now: nov(13, 9))
+        #expect(refs(l) == ["b11", "b12", "p12"])
+        #expect(moved(l, now: nov(13, 10)) == 4_000)
+        #expect(asked(l, now: nov(13, 10)).isEmpty)
+        reconcile(&l, [booked("b11", day: 12), booked("b12", day: 13)], now: nov(13, 18))
+        #expect(refs(l) == ["b11", "b12"])
+        #expect(moved(l, now: nov(13, 20)) == 4_000)
+        #expect(asked(l, now: nov(13, 20)).isEmpty)
+    }
+
     @Test func bookedRowOfTwoExplicitAddsWaitsWhileBothStay() {
         // Dos «súmalo» y su apuntado llega con los dos pendientes todavía listados: dos traspasos, no tres. Cuando uno se
         // va, el apuntado toma el «súmalo» y el que sigue conserva el suyo.

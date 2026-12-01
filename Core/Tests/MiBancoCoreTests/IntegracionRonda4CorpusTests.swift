@@ -241,7 +241,39 @@ import Testing
         ignored("Tu código es 123456"),
     ]
 
-    static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling
+    // MARK: La salida segura por defecto (casos propios de la ronda 4)
+
+    static let safeDefaults: [Notice] = [
+        // Una petición o una palabra de código: el nombre del comercio tras « en » no cuenta; el título puede ser el
+        // comercio; y un pago hecho con una petición en otra frase nunca se tira.
+        unread("Has pagado 4,20 €", title: "Code Café"),
+        pay("Has pagado 12,00 € en Code Café", 1_200, "Code Café"),
+        unread("Has pagado 12 € en Zara. Verifica tu saldo en la app"),
+        ignored("Compra de 20,00 € en Amazon", title: "Confirma tu compra"),
+        ignored("Pago de 20,00 € en Amazon pendiente de verificar"),
+        unread("12,50 €", title: "Clave de Sol"),
+        pay("Has pagado 12 € en Zara. Usa Revolut Pay", 1_200, "Zara"),
+        // Un verbo de «ya pasó» que gobierna una cifra nunca se ignora, aunque vaya tras una oferta.
+        unread("Gana 5 € y has pagado 12,50 € en Zara"),
+        // Una palabra de oferta que es parte de un nombre no hace de la cifra una oferta: no se tira.
+        unread("Get Juice €4.50"),
+        unread("Gana Fitness: 25,00 €"),
+        unread("Te hemos regalado 5 €"),
+        // Tras el comercio, lo que va en minúscula sí se mira.
+        unread("Compra de 50 € en Zara con cada pago"),
+        unread("Received €10 as a gift"),
+        unread("Has pagado 10 € menos gracias a tu cupón"),
+        pay("Has pagado 25 € en Zara y has conseguido 2 € de descuento", 2_500, "Zara"),
+        // Intentos, anulaciones y negaciones fuera de la frase de la cifra.
+        unread("Intento de pago de 20 € en Zara. Si no reconoces este intento llámanos"),
+        unread("Pago de 12,50 € en Zara", title: "Pago anulado"),
+        unread("No se ha podido completar. Pago de 12,50 € en Zara"),
+        // Otra moneda: vale la conversión en euros de la frase del pago, nunca otra cifra.
+        pay("Has pagado 4,50 £ (5,20 €) en Zara. Gana 5 € invitando", 520, "Zara"),
+        unread("Paid $10.00 at Amazon. Fee €0.50"),
+    ]
+
+    static let corpus: [Notice] = firstReview + secondReview + thirdReview + ruling + safeDefaults
 
     private static let noon = Date(timeIntervalSinceReferenceDate: 1_800_000_000)
 

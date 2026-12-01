@@ -49,13 +49,14 @@ private func fold(_ s: String) -> String {
 /// es un movimiento hecho. «pendiente»/«pending» NO están aquí: un pago pendiente con importe se registra como
 /// movimiento normal; solo se ignoran las solicitudes de aprobación/confirmación pendientes o los avisos pendientes sin
 /// importe. También vale cualquier palabra que empiece por «verif» (verifica, verify, verificación).
-private let requestWords: Set<String> = [
+private let legacyRequestWords: Set<String> = [
     "code", "codigo", "otp",
     "confirma", "confirmar", "aprueba", "aprobar", "autoriza", "autorizar",
     "approve", "confirm",
-    // Integración ronda 4 (R5).
-    "clave", "pin", "authorize", "authorise", "3ds",
 ]
+/// Integración ronda 4 (R5): las peticiones que se añaden en esta ronda. Si van solo en el título, el título puede ser
+/// el nombre del comercio («Clave de Sol», «Pin Up»): ver la duda en `parseNotification`.
+private let newRequestWords: Set<String> = ["clave", "pin", "authorize", "authorise", "3ds"]
 private let requestPhrases = ["3d secure", "3-d secure"]
 /// Imperativos que abren una frase de petición («Usa 482913 para…», «Enter 482913 to…»): solo cuentan si su frase lleva
 /// además un código suelto de 4 a 8 cifras («Usa Revolut Pay» no es una petición).
@@ -154,28 +155,37 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     let security = foldedHasSecurityWording(everything)
     // Un rechazo, un código o una petición de aprobar nunca es un movimiento (Integración ronda 4, regla 7). Con palabras
     // de seguridad («Si no reconoces…», «¿No has sido tú?») queda sin leer para que el dueño lo vea. Sin ellas se ignora,
-    // salvo la duda: una cifra cuya frase se lee como un movimiento ya hecho y que no lleva ni el rechazo ni la petición
-    // («Has pagado 12 € en Zara. Verifica tu saldo») queda sin leer, nunca tirada.
-    let wording: [Bool] = zip(lines, folded).map { line, f in
-        foldedIsDeclined(f) || foldedHasRequestWording(requestScanText(line))
-    }
+    // salvo la duda, que queda sin leer y nunca tirada:
+    // - un verbo de «ya pasó» gobierna una cifra («Has pagado 4,20 €» bajo el título «Code Café»);
+    // - un nombre gobierna una cifra en una frase sin rechazo ni petición, y el rechazo o la petición va en otra frase
+    //   del cuerpo («Pago de 20 € a Ana. Verifica tu identidad»); bajo un título de petición sigue siendo una petición
+    //   («Compra de 20 € en Amazon» bajo «Confirma tu compra»);
+    // - la petición va solo en el título, solo con las palabras de esta ronda, y el cuerpo trae una cifra: el título
+    //   puede ser el nombre del comercio («Clave de Sol» + «12,50 €»).
+    let scanned: [String] = lines.map(requestScanText)
+    let wording: [Bool] = zip(folded, scanned).map { f, s in foldedIsDeclined(f) || foldedHasRequestWording(s) }
     if wording.contains(true) {
         if security {
             let hasAmount = everything.matches(of: wideAmountPattern).contains { (wideAmountCents(everything[$0.range]) ?? 0) != 0 }
             return hasAmount ? .unreadable : .noAmount
         }
         let bodyWording = wording[titleCount...].contains(true)
-        for line in lines {
+        var bodyAmount = false
+        for (index, line) in lines.enumerated() {
             for match in line.matches(of: amountPattern) {
                 guard (parseAmountToCents(line[match.range]) ?? 0) != 0 else { continue }
+                if index >= titleCount { bodyAmount = true }
                 let context = amountContext(in: line, range: match.range)
                 guard let governed = governing(context.head) else { continue }
+                if governed.verb { return .unreadable }
                 let sentence: String = context.rawHead + context.amount + context.rawTail
                 if foldedIsDeclined(fold(sentence)) || foldedHasRequestWording(requestScanText(sentence)) { continue }
-                // Con el rechazo o la petición solo en el título, la duda es un verbo de «ya pasó» («Has pagado 4,20 €»
-                // bajo el título «Code Café»): «Compra de 20 €» bajo «Confirma tu compra» sigue siendo una petición.
-                if governed.verb || bodyWording { return .unreadable }
+                if bodyWording { return .unreadable }
             }
+        }
+        if !bodyWording, bodyAmount {
+            let knownTitle = (0..<titleCount).contains { foldedIsDeclined(folded[$0]) || foldedHasLegacyRequestWording(scanned[$0]) }
+            if !knownTitle { return .unreadable }
         }
         return .ignore
     }
@@ -469,6 +479,9 @@ private let strongMovementPhrases = [
 ]
 /// Auxiliares del pasado («has ganado», «te hemos regalado»): también cuentan como frase de «ya pasó» para no ignorar.
 private let happenedAuxiliaries: Set<String> = ["has", "han", "hemos"]
+/// Palabras de condición: justo delante de un verbo de «ya pasó» lo convierten en parte de una oferta («when you have
+/// spent €50», «si has gastado 50 €»).
+private let conditionWords: Set<String> = ["when", "whenever", "once", "after", "if", "cuando", "si", "tras", "despues"]
 /// «pago de 20 €», «compra de 30 €» (la cifra justo detrás).
 nonisolated(unsafe) private let movementOfAmount = #/(?:pago|compra) de\s*(?:€|eur)?\s*\d/#
 
@@ -670,7 +683,8 @@ private func foldedHasAmountAtShop(_ folded: String) -> Bool {
 }
 
 /// Invariante 1a: ¿es claramente un anuncio? Hay marca u oferta, ninguna palabra de seguridad, ninguna frase de «ya pasó»
-/// libre, ninguna «cifra en comercio» y cada cifra va dentro de una oferta (una marca delante, en su frase).
+/// libre, ningún verbo de «ya pasó» que gobierne una cifra, ninguna «cifra en comercio» y cada cifra va dentro de una
+/// oferta (una marca delante, en su frase).
 /// `lines`: las líneas del aviso, sin plegar.
 func isClearAdvertisement(_ lines: [String]) -> Bool {
     let plain: [String] = lines.map(fold)
@@ -678,6 +692,17 @@ func isClearAdvertisement(_ lines: [String]) -> Bool {
     guard foldedHasPromoSignal(joined), !foldedHasSecurityWording(joined) else { return false }
     let framed: [String] = lines.map(frameText)
     if hasFreeMovementPhrase(framed.joined(separator: "\n")) { return false }
+    for line in lines {
+        // Un verbo de «ya pasó» que gobierna una cifra («… y has pagado 12,50 €») nunca se ignora, vaya donde vaya,
+        // salvo justo tras una condición («Earn €5 when you have spent €50»).
+        for match in line.matches(of: wideAmountPattern) {
+            guard wideAmountCents(line[match.range]) != nil else { continue }
+            let head: String = amountContext(in: line, range: match.range).head
+            guard let governed = governing(head), governed.verb else { continue }
+            let before = head[..<governed.start].split(whereSeparator: { !$0.isLetter && !$0.isNumber }).suffix(3)
+            if !before.contains(where: { conditionWords.contains(String($0)) }) { return false }
+        }
+    }
     for (p, f) in zip(plain, framed) {
         if foldedHasAmountAtShop(p) { return false }
         for range in wideAmounts(in: f) {
@@ -845,8 +870,10 @@ private func recordableAmount(in line: String, range: Range<String.Index>, title
     let sentence: String = fold(context.rawHead + " " + context.rawTail)
     if foldedHasNegation(sentence) { return nil }
     for stem in cancelStems + attemptStems where sentence.contains(stem) || titleText.contains(stem) { return nil }
+    // El sentido sale de la frase que gobierna, la cifra y lo que va antes del comercio: el nombre del comercio no cuenta.
     let shown: String = isLabel ? String(context.head[governed.start...]) : context.head
-    let text: String = shown + fold(context.amount) + fold(context.clause)
+    let beforePayee: String = hidden.payee.map { String(context.clause[..<$0.leadStart]) } ?? context.clause
+    let text: String = shown + fold(context.amount) + fold(beforePayee)
     return (text, shown)
 }
 
@@ -875,10 +902,10 @@ private func requestScanText(_ text: String) -> String {
 
 /// Regla 7: ¿hay una petición de código o de aprobación en el texto (ya pasado por `requestScanText`)?
 private func foldedHasRequestWording(_ scanned: String) -> Bool {
+    if foldedHasLegacyRequestWording(scanned) { return true }
     let words = scanned.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-    if words.contains(where: { requestWords.contains(String($0)) || $0.hasPrefix("verif") }) { return true }
+    if words.contains(where: { newRequestWords.contains(String($0)) || $0.hasPrefix("verif") }) { return true }
     if requestPhrases.contains(where: { scanned.contains($0) }) { return true }
-    if ignoredPhrases.contains(where: { scanned.contains($0) }) { return true }
     for piece in promoPieces(scanned) {
         guard let first = firstWordAfterAppName(Substring(piece)), requestOpeners.contains(first) else { continue }
         // Un código suelto de 4 a 8 cifras que no es parte de un importe.
@@ -890,6 +917,13 @@ private func foldedHasRequestWording(_ scanned: String) -> Bool {
         }
     }
     return false
+}
+
+/// Las peticiones de código o de aprobación que ya se ignoraban antes de esta rama.
+private func foldedHasLegacyRequestWording(_ scanned: String) -> Bool {
+    let words = scanned.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+    if words.contains(where: { legacyRequestWords.contains(String($0)) }) { return true }
+    return ignoredPhrases.contains(where: { scanned.contains($0) })
 }
 
 /// ¿Dice el texto plegado que el pago se rechazó o falló (el dinero no se movió)?

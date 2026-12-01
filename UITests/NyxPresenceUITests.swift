@@ -237,8 +237,10 @@ final class NyxPresenceUITests: XCTestCase {
         }
     }
 
-    /// true si el botón estaba a la vista y se comprobó. El botón va dentro de su franja, la franja ocupa todo el ancho,
-    /// y ningún botón, interruptor o texto cuyo marco toque el del botón se puede tocar (está detrás de la franja).
+    /// true si el botón estaba a la vista y se comprobó. El botón va dentro de su franja (opaca, a lo ancho de la pantalla
+    /// y encima de la barra de pestañas), así que lo que pasa por debajo del círculo queda tapado por la franja, no por el
+    /// botón. (XCUITest no ve que una vista sin accesibilidad tape a otra: `isHittable` no sirve para esto; lo opaco de la
+    /// franja se mira en las hojas de `motion-video`.)
     @discardableResult
     private func assertNothingVisibleUnderNyxButton(_ context: String) -> Bool {
         let nyx = app.buttons["nyx-button"]
@@ -252,17 +254,15 @@ final class NyxPresenceUITests: XCTestCase {
                       "En \(context) el botón (\(nyxFrame)) no va dentro de su franja (\(dockFrame))")
         XCTAssertLessThanOrEqual(dockFrame.minX, window.minX + 1, "En \(context) la franja no empieza en el borde izquierdo")
         XCTAssertGreaterThanOrEqual(dockFrame.maxX, window.maxX - 1, "En \(context) la franja no llega al borde derecho")
-        for query in [app.buttons, app.switches, app.staticTexts, app.cells] {
-            for el in query.allElementsBoundByIndex {
-                guard el.exists, el.identifier != "nyx-button", el.identifier != "nyx-dock" else { continue }
-                let f = el.frame
-                guard !f.isEmpty, f.intersects(nyxFrame.insetBy(dx: 2, dy: 2)) else { continue }
-                // Lo de la barra de pestañas no es contenido de la lista.
-                if el.identifier.isEmpty, app.tabBars.firstMatch.exists, app.tabBars.firstMatch.frame.contains(f) { continue }
-                XCTAssertFalse(el.isHittable,
-                               "En \(context), «\(el.label)» (\(el.identifier)) se ve y se puede tocar debajo de nyx-button: \(f) frente a \(nyxFrame)")
-            }
+        // La franja va encima de la barra de pestañas (desplegada o encogida), nunca encima de ella.
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists, !tabBar.frame.isEmpty {
+            XCTAssertLessThanOrEqual(dockFrame.maxY, tabBar.frame.minY + 1,
+                                     "En \(context) la franja (\(dockFrame)) se mete en la barra de pestañas (\(tabBar.frame))")
         }
+        // El círculo deja aire dentro de la franja por arriba: lo que asoma por encima de la franja no llega al botón.
+        XCTAssertGreaterThanOrEqual(nyxFrame.minY, dockFrame.minY + 4,
+                                    "En \(context) el botón toca el borde de arriba de su franja")
         return true
     }
 }

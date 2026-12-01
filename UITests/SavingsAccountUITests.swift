@@ -327,7 +327,11 @@ final class SavingsAccountUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
         app.tabBars.buttons["Ajustes"].tap()
         for _ in 0..<5 { app.swipeUp() }
-        app.tabBars.buttons["Inicio"].tap()
+        // Unión con Nyx fase 2: Ajustes es más largo (sección «Nyx») y tras desplazarse la barra de pestañas de iOS 26 se
+        // queda encogida (solo «Ajustes»); un barrido corto hacia abajo la despliega sin volver arriba de la lista.
+        let home = app.tabBars.buttons["Inicio"]
+        for _ in 0..<3 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .slow) }
+        home.tap()
         let link = any(app, "card-savings-confirm")
         XCTAssertTrue(link.waitForExistence(timeout: 8), "«Todo» no dice que hay un traspaso por confirmar")
         link.tap()

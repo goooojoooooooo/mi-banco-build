@@ -62,6 +62,8 @@ public enum SyncPolicy {
     /// Ronda 4: con su propia cuenta (`.savingsBaseline`): no espera las 4 h entre aperturas (casi siempre acaba de
     /// consultar la apertura de la app), solo 120 s desde la última consulta que llegó al banco, y no cuenta como la
     /// primera apertura del día. Ronda 5: nunca se queda la última automática libre.
+    /// Unión con Integración: como la consulta por aviso, solo se hace si deja el hueco de la primera apertura (la de hoy,
+    /// si falta, y la de mañana) sin gastar la que se guarda para el dueño (`morningReserveSkip`, `leavesFirstOpenRoom`).
     public static let savingsBaselineTrigger: SyncTrigger = .savingsBaseline
 
 
@@ -115,7 +117,8 @@ public enum SyncPolicy {
     /// - las demás aperturas: 4 h desde la última consulta que llegó al banco;
     /// - segundo plano: solo si en 20 h no llegó ninguna consulta, y de 07:00 a 23:00;
     /// - la consulta al guardar la remunerada (`.savingsBaseline`): automática, con solo 120 s desde la última que llegó,
-    ///   y nunca la última automática libre (menos de 2 automáticas en 24 h).
+    ///   nunca la última automática libre (menos de 2 automáticas en 24 h) y, como la consulta por aviso, dejando el
+    ///   hueco de la primera apertura de hoy (si falta) y de mañana, sin gastar la que se guarda para el dueño.
     /// Integración ronda 1 (I1): mientras haya en las 24 h una consulta por aviso, las aperturas que no son la primera y
     /// el segundo plano también dejan el hueco de la primera apertura de mañana (`morningReserveSkip`): el aviso ocupa el
     /// sitio de una apertura de la tarde, nunca el de la mañana.
@@ -184,6 +187,15 @@ public enum SyncPolicy {
                 return .budgetUsed(nextAt: automatic[automatic.count - room].at.addingTimeInterval(24 * 3600))
             }
             if since < userPresentSpacing { return .fresh }
+            // Unión con Integración: la misma reserva de la mañana que la consulta por aviso (`noticeSkip`). Solo se hace si
+            // deja el hueco de la primera apertura del día —la de hoy, si aún falta, y la de mañana— y sin gastar la que se
+            // guarda para el dueño (como mucho 2 automáticas y 3 en total con ella). Si se salta, lo del día de la base se
+            // pregunta, como en cualquier otra consulta saltada.
+            let pendingToday = !firstOpenDone(window, now: now, local: local)
+            if pendingToday, !leavesFirstOpenRoom(window, adding: 1) {
+                return .budgetUsed(nextAt: window.first.map { $0.at.addingTimeInterval(24 * 3600) } ?? now)
+            }
+            if let skip = morningReserveSkip(window, now: now, local: local, pendingToday: pendingToday) { return skip }
         }
         return nil
     }

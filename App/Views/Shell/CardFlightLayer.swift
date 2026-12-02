@@ -144,14 +144,9 @@ struct CardFlightLayer: View {
         route = first
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
-        #if DEBUG
-        // `-MiBancoDemoLandAtTheToleranceEdge`: cuándo empezó el muelle y dónde se decidió posarse (avance y hueco).
-        let springStart = Date()
-        var edgeLanding: (k: CGFloat, gap: CGFloat)?
-        #endif
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
-        // DIBUJADO ha llegado (`FlightClock.arrived`, con `FlightRoute.labelGap`); el plazo
+        // DIBUJADO ha llegado (`FlightClock.arrived`, decidido en el propio fotograma); el plazo
         // de 1,5 × la respuesta solo es un respaldo por si la copia dejara de dibujarse.
         let backstop = Date().addingTimeInterval(spec.response * 1.5)
         while Date() < backstop {
@@ -164,39 +159,33 @@ struct CardFlightLayer: View {
                 if Date() >= backstop.addingTimeInterval(-spec.response * 0.25) { break }
                 continue
             }
-            // `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos, I-1): el peor caso que acepta la regla. Se
-            // posa pasada la llegada, saliendo de la banda, con el rótulo entre 0,7 y 0,8 pt de su sitio. El avance sale
-            // del propio muelle (`springProgress`), no de los fotogramas apuntados: con el simulador lento la copia se
-            // redibuja a ~22 Hz a ×10 y la banda de salida (~90 ms) se quedaba a veces sin ningún fotograma
-            // (corridas 46877481380 y 46879735953).
-            if DemoMode.landsAtTheToleranceEdge {
-                let k = Self.springProgress(spec, at: Date().timeIntervalSince(springStart))
-                guard let route, k > 1, route.labelGap(at: k) >= Self.landingTolerance - 0.1 else { continue }
-                edgeLanding = (k, route.labelGap(at: k))
-                break
+            // `-MiBancoDemoLandingBeforeFix` (cierre, ronda 3, arreglos): el posado de antes, entero. El bucle mira cada
+            // 8 ms el último fotograma dibujado y se posa si su rótulo está a menos de `landingTolerance` (a un lado o al
+            // otro: también en el rebote); si ningún fotograma mirado cae en esa banda, hace el rebote entero.
+            if DemoMode.landingBeforeFix {
+                if let route, route.labelGap(at: clock.presented) < Self.landingTolerance { break }
+                continue
             }
-            // `-MiBancoDemoLandingMissesTheBand`: el bucle no ve los fotogramas de la primera pasada por la banda.
-            if DemoMode.landingMissesTheBand, clock.inFirstBandPass { continue }
             #endif
             // Cierre, ronda 3 (arreglos, I-2): se posa en cuanto la copia ha llegado en algún fotograma DIBUJADO
             // (`FlightClock.arrived`, decidido en el propio fotograma: su rótulo a menos de `landingTolerance` de su sitio,
-            // o ya cruzada la llegada). Antes el bucle miraba cada 8 ms si el fotograma de ese momento estaba en la banda
-            // de ±0,8 pt: si no veía ninguno (con «Expresivo» cruza ~1 pt por fotograma), la copia hacía el rebote entero
-            // y se posaba de vuelta, ~0,3 s tarde.
+            // o ya cruzada la llegada). El bucle solo lo lee. Antes miraba cada 8 ms si el fotograma de ese momento caía en
+            // la banda de ±0,8 pt: si no veía ninguno (con «Expresivo» cruza 1–3 pt por fotograma), la copia hacía el
+            // rebote entero y se posaba de vuelta, ~0,3 s tarde (corrida 46873078048).
             if clock.arrived { break }
         }
         #if DEBUG
-        PantallasProbe.shared.noteLandingRoute(progress: edgeLanding?.k ?? clock.presented, length: route?.length ?? 0,
-                                               gap: edgeLanding?.gap ?? clock.arrivalGap)
-        // `-MiBancoDemoOldLandingSlide`: el defecto de antes de 99c4f5c (ni se clava ni sigue a la cabecera al fundirse).
-        let oldSlide = DemoMode.oldLandingSlide
+        PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0)
+        // `-MiBancoDemoLandingBeforeFix`: ni se clava ni sigue a la cabecera al fundirse (el recorte a la llegada se anima
+        // con el fundido: la copia se desliza).
+        let beforeFix = DemoMode.landingBeforeFix
         #else
-        let oldSlide = false
+        let beforeFix = false
         #endif
         // Cierre, ronda 3: la copia se clava al final de su ruta en este mismo instante, sin animación.
         var instant = Transaction()
         instant.disablesAnimations = true
-        if !oldSlide { withTransaction(instant) { pinned = true } }
+        if !beforeFix { withTransaction(instant) { pinned = true } }
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
             fading = true
@@ -208,7 +197,7 @@ struct CardFlightLayer: View {
         while Date() < fadeEnd {
             try? await Task.sleep(for: .milliseconds(8))
             if Task.isCancelled { break }
-            if !oldSlide, let now = routeToHeader(for: request), now != route { route = now }
+            if !beforeFix, let now = routeToHeader(for: request), now != route { route = now }
         }
         #if DEBUG
         PantallasProbe.shared.finishLanding()
@@ -220,19 +209,6 @@ struct CardFlightLayer: View {
     /// Cierre, ronda 3: a qué distancia (pt) del sitio del rótulo de la cabecera puede estar DIBUJADO el de la copia para
     /// posarse. Al posarse la copia se clava en su sitio: el salto es siempre menor que esto.
     static let landingTolerance: CGFloat = 0.8
-
-    #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoLandAtTheToleranceEdge`): el avance del muelle de `spec` (de 0 a 1, sin velocidad
-    /// inicial) a los `t` s de empezar, el mismo que anima `.spring(response:dampingFraction:)`.
-    static func springProgress(_ spec: SpringSpec, at t: Double) -> CGFloat {
-        let omega = 2 * Double.pi / max(spec.response, 0.001)
-        let zeta = spec.dampingFraction
-        guard zeta < 1 else { return CGFloat(1 - exp(-omega * t) * (1 + omega * t)) }
-        let damped = omega * (1 - zeta * zeta).squareRoot()
-        let decay = exp(-zeta * omega * t)
-        return CGFloat(1 - decay * (cos(damped * t) + zeta * omega / damped * sin(damped * t)))
-    }
-    #endif
 
     /// `onHeader`: la copia voló hasta el sitio de la cabecera; si no, se fundió donde estaba (respaldo sin destino).
     private func land(onHeader: Bool) {
@@ -276,53 +252,21 @@ struct CardFlightLayer: View {
 /// no redibuja nada; el vuelo lo lee para posarse cuando la copia llega de verdad.
 @MainActor final class FlightClock {
     private(set) var presented: CGFloat = 0
-    /// A cuánto (pt) de su sitio está el rótulo en el último fotograma dibujado (`FlightRoute.labelGap`).
-    private(set) var gap: CGFloat = .infinity
     /// Cierre, ronda 3 (arreglos, I-2): la copia ya ha llegado en algún fotograma dibujado (se queda así hasta `reset`):
     /// su rótulo a menos de `CardFlightLayer.landingTolerance` de su sitio, o el avance ya en la llegada o pasado (ha
-    /// cruzado entre dos fotogramas sin que ninguno cayera en la banda: el salto al clavarse es un paso de fotograma).
+    /// cruzado entre dos fotogramas sin que ninguno cayera en la banda).
     private(set) var arrived = false
-    /// A cuánto (pt) de su sitio estaba el rótulo en el fotograma que decidió la llegada.
-    private(set) var arrivalGap: CGFloat = .infinity
-    #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoLandingMissesTheBand`): el último fotograma dibujado está en la banda de la tolerancia y
-    /// aún no ha salido de ella ninguna vez.
-    private(set) var inFirstBandPass = false
-    private var leftBand = false
-    #endif
 
     /// Lo apunta la copia en cada fotograma que dibuja: su avance `k` y a cuánto (pt) está su rótulo de su sitio.
     func note(_ k: CGFloat, gap: CGFloat) -> Bool {
         presented = k
-        self.gap = gap
-        let near = gap < CardFlightLayer.landingTolerance
-        #if DEBUG
-        if DemoMode.isActive {
-            let probe = PantallasProbe.shared
-            probe.clockNotes += 1
-            if k > 1 { probe.clockNotesPast += 1 }
-            if k > 1, near { probe.clockNotesPastNear += 1 }
-            probe.clockMaxK = max(probe.clockMaxK, k)
-        }
-        if !near, inFirstBandPass { leftBand = true }
-        inFirstBandPass = near && !leftBand
-        #endif
-        if !arrived, near || k >= 1 {
-            arrived = true
-            arrivalGap = gap
-        }
+        if gap < CardFlightLayer.landingTolerance || k >= 1 { arrived = true }
         return true
     }
 
     func reset() {
         presented = 0
-        gap = .infinity
         arrived = false
-        arrivalGap = .infinity
-        #if DEBUG
-        inFirstBandPass = false
-        leftBand = false
-        #endif
     }
 
     /// Lo que le falta (pt) para llegar en una ruta de `length` pt. Cuenta solo lo que falta: el rebote del muelle pasa
@@ -348,12 +292,10 @@ struct FlightRoute: Equatable {
     /// Cierre, ronda 3: lo lejos (pt) que está el rótulo DIBUJADO de su sitio final con el avance `k` (antes o pasada la
     /// llegada): el recorrido de la tarjeta, el del rótulo dentro de ella, su pequeño ajuste al despegar y el arco
     /// (`CardFlightEffect` sube la tarjeta `20 × arc`). Es lo que mide la regla del aterrizaje.
-    /// Arreglos: pasada la llegada solo sigue la tarjeta (`CardFlyer` recorta su avance a 1: el rótulo ya no se mueve
-    /// dentro de ella); antes se contaba también el recorrido interior y el hueco salía más grande que lo dibujado.
     func labelGap(at k: CGFloat) -> CGFloat {
         let rest = 1 - k
         let inside = 1 - min(max(k, 0), 1)
-        let dx = travel.x * rest + (labelTo.x - labelFrom.x) * inside + 2 * inside
+        let dx = (travel.x + labelTo.x - labelFrom.x) * rest + 2 * inside
         let dy = travel.y * rest + inside + 20 * sin(.pi * min(max(k, 0), 1))
         return hypot(dx, dy)
     }
@@ -507,13 +449,13 @@ private struct CardFlyer: View {
         if DemoMode.isActive {
             // Mientras la copia espera quieta a la cabecera (ruta sin recorrido) no ha «llegado» a ningún sitio: si no,
             // la sonda contaría como tiempo muerto todo el vuelo.
-            // Cierre, ronda 3 (arreglos, I-2): ha llegado si su rótulo está a menos de la tolerancia del aterrizaje o si
-            // ya ha cruzado la llegada (aunque ningún fotograma cayera a menos de la tolerancia: entonces la copia no
-            // debe hacer el rebote entero antes de posarse).
-            let arrived = route.length > 0
-                && (route.labelGap(at: progress) < CardFlightLayer.landingTolerance || progress >= 1)
+            // La llegada con la misma regla que el aterrizaje (escalada a la tolerancia de 1 de la sonda).
+            let left = route.length > 0 ? route.labelGap(at: progress) / CardFlightLayer.landingTolerance : .infinity
+            // Cierre, ronda 3 (arreglos, I-2): la llegada con la regla de `FlightClock` (a menos de la tolerancia o ya
+            // cruzada), para contar los fotogramas dibujados hasta el primero del fundido.
+            let arrived = route.length > 0 && (left < 1 || progress >= 1)
             PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, balanceOpacity: balance,
-                                                    arrived: arrived, fading: fading)
+                                                    remaining: left, arrived: arrived, progress: progress, fading: fading)
         }
         #endif
         return true

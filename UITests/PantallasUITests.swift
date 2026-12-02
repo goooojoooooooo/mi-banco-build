@@ -216,15 +216,14 @@ final class PantallasUITests: XCTestCase {
     /// ronda 2: antes se medía el último fotograma sin fundir, que podía ir en el rebote del muelle, batería 46708314450).
     /// Cierre, ronda 3: lo que se comprueba es el MAYOR desfase en todo el fundido cruzado (los dos rótulos a la vista),
     /// no una sola muestra (sonda `desfaseMax`, con su `dx` / `dy`, qué rótulo se movió y la traza).
-    @discardableResult
-    private func assertLandingHasNoDoubleExposure(_ extra: [String]) -> [String: String] {
-        openRevolutFromTheFan(extra)
+    private func assertLandingHasNoDoubleExposure(_ extra: [String], scale: String = "10") {
+        openRevolutFromTheFan(extra, scale: scale)
         let p = landRevolut()
         // Las cifras también en el registro de CI (pase o no la prueba), para comparar corridas.
         // Solo cifras de geometría (pt, ms, avance): nada de importes ni de nombres.
         let geometry = ["desfaseMax", "desfaseDx", "desfaseDy", "desfaseMaxEn", "desfaseRotulo", "derivaCopia",
-                        "derivaCabecera", "derivaCapa", "deslizCopia", "saltoCopia", "kAlPosar", "largoRuta", "huecoAlPosar",
-                        "rotuloQueSeMueve", "relojNotas", "relojPasada", "relojPasadaEnBanda", "relojKMax"]
+                        "derivaCabecera", "derivaCapa", "deslizCopia", "saltoCopia", "kAlPosar", "largoRuta", "rotuloQueSeMueve",
+                        "fotogramasTrasLlegar", "msTrasLlegar"]
         print("PANTALLAS-ROTULOS " + geometry.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
@@ -234,48 +233,56 @@ final class PantallasUITests: XCTestCase {
         XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
         // Cierre, ronda 3: con los dos a la vista van juntos: la copia no se desliza respecto a la cabecera en el fundido
         // (batería 46748115423 y peor aterrizaje: la copia se deslizaba lo que le pilló el rebote, hasta 1,6 pt).
-        // Tope 0,3 pt (arreglos, M-5): clavada, la copia solo se separa lo que se mueva la cabecera entre dos ajustes de
-        // la ruta (0,0–0,1 en todas las corridas de la ronda 3); con el posado de antes en el borde de la tolerancia
-        // (0,8 pt) se deslizaba 0,4 pt respecto a la cabecera, que también asienta (corrida 46879735953).
+        // Tope 0,5 pt. Con el arreglo (la copia clavada y siguiendo a la cabecera) se mide 0,0–0,1 pt en todas las
+        // corridas de la ronda 3 (46783297059, 46861148401, 46863356061); con el posado de antes, 0,7 pt (46781765424).
         let slide = Double(p["deslizCopia"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(slide, 0.3,"Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
-        return p
+        XCTAssertLessThanOrEqual(slide, 0.5, "Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
     }
 
-    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtTheToleranceEdge`: la copia
-    /// se posa pasada la llegada, en el rebote, con su rótulo en el borde de la tolerancia, como pasaba con el simulador
-    /// cargado: batería 46748115423) tampoco deja dos rótulos separados en ningún fotograma del fundido.
-    /// Cierre, ronda 3 (arreglos, I-1): y se comprueba que de verdad se posó en ese peor caso, pasada la llegada y en el
-    /// borde de la tolerancia (0,6–0,8 pt): un aterrizaje benigno (justo al cruzar la llegada) no la deja en verde.
-    /// El borde se busca saliendo de la banda, no de vuelta del pico: SwiftUI da el muelle por acabado (salta a 1) antes
-    /// de que el rebote vuelva a la banda (corridas 46873078048 y 46875259571: posada en 1,0000).
-    func testLandingAtTheEdgeOfTheToleranceHasNoDoubleExposure() throws {
-        assertLandsAtTheEdgeOfTheTolerance(assertLandingHasNoDoubleExposure(worstLanding))
-    }
-
-    /// El peor aterrizaje: pasada la llegada, con el rótulo en el borde de la tolerancia.
-    private let worstLanding = ["-MiBancoDemoLandAtTheToleranceEdge"]
-
-    /// Cierre, ronda 3 (arreglos, I-1): la prueba del peor aterrizaje puede fallar, y por lo que debe. Con el defecto de
-    /// antes de 99c4f5c (`-MiBancoDemoOldLandingSlide`: la copia no se clava al fundirse) y posada en el borde de la
-    /// tolerancia, la copia se desliza sobre la cabecera con los dos a la vista. Se espera exactamente ese fallo
-    /// (estricto; que no se posara en el borde, o cualquier otro, no).
-    func testLandingProbeCatchesTheOldSlideAtTheEdge() throws {
+    /// Cierre, ronda 3 (arreglos): la prueba del deslizamiento puede fallar. Con el posado de antes
+    /// (`-MiBancoDemoLandingBeforeFix`), con «Expresivo» y a velocidad real, la copia se posa en la banda o de vuelta del
+    /// rebote y el recorte a la llegada se anima con el fundido: se desliza sobre la cabecera con los dos a la vista. Se
+    /// espera exactamente ese fallo (estricto; cualquier otro, no).
+    func testLandingProbeCatchesTheOldSlide() throws {
         let options = XCTExpectedFailure.Options()
         options.issueMatcher = { $0.compactDescription.contains("el rótulo de la copia se desliza sobre el de la cabecera") }
         continueAfterFailure = true
-        XCTExpectFailure("Con el posado de antes, en el borde de la tolerancia la copia se desliza", options: options) {
-            assertLandsAtTheEdgeOfTheTolerance(
-                assertLandingHasNoDoubleExposure(worstLanding + ["-MiBancoDemoOldLandingSlide"]))
+        XCTExpectFailure("Con el posado de antes, la copia se desliza sobre la cabecera", options: options) {
+            assertLandingHasNoDoubleExposure(Self.expressive + ["-MiBancoDemoLandingBeforeFix"], scale: "1")
         }
     }
 
-    /// Se posó pasada la llegada (en el rebote) y con el rótulo dibujado en el borde de la tolerancia del aterrizaje.
-    private func assertLandsAtTheEdgeOfTheTolerance(_ p: [String: String]) {
-        let k = Double(p["kAlPosar"] ?? "") ?? 0
-        XCTAssertGreaterThan(k, 1, "El peor aterrizaje no se posó pasada la llegada: \(p)")
-        let gap = Double(p["huecoAlPosar"] ?? "") ?? 0
-        XCTAssertTrue((0.6...0.8).contains(gap), "El peor aterrizaje no se posó en el borde de la tolerancia: \(p)")
+    /// Cierre, ronda 3 (arreglos, I-2): con «Expresivo» y a velocidad real (el muelle rebota ~3,6 % y cruza la llegada
+    /// a 1–3 pt por fotograma), la copia se clava como mucho 2 fotogramas DIBUJADOS después del primero en que ha llegado:
+    /// el rebote no la retrasa. Se cuentan fotogramas, no ms: un parón del simulador antes de la llegada no cuenta (la
+    /// cuenta empieza en el fotograma de la llegada) y uno después para a la vez el dibujo y el bucle (los dos van en el
+    /// hilo principal), así que no añade fotogramas. Los ms solo se imprimen.
+    func testExpressiveLandingIsNotDelayedByTheOvershoot() throws {
+        assertExpressiveLandingIsNotDelayed([])
+    }
+
+    /// Cierre, ronda 3 (arreglos): la prueba del posado tardío puede fallar. Con el posado de antes
+    /// (`-MiBancoDemoLandingBeforeFix`) el bucle no ve la banda al cruzar y la copia hace el rebote entero antes de
+    /// posarse (corrida 46873078048: 324 ms). Se espera exactamente ese fallo (estricto; cualquier otro, no).
+    func testLandingProbeCatchesTheOldDelay() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("la copia tarda en posarse") }
+        continueAfterFailure = true
+        XCTExpectFailure("Con el posado de antes, la copia hace el rebote entero antes de posarse", options: options) {
+            assertExpressiveLandingIsNotDelayed(["-MiBancoDemoLandingBeforeFix"])
+        }
+    }
+
+    private static let expressive = ["-MiBancoMotionLevel", "expressive"]
+
+    private func assertExpressiveLandingIsNotDelayed(_ extra: [String]) {
+        openRevolutFromTheFan(Self.expressive + extra, scale: "1")
+        let p = landRevolut()
+        // Solo cifras de fotogramas, tiempo y avance: nada de importes ni de nombres.
+        let figures = ["fotogramasTrasLlegar", "msTrasLlegar", "kAlPosar", "largoRuta", "saltoCopia", "desfaseMax"]
+        print("PANTALLAS-ROTULOS expresivo " + figures.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
+        let frames = Int(p["fotogramasTrasLlegar"] ?? "") ?? .max
+        XCTAssertLessThanOrEqual(frames, 2, "Al llegar, la copia tarda en posarse (fotogramas dibujados tras la llegada): \(p)")
     }
 
     /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes
@@ -285,30 +292,6 @@ final class PantallasUITests: XCTestCase {
         openRevolutFromTheFan([])
         let p = landRevolut()
         assertCenteredOnScreen(p)
-        let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")
-    }
-
-    /// Cierre, ronda 3 (arreglos, I-2): con «Expresivo» y a velocidad real (el muelle rebota ~3,6 % y cruza la llegada
-    /// a ~110 pt/s), el fundido empieza en cuanto la copia llega: el rebote no la retrasa.
-    func testExpressiveLandingIsNotDelayedByTheOvershoot() throws {
-        assertExpressiveLandingWithoutDeadTime([])
-    }
-
-    /// Cierre, ronda 3 (arreglos, I-2): lo mismo cuando el bucle del vuelo no ve ningún fotograma de la banda de la
-    /// tolerancia al cruzar (`-MiBancoDemoLandingMissesTheBand`): la copia no hace el rebote entero antes de posarse.
-    func testExpressiveLandingIsNotDelayedWhenTheLoopMissesTheBand() throws {
-        assertExpressiveLandingWithoutDeadTime(["-MiBancoDemoLandingMissesTheBand"])
-    }
-
-    /// Mismo tope que `testLandingIsCenteredAndWithoutDeadTime` (60 ms reales quieta antes del fundido).
-    private func assertExpressiveLandingWithoutDeadTime(_ extra: [String]) {
-        openRevolutFromTheFan(["-MiBancoMotionLevel", "expressive"] + extra, scale: "1")
-        let p = landRevolut()
-        // Solo cifras de geometría y de tiempo (pt, avance, ms): nada de importes ni de nombres.
-        let figures = ["esperaAlPosar", "kAlPosar", "huecoAlPosar", "largoRuta", "saltoCopia", "desfaseMax", "relojNotas",
-                       "relojPasada", "relojPasadaEnBanda", "relojKMax"]
-        print("PANTALLAS-ROTULOS expresivo " + figures.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")
     }

@@ -45,10 +45,13 @@ import Testing
     /// Una vez llegada, ningún fotograma posterior (el rebote, la vuelta) la «des-llega».
     @Test func unaVezLlegadaNoSeDeshace() {
         var landing = FlightLanding(tolerance: Self.tolerance)
-        #expect(!landing.note(progress: 0.98, gap: 3.0))
-        #expect(landing.note(progress: 1.01, gap: 1.6))
+        let lejos = landing.note(progress: 0.98, gap: 3.0)
+        #expect(!lejos)
+        let pasada = landing.note(progress: 1.01, gap: 1.6)
+        #expect(pasada)
         for frame in [Frame(1.036, 5.7), Frame(1.02, 3.2), Frame(0.999, 0.2), Frame(0.98, 3.0)] {
-            #expect(landing.note(progress: frame.k, gap: frame.gap), "\(frame)")
+            let sigue = landing.note(progress: frame.k, gap: frame.gap)
+            #expect(sigue, "\(frame)")
         }
         landing.reset()
         #expect(!landing.arrived, "un vuelo nuevo empieza sin llegar")

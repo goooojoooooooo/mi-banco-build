@@ -234,8 +234,11 @@ final class PantallasUITests: XCTestCase {
         XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
         // Cierre, ronda 3: con los dos a la vista van juntos: la copia no se desliza respecto a la cabecera en el fundido
         // (batería 46748115423 y peor aterrizaje: la copia se deslizaba lo que le pilló el rebote, hasta 1,6 pt).
+        // Tope 0,3 pt (arreglos, M-5): clavada, la copia solo se separa lo que se mueva la cabecera entre dos ajustes de
+        // la ruta (0,0–0,1 en todas las corridas de la ronda 3); con el posado de antes en el borde de la tolerancia
+        // (0,8 pt) se deslizaba 0,4 pt respecto a la cabecera, que también asienta (corrida 46879735953).
         let slide = Double(p["deslizCopia"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(slide, 0.5, "Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
+        XCTAssertLessThanOrEqual(slide, 0.3,"Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
         return p
     }
 

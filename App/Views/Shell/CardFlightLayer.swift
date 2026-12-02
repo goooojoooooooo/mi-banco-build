@@ -144,6 +144,11 @@ struct CardFlightLayer: View {
         route = first
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
+        #if DEBUG
+        // `-MiBancoDemoLandAtTheToleranceEdge`: cuándo empezó el muelle y dónde se decidió posarse (avance y hueco).
+        let springStart = Date()
+        var edgeLanding: (k: CGFloat, gap: CGFloat)?
+        #endif
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
         // DIBUJADO ha llegado (`FlightClock.arrived`, con `FlightRoute.labelGap`); el plazo
@@ -159,6 +164,17 @@ struct CardFlightLayer: View {
                 if Date() >= backstop.addingTimeInterval(-spec.response * 0.25) { break }
                 continue
             }
+            // `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos, I-1): el peor caso que acepta la regla. Se
+            // posa pasada la llegada, saliendo de la banda, con el rótulo entre 0,7 y 0,8 pt de su sitio. El avance sale
+            // del propio muelle (`springProgress`), no de los fotogramas apuntados: con el simulador lento la copia se
+            // redibuja a ~22 Hz a ×10 y la banda de salida (~90 ms) se quedaba a veces sin ningún fotograma
+            // (corridas 46877481380 y 46879735953).
+            if DemoMode.landsAtTheToleranceEdge {
+                let k = Self.springProgress(spec, at: Date().timeIntervalSince(springStart))
+                guard let route, k > 1, route.labelGap(at: k) >= Self.landingTolerance - 0.1 else { continue }
+                edgeLanding = (k, route.labelGap(at: k))
+                break
+            }
             // `-MiBancoDemoLandingMissesTheBand`: el bucle no ve los fotogramas de la primera pasada por la banda.
             if DemoMode.landingMissesTheBand, clock.inFirstBandPass { continue }
             #endif
@@ -170,7 +186,8 @@ struct CardFlightLayer: View {
             if clock.arrived { break }
         }
         #if DEBUG
-        PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0, gap: clock.arrivalGap)
+        PantallasProbe.shared.noteLandingRoute(progress: edgeLanding?.k ?? clock.presented, length: route?.length ?? 0,
+                                               gap: edgeLanding?.gap ?? clock.arrivalGap)
         // `-MiBancoDemoOldLandingSlide`: el defecto de antes de 99c4f5c (ni se clava ni sigue a la cabecera al fundirse).
         let oldSlide = DemoMode.oldLandingSlide
         #else
@@ -203,6 +220,19 @@ struct CardFlightLayer: View {
     /// Cierre, ronda 3: a qué distancia (pt) del sitio del rótulo de la cabecera puede estar DIBUJADO el de la copia para
     /// posarse. Al posarse la copia se clava en su sitio: el salto es siempre menor que esto.
     static let landingTolerance: CGFloat = 0.8
+
+    #if DEBUG
+    /// Solo DEBUG (`-MiBancoDemoLandAtTheToleranceEdge`): el avance del muelle de `spec` (de 0 a 1, sin velocidad
+    /// inicial) a los `t` s de empezar, el mismo que anima `.spring(response:dampingFraction:)`.
+    static func springProgress(_ spec: SpringSpec, at t: Double) -> CGFloat {
+        let omega = 2 * Double.pi / max(spec.response, 0.001)
+        let zeta = spec.dampingFraction
+        guard zeta < 1 else { return CGFloat(1 - exp(-omega * t) * (1 + omega * t)) }
+        let damped = omega * (1 - zeta * zeta).squareRoot()
+        let decay = exp(-zeta * omega * t)
+        return CGFloat(1 - decay * (cos(damped * t) + zeta * omega / damped * sin(damped * t)))
+    }
+    #endif
 
     /// `onHeader`: la copia voló hasta el sitio de la cabecera; si no, se fundió donde estaba (respaldo sin destino).
     private func land(onHeader: Bool) {
@@ -255,8 +285,6 @@ struct CardFlightLayer: View {
     /// A cuánto (pt) de su sitio estaba el rótulo en el fotograma que decidió la llegada.
     private(set) var arrivalGap: CGFloat = .infinity
     #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoLandAtTheToleranceEdge`): el hueco del fotograma dibujado anterior.
-    private var previousGap: CGFloat = .infinity
     /// Solo DEBUG (`-MiBancoDemoLandingMissesTheBand`): el último fotograma dibujado está en la banda de la tolerancia y
     /// aún no ha salido de ella ninguna vez.
     private(set) var inFirstBandPass = false
@@ -278,19 +306,6 @@ struct CardFlightLayer: View {
         }
         if !near, inFirstBandPass { leftBand = true }
         inFirstBandPass = near && !leftBand
-        // `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos, I-1): el peor caso que acepta la regla. Llega
-        // en el último fotograma dentro de la banda, ya pasada la llegada y saliendo de ella (el siguiente, al mismo
-        // paso, ya caería fuera): el rótulo, en el borde de la tolerancia. Se decide en los fotogramas DIBUJADOS, no en
-        // el bucle de 8 ms (antes dos vueltas que leían el mismo fotograma lo daban por pasado nada más cruzar).
-        if DemoMode.landsAtTheToleranceEdge {
-            let next = gap + (gap - previousGap)
-            if !arrived, near, k > 1, gap > previousGap, next >= CardFlightLayer.landingTolerance {
-                arrived = true
-                arrivalGap = gap
-            }
-            previousGap = gap
-            return true
-        }
         #endif
         if !arrived, near || k >= 1 {
             arrived = true
@@ -305,7 +320,6 @@ struct CardFlightLayer: View {
         arrived = false
         arrivalGap = .infinity
         #if DEBUG
-        previousGap = .infinity
         inFirstBandPass = false
         leftBand = false
         #endif

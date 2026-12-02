@@ -42,9 +42,9 @@ extension DemoMode {
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
     /// `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos; antes `-MiBancoDemoLandAtOvershootPeak`): la copia
-    /// se posa en el último fotograma DIBUJADO dentro de la tolerancia, ya pasada la llegada y saliendo de ella
-    /// (`FlightClock`): el rótulo, en el borde de la tolerancia. Es el peor caso que acepta la regla del aterrizaje. Solo
-    /// para ver en rojo la prueba del rótulo doble.
+    /// se posa pasada la llegada, saliendo de la banda de la tolerancia, con el rótulo entre 0,7 y 0,8 pt de su sitio
+    /// (`CardFlightLayer.springProgress`): el borde de la tolerancia. Es el peor caso que acepta la regla del aterrizaje.
+    /// Solo para ver en rojo la prueba del rótulo doble.
     static var landsAtTheToleranceEdge: Bool { isActive && arguments.contains("-MiBancoDemoLandAtTheToleranceEdge") }
     /// `-MiBancoDemoOldLandingSlide` (cierre, ronda 3, arreglos): vuelve el defecto de antes de 99c4f5c, la copia no se
     /// clava al empezar el fundido (el recorte del rebote se anima con él: se desliza) ni sigue a la cabecera mientras se

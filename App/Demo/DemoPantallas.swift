@@ -41,10 +41,20 @@ extension DemoMode {
     /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
-    /// `-MiBancoDemoLandAtOvershootPeak` (cierre, ronda 3): la copia no se posa antes de que el muelle llegue a lo más
-    /// lejos de su rebote (pasada la llegada); desde ahí se posa en cuanto la regla del aterrizaje lo acepta. Es el peor
-    /// caso que acepta esa regla. Solo para ver en rojo la prueba del rótulo doble.
+    /// `-MiBancoDemoLandAtOvershootPeak` (cierre, ronda 3): la copia no se posa antes de que el muelle pase lo más lejos
+    /// de su rebote (pasada la llegada, visto en los fotogramas DIBUJADOS: `FlightClock`); desde ahí se posa en cuanto la
+    /// regla del aterrizaje lo acepta, de vuelta, en el borde de la tolerancia. Es el peor caso que acepta esa regla.
+    /// Solo para ver en rojo la prueba del rótulo doble.
     static var landsAtOvershootPeak: Bool { isActive && arguments.contains("-MiBancoDemoLandAtOvershootPeak") }
+    /// `-MiBancoDemoOldLandingSlide` (cierre, ronda 3, arreglos): vuelve el defecto de antes de 99c4f5c, la copia no se
+    /// clava al empezar el fundido (el recorte del rebote se anima con él: se desliza) ni sigue a la cabecera mientras se
+    /// funde. Solo para ver en rojo la prueba del rótulo doble en el peor aterrizaje.
+    static var oldLandingSlide: Bool { isActive && arguments.contains("-MiBancoDemoOldLandingSlide") }
+    /// `-MiBancoDemoLandingMissesTheBand` (cierre, ronda 3, arreglos, I-2): el bucle del vuelo no ve ninguno de los
+    /// fotogramas dibujados en la primera pasada por la banda de la tolerancia (lo que pasa cuando cruza la llegada más
+    /// deprisa que su muestreo de 8 ms, con «Expresivo» o a 60 Hz, o con el hilo ocupado justo al cruzar). Solo para ver
+    /// en rojo la prueba del posado sin retraso.
+    static var landingMissesTheBand: Bool { isActive && arguments.contains("-MiBancoDemoLandingMissesTheBand") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
@@ -103,6 +113,9 @@ extension DemoMode {
     var crossFadeSlide = "-"
     var landingProgress = "-"
     var landingRouteLength = "-"
+    /// Cierre, ronda 3 (arreglos): a cuánto (pt) de su sitio estaba el rótulo DIBUJADO de la copia al posarse
+    /// (`FlightRoute.labelGap`, lo que mide la regla del aterrizaje; el borde de la tolerancia es 0,8).
+    var landingGap = "-"
     var layerDrift = "-"
     /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.
     @ObservationIgnored var screenFrame: CGRect?
@@ -194,9 +207,10 @@ extension DemoMode {
 
     /// Empieza el fundido cruzado (los dos rótulos a la vista desde el primer fotograma del fundido).
     /// El avance dibujado y el largo de la ruta en el instante de posarse (los apunta el vuelo).
-    func noteLandingRoute(progress: CGFloat, length: CGFloat) {
+    func noteLandingRoute(progress: CGFloat, length: CGFloat, gap: CGFloat) {
         landingProgress = String(format: "%.4f", progress)
         landingRouteLength = String(format: "%.1f", length)
+        landingGap = gap.isFinite ? String(format: "%.2f", gap) : "nil"
     }
 
     func beginCrossFade() {
@@ -254,11 +268,13 @@ extension DemoMode {
     }
 
     /// Un fotograma dibujado de la copia: la opacidad de su rótulo y de su saldo, y cuánto le queda (pt) para llegar.
-    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, remaining: CGFloat, fading: Bool) {
+    /// Cierre, ronda 3 (arreglos, I-2): `arrived`, el fotograma ya está en su sitio (a menos de la tolerancia, o ha
+    /// cruzado la llegada aunque ningún fotograma cayera en la banda).
+    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, arrived: Bool, fading: Bool) {
         flightFrames += 1
         if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
         lastBalanceOpacity = balanceOpacity
-        if arrivedAt == nil, remaining < 1 { arrivedAt = Date() }
+        if arrivedAt == nil, arrived { arrivedAt = Date() }
     }
 
     func recordLanding(bank: BankID?, labelDestination: CGRect?) {
@@ -322,6 +338,7 @@ extension DemoMode {
             "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "derivaCopia=\(crossFadeCopyDrift)",
             "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)",
             "saltoCopia=\(copyJump)", "kAlPosar=\(landingProgress)", "largoRuta=\(landingRouteLength)",
+            "huecoAlPosar=\(landingGap)",
             "derivaCapa=\(layerDrift)", "deslizCopia=\(crossFadeSlide)", "trazaRotulos=\(labelTrace)",
         ].joined(separator: ";")
     }

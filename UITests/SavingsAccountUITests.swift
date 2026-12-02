@@ -48,13 +48,20 @@ final class SavingsAccountUITests: XCTestCase {
 
     /// Unión con Nyx fase 2: la franja del botón de Nyx tapa el pie de la lista, así que a veces hay que desplazar hasta
     /// la fila de la remunerada, y al desplazar la barra de pestañas de iOS 26 se encoge (solo la pestaña de Ajustes).
-    /// Antes de tocar «Inicio» se despliega con arrastres lentos hacia abajo, iguales, hasta que vuelve.
+    /// Antes de tocar «Inicio» se despliega tocando la pestaña encogida (y, si no basta, con arrastres lentos).
     /// Ronda 2 (46878143314): con cuatro arrastres crecientes y dos barridos la barra volvía justo en el último cuando
     /// pasaba; en el fallo no volvió y al final la app estaba en el selector de apps (árbol de SpringBoard, sin informe
     /// de cierre de la app). Ahora: hasta ocho arrastres lentos iguales, sin barridos, parando si la app deja el primer
     /// plano, y si falla queda una captura de pantalla, el estado de la app y su árbol.
     private func goHome(_ app: XCUIApplication) {
         let home = app.tabBars.buttons["Inicio"]
+        // Ronda 2 (46976146192): con Ajustes ya arriba del todo (título grande) la barra seguía encogida; los arrastres
+        // solo estiraban el borde. Encogida, la barra deja una sola pestaña con valor «Collapsed»: tocarla la despliega.
+        let collapsed = app.tabBars.buttons.matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch
+        if !(home.exists && home.isHittable) && collapsed.exists {
+            collapsed.tap()
+            _ = waitUntil(3) { home.exists && home.isHittable }
+        }
         var drags = 0
         while !(home.exists && home.isHittable) && drags < 8 && app.state == .runningForeground {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))

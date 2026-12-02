@@ -138,16 +138,12 @@ struct CardFlightLayer: View {
         }
         route = first
         let spec = MotionMath.scaled(Self.spring, level: motion.level, timeMultiplier: motion.timeMultiplier)
+        withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
         #if DEBUG
-        // `-MiBancoDemoLandAtTolerance` (cierre, ronda 3): el muelle va solo hasta el borde de la tolerancia del
-        // aterrizaje; lo que falta lo recorre después de posarse.
-        let toleranceEdge: CGFloat? = DemoMode.landsAtTolerance ? Self.landingEdge(for: first) : nil
-        #else
-        let toleranceEdge: CGFloat? = nil
+        // `-MiBancoDemoLandAtOvershootPeak` (cierre, ronda 3): lo más lejos que llega el rebote y si ya ha pasado.
+        var overshootPeak: CGFloat = 1
+        var pastPeak = false
         #endif
-        withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) {
-            progress = toleranceEdge ?? 1
-        }
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
         // DIBUJADO está a menos de 1 pt de la llegada (`FlightClock`); el plazo de 1,5 × la respuesta solo es un respaldo
@@ -163,14 +159,15 @@ struct CardFlightLayer: View {
                 if Date() >= backstop.addingTimeInterval(-spec.response * 0.25) { break }
                 continue
             }
+            if DemoMode.landsAtOvershootPeak {
+                if clock.presented > overshootPeak { overshootPeak = clock.presented } else if overshootPeak > 1 { pastPeak = true }
+                if !pastPeak { continue }
+            }
             #endif
             if clock.remaining(over: route?.length ?? 0) < 1 { break }
         }
         #if DEBUG
         PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0)
-        if toleranceEdge != nil {
-            withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
-        }
         #endif
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
@@ -183,11 +180,6 @@ struct CardFlightLayer: View {
         #endif
         guard !Task.isCancelled else { return }
         clear()
-    }
-
-    /// El avance en el borde de la tolerancia del aterrizaje: el que la regla del bucle de `fly()` acepta por los pelos.
-    static func landingEdge(for route: FlightRoute) -> CGFloat {
-        1 - 0.999 / max(route.length, 1)
     }
 
     /// `onHeader`: la copia voló hasta el sitio de la cabecera; si no, se fundió donde estaba (respaldo sin destino).

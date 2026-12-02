@@ -231,11 +231,11 @@ final class PantallasUITests: XCTestCase {
         XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
     }
 
-    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtTolerance`: la copia se posa
-    /// justo en el borde de su tolerancia y lo que le falta lo recorre después) tampoco deja dos rótulos separados en
-    /// ningún fotograma del fundido.
-    func testLandingAtTheToleranceHasNoDoubleExposure() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoLandAtTolerance"])
+    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtOvershootPeak`: la copia se
+    /// posa en lo más lejos de su rebote, pasada la llegada, como pasaba con el simulador cargado: batería 46748115423)
+    /// tampoco deja dos rótulos separados en ningún fotograma del fundido.
+    func testLandingAtTheOvershootPeakHasNoDoubleExposure() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoLandAtOvershootPeak"])
     }
 
     /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes

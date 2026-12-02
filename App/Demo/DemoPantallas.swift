@@ -41,10 +41,10 @@ extension DemoMode {
     /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
-    /// `-MiBancoDemoLandAtTolerance` (cierre, ronda 3): la copia se posa en el peor caso que acepta la regla del aterrizaje
-    /// (justo en el borde de su tolerancia) y lo que le falta lo recorre después, con el muelle. Solo para ver en rojo la
-    /// prueba del rótulo doble.
-    static var landsAtTolerance: Bool { isActive && arguments.contains("-MiBancoDemoLandAtTolerance") }
+    /// `-MiBancoDemoLandAtOvershootPeak` (cierre, ronda 3): la copia no se posa antes de que el muelle llegue a lo más
+    /// lejos de su rebote (pasada la llegada); desde ahí se posa en cuanto la regla del aterrizaje lo acepta. Es el peor
+    /// caso que acepta esa regla. Solo para ver en rojo la prueba del rótulo doble.
+    static var landsAtOvershootPeak: Bool { isActive && arguments.contains("-MiBancoDemoLandAtOvershootPeak") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):

@@ -188,7 +188,8 @@ struct NyxDock: View {
         #if DEBUG
         // Solo pruebas (ronda 2, I-3 y m-2): un punto de 1 pt en la esquina de la franja que dice dónde está (se vea o no
         // el círculo) y hasta dónde llega su negro. Es un punto y no un rectángulo para no cambiar qué se puede tocar
-        // según XCUITest (un elemento grande encima de las filas las daría por no tocables).
+        // según XCUITest (un elemento grande encima de las filas las daría por no tocables). Separado por «;»: con comas
+        // («0,805,…») parecía un importe con decimales y las pruebas del ojo cerrado lo daban por cifra a la vista.
         .background(alignment: .topLeading) {
             if DemoMode.isActive {
                 GeometryReader { geo in
@@ -198,7 +199,7 @@ struct NyxDock: View {
                         .frame(width: 1, height: 1)
                         .accessibilityElement()
                         .accessibilityIdentifier("nyx-dock-slot")
-                        .accessibilityValue("\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.maxX)),\(Int(frame.maxY)),\(Int(bandBottom)),\(drawsBackground ? 1 : 0)")
+                        .accessibilityValue("\(Int(frame.minX));\(Int(frame.minY));\(Int(frame.maxX));\(Int(frame.maxY));\(Int(bandBottom));\(drawsBackground ? 1 : 0)")
                 }
             }
         }

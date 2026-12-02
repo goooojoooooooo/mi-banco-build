@@ -282,7 +282,7 @@ final class NyxPresenceUITests: XCTestCase {
     }
 
     private func parseSlot(_ value: String) -> DockSlot? {
-        let n = value.split(separator: ",").compactMap { Double($0) }
+        let n = value.split(separator: ";").compactMap { Double($0) }
         guard n.count == 6 else { return nil }
         return DockSlot(frame: CGRect(x: n[0], y: n[1], width: n[2] - n[0], height: n[3] - n[1]),
                         bandBottom: CGFloat(n[4]), drawsBackground: n[5] == 1)

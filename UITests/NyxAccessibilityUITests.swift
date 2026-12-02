@@ -111,7 +111,11 @@ final class NyxAccessibilityUITests: XCTestCase {
                 }
             }
         }
-        for _ in 0..<3 { scroller().swipeDown() }
+        // Ronda 2: se sube SOLO hasta ver el título. Con la hoja ya arriba, un swipeDown es el arrastre que la cierra
+        // (así falló 46775806140: tras el primero el árbol ya era Inicio sin hoja y el segundo no encontraba la lista).
+        let sheetTitle = element("nyx-sheet-title")
+        for _ in 0..<8 where !(sheetTitle.exists && sheetTitle.isHittable) { scroller().swipeDown() }
+        XCTAssertTrue(sheetTitle.exists && sheetTitle.isHittable, "La hoja de Nyx no está arriba del todo antes de recorrerla")
         collect()
         for _ in 0..<10 {
             scroller().swipeUp()

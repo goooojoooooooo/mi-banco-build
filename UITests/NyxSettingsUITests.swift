@@ -39,23 +39,28 @@ final class NyxSettingsUITests: XCTestCase {
         guard target.exists, target.isHittable else { return false }
         let frame = target.frame
         guard !frame.isEmpty else { return false }
-        let windowHeight = app.windows.firstMatch.frame.height
-        return frame.minY > 110 && frame.maxY < windowHeight - 150
+        // Ronda 2: el límite de abajo es donde empieza la franja de Nyx (lo de detrás de su negro no se ve).
+        let slot = element("nyx-dock-slot")
+        let slotTop = (slot.value as? String)?.split(separator: ";").compactMap { Double($0) }.dropFirst().first
+        let bottom = slotTop.map { CGFloat($0) } ?? app.windows.firstMatch.frame.height - 150
+        return frame.minY > 110 && frame.maxY <= bottom
     }
 
     private func scrollTo(_ target: XCUIElement, in container: XCUIElement? = nil, swipes: Int = 10) {
         let scroller: XCUIElement = container ?? (app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.scrollViews.firstMatch)
-        for _ in 0..<swipes {
+        // Ronda 2: arrastres lentos. Uno rápido podía saltarse entera la ventana visible y dejar la fila sin ver
+        // (46773656401: tras los 20 arrastres, Ajustes acabó arriba sin haber enseñado «Solo lo urgente»).
+        for _ in 0..<(swipes * 2) {
             if isClearlyVisible(target) { return }
             if target.exists && !target.frame.isEmpty && target.frame.minY <= 110 {
-                scroller.swipeDown()
+                scroller.swipeDown(velocity: .slow)
             } else {
-                scroller.swipeUp()
+                scroller.swipeUp(velocity: .slow)
             }
         }
         for _ in 0..<swipes {
             if isClearlyVisible(target) { return }
-            scroller.swipeDown()
+            scroller.swipeDown(velocity: .slow)
         }
     }
 

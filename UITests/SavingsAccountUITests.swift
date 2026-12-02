@@ -48,17 +48,32 @@ final class SavingsAccountUITests: XCTestCase {
 
     /// Unión con Nyx fase 2: la franja del botón de Nyx tapa el pie de la lista, así que a veces hay que desplazar hasta
     /// la fila de la remunerada, y al desplazar la barra de pestañas de iOS 26 se encoge (solo la pestaña de Ajustes).
-    /// Antes de tocar «Inicio» se despliega con arrastres lentos hacia abajo, cada vez un poco más largos.
+    /// Antes de tocar «Inicio» se despliega con arrastres lentos hacia abajo, iguales, hasta que vuelve.
+    /// Ronda 2 (46878143314): con cuatro arrastres crecientes y dos barridos la barra volvía justo en el último cuando
+    /// pasaba; en el fallo no volvió y al final la app estaba en el selector de apps (árbol de SpringBoard, sin informe
+    /// de cierre de la app). Ahora: hasta ocho arrastres lentos iguales, sin barridos, parando si la app deja el primer
+    /// plano, y si falla queda una captura de pantalla, el estado de la app y su árbol.
     private func goHome(_ app: XCUIApplication) {
         let home = app.tabBars.buttons["Inicio"]
-        for distance in [0.08, 0.15, 0.25, 0.35] where !(home.exists && home.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4 + distance)),
+        var drags = 0
+        while !(home.exists && home.isHittable) && drags < 8 && app.state == .runningForeground {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)),
                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            drags += 1
         }
-        // Estas pruebas miran Inicio, no dónde se quedó Ajustes: si aun así sigue encogida, un barrido lento.
-        for _ in 0..<2 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .slow) }
-        XCTAssertTrue(home.exists && home.isHittable, "La barra de pestañas sigue encogida: no se puede volver a Inicio")
+        if !(home.exists && home.isHittable) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "Barra encogida al volver a Inicio"
+            shot.lifetime = .keepAlways
+            add(shot)
+            let tree = XCTAttachment(string: "estado=\(app.state.rawValue) arrastres=\(drags) " + app.debugDescription)
+            tree.name = "Estado y árbol de la app"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertEqual(app.state, .runningForeground, "La app dejó el primer plano al desplegar la barra (\(drags) arrastres)")
+        XCTAssertTrue(home.exists && home.isHittable, "La barra de pestañas sigue encogida tras \(drags) arrastres: no se puede volver a Inicio")
         home.tap()
     }
 

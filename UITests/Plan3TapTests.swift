@@ -522,7 +522,26 @@ final class Plan3TapTests: XCTestCase {
         row.tap()
         let chip = app.buttons["category-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "La hoja no tiene la fila de categoría")
+        // Cierre, ronda 3: la ficha se toca con la hoja quieta (run 46739532200: tocada 1,2 s después de abrir la hoja,
+        // a la vista y sin responder, como en 46005608063). Quieta = el importe ya posado («Te quedaban» dice su cifra) y
+        // la ficha tocable y en el mismo sitio en dos lecturas seguidas.
+        let left = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Te quedaban")).firstMatch
+        XCTAssertTrue(waitFor(NSPredicate(format: "label ENDSWITH %@", " euros"), left, timeout: 10), "El importe de la hoja no se posó")
+        XCTAssertTrue(chipSettles(chip), "La ficha «Categoría» no se queda quieta: \(chip.frame)")
         return chip
+    }
+
+    /// La ficha está tocable y no se ha movido entre dos lecturas seguidas (cada lectura es una consulta a la app).
+    private func chipSettles(_ chip: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: CGRect?
+        while Date() < deadline {
+            let now = chip.isHittable ? chip.frame : nil
+            if let now, let last, now == last { return true }
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return false
     }
 
     private func closeSheet() {

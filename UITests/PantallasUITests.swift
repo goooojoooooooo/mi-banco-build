@@ -221,7 +221,7 @@ final class PantallasUITests: XCTestCase {
         // Las cifras también en el registro de CI (pase o no la prueba), para comparar corridas.
         // Solo cifras de geometría (pt, ms, avance): nada de importes ni de nombres.
         let geometry = ["desfaseMax", "desfaseDx", "desfaseDy", "desfaseMaxEn", "desfaseRotulo", "derivaCopia",
-                        "derivaCabecera", "derivaCapa", "saltoCopia", "kAlPosar", "largoRuta", "rotuloQueSeMueve"]
+                        "derivaCabecera", "derivaCapa", "deslizCopia", "saltoCopia", "kAlPosar", "largoRuta", "rotuloQueSeMueve"]
         print("PANTALLAS-ROTULOS " + geometry.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
@@ -229,6 +229,10 @@ final class PantallasUITests: XCTestCase {
         // Cierre, ronda 3: sin cambiar un rótulo doble por un salto: la copia no salta más de 1 pt al empezar el fundido.
         let jump = Double(p["saltoCopia"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
+        // Cierre, ronda 3: con los dos a la vista van juntos: la copia no se desliza respecto a la cabecera en el fundido
+        // (batería 46748115423 y peor aterrizaje: la copia se deslizaba lo que le pilló el rebote, hasta 1,6 pt).
+        let slide = Double(p["deslizCopia"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(slide, 0.5, "Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
     }
 
     /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtOvershootPeak`: la copia se

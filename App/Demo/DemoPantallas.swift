@@ -98,6 +98,9 @@ extension DemoMode {
     /// Cuánto salta (pt) el rótulo de la copia del último fotograma sin fundir al primero del fundido; con qué avance y en
     /// qué ruta se posó; y cuánto se movió la capa del vuelo durante el fundido.
     var copyJump = "-"
+    /// Cuánto se desliza (pt) el rótulo de la copia respecto al de la cabecera entre el principio y el final del fundido
+    /// (con los dos a la vista deberían ir juntos).
+    var crossFadeSlide = "-"
     var landingProgress = "-"
     var landingRouteLength = "-"
     var layerDrift = "-"
@@ -225,6 +228,12 @@ extension DemoMode {
         crossFadeHeaderDrift = drift(headerAtFadeStart, traceHeader)
         crossFadeMaxAt = traceMaxAt
         layerDrift = drift(screenAtFadeStart, screenFrame)
+        if let c0 = copyAtFadeStart, let h0 = headerAtFadeStart, let c1 = traceCopy, let h1 = traceHeader {
+            let dx = (c1.minX - h1.minX) - (c0.minX - h0.minX), dy = (c1.minY - h1.minY) - (c0.minY - h0.minY)
+            crossFadeSlide = String(format: "%.1f", hypot(dx, dy))
+        } else {
+            crossFadeSlide = "nil"
+        }
         inCrossFade = false
         if traceMax >= 0 {
             crossFadeMaxOffset = String(format: "%.1f", traceMax)
@@ -313,7 +322,7 @@ extension DemoMode {
             "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "derivaCopia=\(crossFadeCopyDrift)",
             "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)",
             "saltoCopia=\(copyJump)", "kAlPosar=\(landingProgress)", "largoRuta=\(landingRouteLength)",
-            "derivaCapa=\(layerDrift)", "trazaRotulos=\(labelTrace)",
+            "derivaCapa=\(layerDrift)", "deslizCopia=\(crossFadeSlide)", "trazaRotulos=\(labelTrace)",
         ].joined(separator: ";")
     }
 }

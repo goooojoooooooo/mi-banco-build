@@ -216,6 +216,18 @@ final class PantallasUITests: XCTestCase {
     /// Cierre, ronda 3: lo que se comprueba es el MAYOR desfase en todo el fundido cruzado (los dos rótulos a la vista),
     /// no una sola muestra (sonda `desfaseMax`, con su `dx` / `dy`, qué rótulo se movió y la traza).
     private func assertLandingHasNoDoubleExposure(_ extra: [String]) {
+        let p = landingFigures(extra)
+        let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
+        XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+        // Cierre, ronda 3: sin cambiar un rótulo doble por un salto: la copia no salta más de 1 pt al empezar el fundido.
+        let jump = Double(p["saltoCopia"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
+        assertCopyDoesNotSlide(p)
+    }
+
+    /// Abre Revolut desde el abanico, espera a que la tarjeta se pose y devuelve lo que midió la sonda.
+    private func landingFigures(_ extra: [String]) -> [String: String] {
         openRevolutFromTheFan(extra)
         let p = landRevolut()
         // Las cifras también en el registro de CI (pase o no la prueba), para comparar corridas.
@@ -223,30 +235,32 @@ final class PantallasUITests: XCTestCase {
         let geometry = ["desfaseMax", "desfaseDx", "desfaseDy", "desfaseMaxEn", "desfaseRotulo", "derivaCopia",
                         "derivaCabecera", "derivaCapa", "deslizCopia", "saltoCopia", "kAlPosar", "largoRuta", "rotuloQueSeMueve"]
         print("PANTALLAS-ROTULOS " + geometry.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
-        let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
-        XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
-        // Cierre, ronda 3: sin cambiar un rótulo doble por un salto: la copia no salta más de 1 pt al empezar el fundido.
-        let jump = Double(p["saltoCopia"] ?? "") ?? .infinity
-        XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
-        // Cierre, ronda 3: con los dos a la vista van juntos: la copia no se desliza respecto a la cabecera en el fundido
-        // (batería 46748115423 y peor aterrizaje: la copia se deslizaba lo que le pilló el rebote, hasta 1,6 pt).
-        // Tope 0,5 pt. Con el arreglo (la copia clavada y siguiendo a la cabecera) se mide 0,0–0,1 pt en todas las
-        // corridas de la ronda 3 (46783297059, 46861148401, 46863356061); con el posado de antes, 0,7 pt (46781765424).
+        return p
+    }
+
+    /// Cierre, ronda 3: con los dos a la vista van juntos: la copia no se desliza respecto a la cabecera en el fundido
+    /// (batería 46748115423 y peor aterrizaje: la copia se deslizaba lo que le pilló el rebote, hasta 1,6 pt).
+    /// Tope 0,5 pt. Con el arreglo (la copia clavada y siguiendo a la cabecera) se mide 0,0–0,1 pt en todas las
+    /// corridas de la ronda 3 (46783297059, 46861148401, 46863356061); con el posado de antes, 0,7 pt (46781765424).
+    private func assertCopyDoesNotSlide(_ p: [String: String]) {
         let slide = Double(p["deslizCopia"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(slide, 0.5, "Durante el fundido, el rótulo de la copia se desliza sobre el de la cabecera: \(p)")
     }
 
     /// Cierre, ronda 3 (arreglos): la prueba del deslizamiento puede fallar. Con `-MiBancoDemoLandingCopySlides` la copia
-    /// se desliza 1 pt hasta su sitio dentro del fundido, con los dos rótulos a la vista (a cualquier ritmo de
-    /// fotogramas). Se espera exactamente ese fallo (estricto; cualquier otro, no).
+    /// se desliza 4 pt hasta su sitio dentro del fundido, con los dos rótulos a la vista. Ronda 4 (M-B): dentro del fallo
+    /// esperado (estricto) solo se evalúa el deslizamiento, que es lo que esta prueba demuestra; el mayor desfase y el
+    /// salto, que 4 pt también rompen, no se miran aquí. Abrir, volar y posarse van fuera: si fallan, falla la prueba.
+    /// Y la sonda tiene que haber medido un número: un «nil» no cuenta como deslizamiento visto.
     func testLandingProbeCatchesASlidingCopy() throws {
+        let p = landingFigures(["-MiBancoDemoLandingCopySlides"])
+        XCTAssertNotNil(Double(p["deslizCopia"] ?? ""), "La sonda no midió el deslizamiento de la copia: \(p)")
         let options = XCTExpectedFailure.Options()
         options.issueMatcher = { $0.compactDescription.contains("el rótulo de la copia se desliza sobre el de la cabecera") }
         continueAfterFailure = true
         XCTExpectFailure("Con la copia deslizándose en el fundido, la prueba del deslizamiento tiene que fallar",
                          options: options) {
-            assertLandingHasNoDoubleExposure(["-MiBancoDemoLandingCopySlides"])
+            assertCopyDoesNotSlide(p)
         }
     }
 

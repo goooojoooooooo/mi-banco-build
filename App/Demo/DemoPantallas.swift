@@ -42,8 +42,8 @@ extension DemoMode {
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
     /// `-MiBancoDemoLandingCopySlides` (cierre, ronda 3, arreglos): mete el defecto del deslizamiento. La copia vuela
-    /// 1 pt más abajo y se desliza hasta su sitio dentro del fundido, con los dos rótulos a la vista. Solo para ver en
-    /// rojo la prueba del deslizamiento, a cualquier ritmo de fotogramas.
+    /// 4 pt más abajo (ronda 4; antes 1 pt) y se desliza hasta su sitio dentro del fundido, con los dos rótulos a la
+    /// vista. Solo para ver en rojo la prueba del deslizamiento.
     static var landingCopySlides: Bool { isActive && arguments.contains("-MiBancoDemoLandingCopySlides") }
 }
 
@@ -108,7 +108,7 @@ extension DemoMode {
     @ObservationIgnored var screenFrame: CGRect?
     /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
     @ObservationIgnored var lastBalanceOpacity: Double = 1
-    /// Cuándo se dibujó el primer fotograma con la copia a menos de 1 pt de su llegada.
+    /// Cuándo se dibujó el primer fotograma en que la copia había llegado (la regla del aterrizaje, `FlightLanding`).
     @ObservationIgnored var arrivedAt: Date?
     /// Sube al acabar cada vuelo: la sonda se vuelve a leer con los contadores de ese vuelo.
     var flightsFinished = 0
@@ -253,20 +253,22 @@ extension DemoMode {
         labelTrace = traceEntries.joined(separator: "|")
     }
 
-    /// Un fotograma dibujado de la copia: la opacidad de su rótulo y de su saldo, y cuánto le queda (pt) para llegar.
-    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, remaining: CGFloat, fading: Bool) {
+    /// Un fotograma dibujado de la copia: la opacidad de su rótulo y de su saldo, y si en él la copia ya ha llegado.
+    /// Cierre, ronda 4 (M-A): `arrived` es la llegada del aterrizaje (`FlightClock.arrived`, regla de Core
+    /// `FlightLanding`); la sonda no decide por su cuenta.
+    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, arrived: Bool, fading: Bool) {
         flightFrames += 1
         if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
         lastBalanceOpacity = balanceOpacity
-        if arrivedAt == nil, remaining < 1 { arrivedAt = Date() }
+        if arrivedAt == nil, arrived { arrivedAt = Date() }
     }
 
     func recordLanding(bank: BankID?, labelDestination: CGRect?) {
         landedBank = bank?.rawValue ?? "-"
         // Cierre, ronda 2: el desfase de los rótulos se mide en el primer fotograma del fundido cruzado
-        // (`noteLandedLabel`), no aquí: este es el último fotograma SIN fundir, que aún puede ir en el rebote del muelle
-        // (la copia pasa de largo hasta un 1 % del recorrido) y que nunca se ve junto a la cabecera (batería 46708314450:
-        // 2,2 pt medidos sin ningún rótulo doble en la grabación).
+        // (`noteLandedLabel`), no aquí: este es el último fotograma SIN fundir, que aún puede ir a unas décimas de la
+        // llegada (entonces iba en el rebote del muelle, hasta un 1 % del recorrido pasada; desde la ronda 4 la copia ya
+        // no se dibuja pasada) y que nunca se ve junto a la cabecera (batería 46708314450: 2,2 pt medidos).
         labelOffset = "-"
         landedLabelDestination = labelDestination
         awaitingLandedLabel = true

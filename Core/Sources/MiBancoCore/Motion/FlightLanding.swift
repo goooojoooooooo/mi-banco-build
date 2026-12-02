@@ -16,9 +16,11 @@ public struct FlightLanding: Equatable, Sendable {
         self.tolerance = tolerance
     }
 
-    /// La regla para un fotograma: su rótulo está a menos de la tolerancia de su sitio.
+    /// La regla para un fotograma: su rótulo está a menos de la tolerancia de su sitio, o el avance ya está en la
+    /// llegada o pasado. Lo segundo cuenta aunque ningún fotograma haya caído dentro de la tolerancia: con «Expresivo»
+    /// la copia cruza la llegada a 1–3 pt por fotograma, y esperar a la banda era hacer el rebote entero (~0,3 s).
     public static func reaches(progress: Double, gap: Double, tolerance: Double) -> Bool {
-        gap < tolerance
+        gap < tolerance || progress >= 1
     }
 
     /// Apunta un fotograma dibujado y dice si la copia ya ha llegado.

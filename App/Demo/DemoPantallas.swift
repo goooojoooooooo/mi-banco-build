@@ -41,11 +41,10 @@ extension DemoMode {
     /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
-    /// `-MiBancoDemoLandingBeforeFix` (cierre, ronda 3, arreglos): vuelve el posado de antes, entero: el bucle de 8 ms
-    /// mira el último fotograma dibujado y se posa si cae en la banda de la tolerancia, a un lado o al otro (si no ve
-    /// ninguno, hace el rebote entero), y al fundirse la copia ni se clava ni sigue a la cabecera (el recorte a la
-    /// llegada se anima con el fundido). Solo para ver en rojo las pruebas del deslizamiento y del posado tardío.
-    static var landingBeforeFix: Bool { isActive && arguments.contains("-MiBancoDemoLandingBeforeFix") }
+    /// `-MiBancoDemoLandingCopySlides` (cierre, ronda 3, arreglos): mete el defecto del deslizamiento. La copia vuela
+    /// 1 pt más abajo y se desliza hasta su sitio dentro del fundido, con los dos rótulos a la vista. Solo para ver en
+    /// rojo la prueba del deslizamiento, a cualquier ritmo de fotogramas.
+    static var landingCopySlides: Bool { isActive && arguments.contains("-MiBancoDemoLandingCopySlides") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
@@ -111,16 +110,6 @@ extension DemoMode {
     @ObservationIgnored var lastBalanceOpacity: Double = 1
     /// Cuándo se dibujó el primer fotograma con la copia a menos de 1 pt de su llegada.
     @ObservationIgnored var arrivedAt: Date?
-    /// Cierre, ronda 3 (arreglos, I-2): fotogramas dibujados de la copia (uno nuevo cuando cambia su avance o empieza
-    /// el fundido), el primero que cumple la regla de la llegada (`FlightClock`) y cuándo se dibujó. No observados.
-    @ObservationIgnored private var drawnFrame = 0
-    @ObservationIgnored private var lastDrawn: (progress: CGFloat, fading: Bool)?
-    @ObservationIgnored private var arrivalFrame: Int?
-    @ObservationIgnored private var arrivalFrameAt: Date?
-    /// Del último aterrizaje: cuántos fotogramas dibujados van del primero con la copia llegada al primero del fundido
-    /// (el de la copia clavada), y cuántos ms reales (solo para leer: los parones del simulador los alargan).
-    var framesAfterArrival = "-"
-    var msAfterArrival = "-"
     /// Sube al acabar cada vuelo: la sonda se vuelve a leer con los contadores de ese vuelo.
     var flightsFinished = 0
     /// Del último aterrizaje, al empezar el fundido: el banco; la distancia (pt) entre el rótulo de la copia y el de la
@@ -138,12 +127,6 @@ extension DemoMode {
 
     func beginFlight() {
         arrivedAt = nil
-        drawnFrame = 0
-        lastDrawn = nil
-        arrivalFrame = nil
-        arrivalFrameAt = nil
-        framesAfterArrival = "nil"
-        msAfterArrival = "nil"
         lastBalanceOpacity = 1
         fadeBegan = nil
         inCrossFade = false
@@ -271,25 +254,11 @@ extension DemoMode {
     }
 
     /// Un fotograma dibujado de la copia: la opacidad de su rótulo y de su saldo, y cuánto le queda (pt) para llegar.
-    /// Cierre, ronda 3 (arreglos, I-2): `arrived`, el fotograma cumple la regla de la llegada; `progress`, su avance.
-    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, remaining: CGFloat, arrived: Bool,
-                           progress: CGFloat, fading: Bool) {
+    func recordFlightFrame(labelOpacity: Double, balanceOpacity: Double, remaining: CGFloat, fading: Bool) {
         flightFrames += 1
         if labelOpacity < 0.5 && !fading { blankFlightFrames += 1 }
         lastBalanceOpacity = balanceOpacity
         if arrivedAt == nil, remaining < 1 { arrivedAt = Date() }
-        if lastDrawn?.progress != progress || lastDrawn?.fading != fading {
-            drawnFrame += 1
-            lastDrawn = (progress, fading)
-            if !fading, arrived, arrivalFrame == nil {
-                arrivalFrame = drawnFrame
-                arrivalFrameAt = Date()
-            }
-            if fading, framesAfterArrival == "nil", let arrivalFrame, let arrivalFrameAt {
-                framesAfterArrival = String(drawnFrame - arrivalFrame)
-                msAfterArrival = String(Int((Date().timeIntervalSince(arrivalFrameAt) * 1000).rounded()))
-            }
-        }
     }
 
     func recordLanding(bank: BankID?, labelDestination: CGRect?) {
@@ -353,8 +322,7 @@ extension DemoMode {
             "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "derivaCopia=\(crossFadeCopyDrift)",
             "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)",
             "saltoCopia=\(copyJump)", "kAlPosar=\(landingProgress)", "largoRuta=\(landingRouteLength)",
-            "derivaCapa=\(layerDrift)", "deslizCopia=\(crossFadeSlide)", "fotogramasTrasLlegar=\(framesAfterArrival)",
-            "msTrasLlegar=\(msAfterArrival)", "trazaRotulos=\(labelTrace)",
+            "derivaCapa=\(layerDrift)", "deslizCopia=\(crossFadeSlide)", "trazaRotulos=\(labelTrace)",
         ].joined(separator: ";")
     }
 }

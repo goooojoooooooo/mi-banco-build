@@ -224,7 +224,7 @@ final class PantallasUITests: XCTestCase {
         // Solo cifras de geometría (pt, ms, avance): nada de importes ni de nombres.
         let geometry = ["desfaseMax", "desfaseDx", "desfaseDy", "desfaseMaxEn", "desfaseRotulo", "derivaCopia",
                         "derivaCabecera", "derivaCapa", "deslizCopia", "saltoCopia", "kAlPosar", "largoRuta", "huecoAlPosar",
-                        "rotuloQueSeMueve"]
+                        "rotuloQueSeMueve", "relojNotas", "relojPasada", "relojPasadaEnBanda", "relojKMax"]
         print("PANTALLAS-ROTULOS " + geometry.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
@@ -303,7 +303,8 @@ final class PantallasUITests: XCTestCase {
         openRevolutFromTheFan(["-MiBancoMotionLevel", "expressive"] + extra, scale: "1")
         let p = landRevolut()
         // Solo cifras de geometría y de tiempo (pt, avance, ms): nada de importes ni de nombres.
-        let figures = ["esperaAlPosar", "kAlPosar", "huecoAlPosar", "largoRuta", "saltoCopia", "desfaseMax"]
+        let figures = ["esperaAlPosar", "kAlPosar", "huecoAlPosar", "largoRuta", "saltoCopia", "desfaseMax", "relojNotas",
+                       "relojPasada", "relojPasadaEnBanda", "relojKMax"]
         print("PANTALLAS-ROTULOS expresivo " + figures.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let rest = Double(p["esperaAlPosar"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(rest, 60, "Al posarse, la tarjeta se queda quieta antes del fundido (ms reales): \(p)")

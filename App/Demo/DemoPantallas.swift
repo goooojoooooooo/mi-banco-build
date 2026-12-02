@@ -66,6 +66,12 @@ extension DemoMode {
     /// Fotogramas dibujados de la copia que vuela y, de ellos, cuántos con el rótulo (logo y nombre) apagado sin estar
     /// fundiéndose al aterrizar. Los escribe el dibujo: no observados.
     @ObservationIgnored var flightFrames = 0
+    /// Cierre, ronda 3 (arreglos): lo que ve `FlightClock` en el vuelo de ahora: cuántos fotogramas apunta, cuántos pasada
+    /// la llegada (avance > 1), cuántos de esos dentro de la tolerancia y el mayor avance apuntado. No observados.
+    @ObservationIgnored var clockNotes = 0
+    @ObservationIgnored var clockNotesPast = 0
+    @ObservationIgnored var clockNotesPastNear = 0
+    @ObservationIgnored var clockMaxK: CGFloat = 0
     @ObservationIgnored var blankFlightFrames = 0
     /// Dónde están dibujados ahora el rótulo y la tarjeta de la copia (los apunta la copia). No observados.
     @ObservationIgnored var copyLabelFrame: CGRect?
@@ -139,6 +145,10 @@ extension DemoMode {
     var alertHeight = "-"
 
     func beginFlight() {
+        clockNotes = 0
+        clockNotesPast = 0
+        clockNotesPastNear = 0
+        clockMaxK = 0
         arrivedAt = nil
         lastBalanceOpacity = 1
         fadeBegan = nil
@@ -331,7 +341,8 @@ extension DemoMode {
 
     var summary: String {
         [
-            "vueloFotogramas=\(flightFrames)", "vueloEnBlanco=\(blankFlightFrames)", "vuelosAcabados=\(flightsFinished)",
+            "vueloFotogramas=\(flightFrames)", "relojNotas=\(clockNotes)", "relojPasada=\(clockNotesPast)",
+            "relojPasadaEnBanda=\(clockNotesPastNear)", "relojKMax=\(String(format: "%.4f", clockMaxK))", "vueloEnBlanco=\(blankFlightFrames)", "vuelosAcabados=\(flightsFinished)",
             "vueloBanco=\(landedBank)", "desfaseRotulo=\(labelOffset)", "saldoPequenoAlPosarse=\(smallBalanceAtLanding)",
             "asimetria=\(asymmetry)", "anchoTarjeta=\(cardWidth)", "esperaAlPosar=\(restBeforeFade)",
             "avisoAlto=\(alertHeight)", "desfaseMax=\(crossFadeMaxOffset)", "desfaseDx=\(crossFadeMaxDx)",

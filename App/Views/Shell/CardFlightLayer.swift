@@ -269,6 +269,13 @@ struct CardFlightLayer: View {
         self.gap = gap
         let near = gap < CardFlightLayer.landingTolerance
         #if DEBUG
+        if DemoMode.isActive {
+            let probe = PantallasProbe.shared
+            probe.clockNotes += 1
+            if k > 1 { probe.clockNotesPast += 1 }
+            if k > 1, near { probe.clockNotesPastNear += 1 }
+            probe.clockMaxK = max(probe.clockMaxK, k)
+        }
         if !near, inFirstBandPass { leftBand = true }
         inFirstBandPass = near && !leftBand
         // `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos, I-1): el peor caso que acepta la regla. Llega

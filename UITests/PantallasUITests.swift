@@ -239,19 +239,19 @@ final class PantallasUITests: XCTestCase {
         return p
     }
 
-    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtOvershootPeak`: la copia pasa
-    /// lo más lejos de su rebote y se posa de vuelta, pasada la llegada, como pasaba con el simulador cargado: batería
-    /// 46748115423) tampoco deja dos rótulos separados en ningún fotograma del fundido.
+    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtTheToleranceEdge`: la copia
+    /// se posa pasada la llegada, en el rebote, con su rótulo en el borde de la tolerancia, como pasaba con el simulador
+    /// cargado: batería 46748115423) tampoco deja dos rótulos separados en ningún fotograma del fundido.
     /// Cierre, ronda 3 (arreglos, I-1): y se comprueba que de verdad se posó en ese peor caso, pasada la llegada y en el
     /// borde de la tolerancia (0,6–0,8 pt): un aterrizaje benigno (justo al cruzar la llegada) no la deja en verde.
-    /// Va con «Equilibrado» (`worstLanding`): con «Expresivo» el rebote es de ~4 pt y vuelve tan despacio que SwiftUI
-    /// da el muelle por acabado (salta a 1) antes de volver a la banda (corrida 46873078048: posada en 1,0000).
-    func testLandingAtTheOvershootPeakHasNoDoubleExposure() throws {
+    /// El borde se busca saliendo de la banda, no de vuelta del pico: SwiftUI da el muelle por acabado (salta a 1) antes
+    /// de que el rebote vuelva a la banda (corridas 46873078048 y 46875259571: posada en 1,0000).
+    func testLandingAtTheEdgeOfTheToleranceHasNoDoubleExposure() throws {
         assertLandsAtTheEdgeOfTheTolerance(assertLandingHasNoDoubleExposure(worstLanding))
     }
 
-    /// El peor aterrizaje: pasado el pico del rebote, de vuelta en el borde de la tolerancia, con «Equilibrado».
-    private let worstLanding = ["-MiBancoDemoLandAtOvershootPeak", "-MiBancoMotionLevel", "balanced"]
+    /// El peor aterrizaje: pasada la llegada, con el rótulo en el borde de la tolerancia.
+    private let worstLanding = ["-MiBancoDemoLandAtTheToleranceEdge"]
 
     /// Cierre, ronda 3 (arreglos, I-1): la prueba del peor aterrizaje puede fallar, y por lo que debe. Con el defecto de
     /// antes de 99c4f5c (`-MiBancoDemoOldLandingSlide`: la copia no se clava al fundirse) y posada en el borde de la

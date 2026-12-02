@@ -41,11 +41,11 @@ extension DemoMode {
     /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
-    /// `-MiBancoDemoLandAtOvershootPeak` (cierre, ronda 3): la copia no se posa antes de que el muelle pase lo más lejos
-    /// de su rebote (pasada la llegada, visto en los fotogramas DIBUJADOS: `FlightClock`); desde ahí se posa en cuanto la
-    /// regla del aterrizaje lo acepta, de vuelta, en el borde de la tolerancia. Es el peor caso que acepta esa regla.
-    /// Solo para ver en rojo la prueba del rótulo doble.
-    static var landsAtOvershootPeak: Bool { isActive && arguments.contains("-MiBancoDemoLandAtOvershootPeak") }
+    /// `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos; antes `-MiBancoDemoLandAtOvershootPeak`): la copia
+    /// se posa en el último fotograma DIBUJADO dentro de la tolerancia, ya pasada la llegada y saliendo de ella
+    /// (`FlightClock`): el rótulo, en el borde de la tolerancia. Es el peor caso que acepta la regla del aterrizaje. Solo
+    /// para ver en rojo la prueba del rótulo doble.
+    static var landsAtTheToleranceEdge: Bool { isActive && arguments.contains("-MiBancoDemoLandAtTheToleranceEdge") }
     /// `-MiBancoDemoOldLandingSlide` (cierre, ronda 3, arreglos): vuelve el defecto de antes de 99c4f5c, la copia no se
     /// clava al empezar el fundido (el recorte del rebote se anima con él: se desliza) ni sigue a la cabecera mientras se
     /// funde. Solo para ver en rojo la prueba del rótulo doble en el peor aterrizaje.
@@ -113,8 +113,8 @@ extension DemoMode {
     var crossFadeSlide = "-"
     var landingProgress = "-"
     var landingRouteLength = "-"
-    /// Cierre, ronda 3 (arreglos): a cuánto (pt) de su sitio estaba el rótulo DIBUJADO de la copia al posarse
-    /// (`FlightRoute.labelGap`, lo que mide la regla del aterrizaje; el borde de la tolerancia es 0,8).
+    /// Cierre, ronda 3 (arreglos): a cuánto (pt) de su sitio estaba el rótulo DIBUJADO de la copia en el fotograma que
+    /// decidió la llegada (`FlightRoute.labelGap`, lo que mide la regla del aterrizaje; el borde de la tolerancia es 0,8).
     var landingGap = "-"
     var layerDrift = "-"
     /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.

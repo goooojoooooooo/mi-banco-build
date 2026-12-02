@@ -170,7 +170,7 @@ struct CardFlightLayer: View {
             if clock.arrived { break }
         }
         #if DEBUG
-        PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0, gap: clock.gap)
+        PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0, gap: clock.arrivalGap)
         // `-MiBancoDemoOldLandingSlide`: el defecto de antes de 99c4f5c (ni se clava ni sigue a la cabecera al fundirse).
         let oldSlide = DemoMode.oldLandingSlide
         #else
@@ -252,12 +252,11 @@ struct CardFlightLayer: View {
     /// su rótulo a menos de `CardFlightLayer.landingTolerance` de su sitio, o el avance ya en la llegada o pasado (ha
     /// cruzado entre dos fotogramas sin que ninguno cayera en la banda: el salto al clavarse es un paso de fotograma).
     private(set) var arrived = false
+    /// A cuánto (pt) de su sitio estaba el rótulo en el fotograma que decidió la llegada.
+    private(set) var arrivalGap: CGFloat = .infinity
     #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoLandAtOvershootPeak`, cierre, ronda 3, arreglos): lo más lejos que ha DIBUJADO el rebote
-    /// y si ya lo ha pasado. Solo un descenso de verdad entre dos fotogramas dibujados cuenta como pasado el pico (antes
-    /// lo miraba el bucle de 8 ms, y dos vueltas que leían el mismo fotograma lo daban por pasado nada más cruzar).
-    private var peak: CGFloat = 0
-    private(set) var pastPeak = false
+    /// Solo DEBUG (`-MiBancoDemoLandAtTheToleranceEdge`): el hueco del fotograma dibujado anterior.
+    private var previousGap: CGFloat = .infinity
     /// Solo DEBUG (`-MiBancoDemoLandingMissesTheBand`): el último fotograma dibujado está en la banda de la tolerancia y
     /// aún no ha salido de ella ninguna vez.
     private(set) var inFirstBandPass = false
@@ -270,16 +269,26 @@ struct CardFlightLayer: View {
         self.gap = gap
         let near = gap < CardFlightLayer.landingTolerance
         #if DEBUG
-        if k > peak { peak = k } else if k < peak, peak > 1 { pastPeak = true }
         if !near, inFirstBandPass { leftBand = true }
         inFirstBandPass = near && !leftBand
-        // `-MiBancoDemoLandAtOvershootPeak`: solo llega pasado el pico del rebote, de vuelta, en el borde de la banda.
-        if DemoMode.landsAtOvershootPeak {
-            if pastPeak, near { arrived = true }
+        // `-MiBancoDemoLandAtTheToleranceEdge` (cierre, ronda 3, arreglos, I-1): el peor caso que acepta la regla. Llega
+        // en el último fotograma dentro de la banda, ya pasada la llegada y saliendo de ella (el siguiente, al mismo
+        // paso, ya caería fuera): el rótulo, en el borde de la tolerancia. Se decide en los fotogramas DIBUJADOS, no en
+        // el bucle de 8 ms (antes dos vueltas que leían el mismo fotograma lo daban por pasado nada más cruzar).
+        if DemoMode.landsAtTheToleranceEdge {
+            let next = gap + (gap - previousGap)
+            if !arrived, near, k > 1, gap > previousGap, next >= CardFlightLayer.landingTolerance {
+                arrived = true
+                arrivalGap = gap
+            }
+            previousGap = gap
             return true
         }
         #endif
-        if near || k >= 1 { arrived = true }
+        if !arrived, near || k >= 1 {
+            arrived = true
+            arrivalGap = gap
+        }
         return true
     }
 
@@ -287,9 +296,9 @@ struct CardFlightLayer: View {
         presented = 0
         gap = .infinity
         arrived = false
+        arrivalGap = .infinity
         #if DEBUG
-        peak = 0
-        pastPeak = false
+        previousGap = .infinity
         inFirstBandPass = false
         leftBand = false
         #endif

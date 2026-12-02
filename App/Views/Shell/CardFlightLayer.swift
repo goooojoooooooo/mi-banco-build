@@ -146,7 +146,7 @@ struct CardFlightLayer: View {
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
-        // DIBUJADO está a menos de `landingTolerance` de la llegada (`FlightClock`, `FlightRoute.labelGap`); el plazo
+        // DIBUJADO ha llegado (`FlightClock.arrived`, con `FlightRoute.labelGap`); el plazo
         // de 1,5 × la respuesta solo es un respaldo por si la copia dejara de dibujarse.
         let backstop = Date().addingTimeInterval(spec.response * 1.5)
         while Date() < backstop {
@@ -159,16 +159,15 @@ struct CardFlightLayer: View {
                 if Date() >= backstop.addingTimeInterval(-spec.response * 0.25) { break }
                 continue
             }
-            // `-MiBancoDemoLandAtOvershootPeak`: no se posa hasta que los fotogramas DIBUJADOS han pasado el pico del
-            // rebote (`FlightClock.pastPeak`); de vuelta, se posa en el borde de la tolerancia.
-            if DemoMode.landsAtOvershootPeak, !clock.pastPeak { continue }
             // `-MiBancoDemoLandingMissesTheBand`: el bucle no ve los fotogramas de la primera pasada por la banda.
             if DemoMode.landingMissesTheBand, clock.inFirstBandPass { continue }
             #endif
-            // Cierre, ronda 3: se posa cuando el rótulo DIBUJADO está a menos de `landingTolerance` de su sitio, a un lado
-            // o al otro (antes contaba solo lo que falta: en el rebote del muelle, ya pasada la llegada, «faltaba» 0 y se
-            // posaba hasta 2 pt más allá). Como al posarse la copia se clava en su sitio, el salto es menor que eso.
-            if let route, route.labelGap(at: clock.presented) < Self.landingTolerance { break }
+            // Cierre, ronda 3 (arreglos, I-2): se posa en cuanto la copia ha llegado en algún fotograma DIBUJADO
+            // (`FlightClock.arrived`, decidido en el propio fotograma: su rótulo a menos de `landingTolerance` de su sitio,
+            // o ya cruzada la llegada). Antes el bucle miraba cada 8 ms si el fotograma de ese momento estaba en la banda
+            // de ±0,8 pt: si no veía ninguno (con «Expresivo» cruza ~1 pt por fotograma), la copia hacía el rebote entero
+            // y se posaba de vuelta, ~0,3 s tarde.
+            if clock.arrived { break }
         }
         #if DEBUG
         PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0, gap: clock.gap)
@@ -249,6 +248,10 @@ struct CardFlightLayer: View {
     private(set) var presented: CGFloat = 0
     /// A cuánto (pt) de su sitio está el rótulo en el último fotograma dibujado (`FlightRoute.labelGap`).
     private(set) var gap: CGFloat = .infinity
+    /// Cierre, ronda 3 (arreglos, I-2): la copia ya ha llegado en algún fotograma dibujado (se queda así hasta `reset`):
+    /// su rótulo a menos de `CardFlightLayer.landingTolerance` de su sitio, o el avance ya en la llegada o pasado (ha
+    /// cruzado entre dos fotogramas sin que ninguno cayera en la banda: el salto al clavarse es un paso de fotograma).
+    private(set) var arrived = false
     #if DEBUG
     /// Solo DEBUG (`-MiBancoDemoLandAtOvershootPeak`, cierre, ronda 3, arreglos): lo más lejos que ha DIBUJADO el rebote
     /// y si ya lo ha pasado. Solo un descenso de verdad entre dos fotogramas dibujados cuenta como pasado el pico (antes
@@ -265,18 +268,25 @@ struct CardFlightLayer: View {
     func note(_ k: CGFloat, gap: CGFloat) -> Bool {
         presented = k
         self.gap = gap
+        let near = gap < CardFlightLayer.landingTolerance
         #if DEBUG
         if k > peak { peak = k } else if k < peak, peak > 1 { pastPeak = true }
-        let near = gap < CardFlightLayer.landingTolerance
         if !near, inFirstBandPass { leftBand = true }
         inFirstBandPass = near && !leftBand
+        // `-MiBancoDemoLandAtOvershootPeak`: solo llega pasado el pico del rebote, de vuelta, en el borde de la banda.
+        if DemoMode.landsAtOvershootPeak {
+            if pastPeak, near { arrived = true }
+            return true
+        }
         #endif
+        if near || k >= 1 { arrived = true }
         return true
     }
 
     func reset() {
         presented = 0
         gap = .infinity
+        arrived = false
         #if DEBUG
         peak = 0
         pastPeak = false

@@ -244,9 +244,14 @@ final class PantallasUITests: XCTestCase {
     /// 46748115423) tampoco deja dos rótulos separados en ningún fotograma del fundido.
     /// Cierre, ronda 3 (arreglos, I-1): y se comprueba que de verdad se posó en ese peor caso, pasada la llegada y en el
     /// borde de la tolerancia (0,6–0,8 pt): un aterrizaje benigno (justo al cruzar la llegada) no la deja en verde.
+    /// Va con «Equilibrado» (`worstLanding`): con «Expresivo» el rebote es de ~4 pt y vuelve tan despacio que SwiftUI
+    /// da el muelle por acabado (salta a 1) antes de volver a la banda (corrida 46873078048: posada en 1,0000).
     func testLandingAtTheOvershootPeakHasNoDoubleExposure() throws {
-        assertLandsAtTheEdgeOfTheTolerance(assertLandingHasNoDoubleExposure(["-MiBancoDemoLandAtOvershootPeak"]))
+        assertLandsAtTheEdgeOfTheTolerance(assertLandingHasNoDoubleExposure(worstLanding))
     }
+
+    /// El peor aterrizaje: pasado el pico del rebote, de vuelta en el borde de la tolerancia, con «Equilibrado».
+    private let worstLanding = ["-MiBancoDemoLandAtOvershootPeak", "-MiBancoMotionLevel", "balanced"]
 
     /// Cierre, ronda 3 (arreglos, I-1): la prueba del peor aterrizaje puede fallar, y por lo que debe. Con el defecto de
     /// antes de 99c4f5c (`-MiBancoDemoOldLandingSlide`: la copia no se clava al fundirse) y posada en el borde de la
@@ -258,7 +263,7 @@ final class PantallasUITests: XCTestCase {
         continueAfterFailure = true
         XCTExpectFailure("Con el posado de antes, en el borde de la tolerancia la copia se desliza", options: options) {
             assertLandsAtTheEdgeOfTheTolerance(
-                assertLandingHasNoDoubleExposure(["-MiBancoDemoLandAtOvershootPeak", "-MiBancoDemoOldLandingSlide"]))
+                assertLandingHasNoDoubleExposure(worstLanding + ["-MiBancoDemoOldLandingSlide"]))
         }
     }
 

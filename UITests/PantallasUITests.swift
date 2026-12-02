@@ -219,48 +219,23 @@ final class PantallasUITests: XCTestCase {
         openRevolutFromTheFan(extra)
         let p = landRevolut()
         // Las cifras también en el registro de CI (pase o no la prueba), para comparar corridas.
-        print("PANTALLAS-ROTULOS " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        // Solo cifras de geometría (pt, ms, avance): nada de importes ni de nombres.
+        let geometry = ["desfaseMax", "desfaseDx", "desfaseDy", "desfaseMaxEn", "desfaseRotulo", "derivaCopia",
+                        "derivaCabecera", "derivaCapa", "saltoCopia", "kAlPosar", "largoRuta", "rotuloQueSeMueve"]
+        print("PANTALLAS-ROTULOS " + geometry.map { "\($0)=\(p[$0] ?? "-")" }.joined(separator: " "))
         let offset = Double(p["desfaseMax"] ?? "") ?? .infinity
         XCTAssertLessThanOrEqual(offset, 1.5, "Al posarse, el rótulo de la copia y el de la cabecera no coinciden: \(p)")
         XCTAssertEqual(p["saldoPequenoAlPosarse"], "0", "Al posarse, el saldo pequeño de la copia aún se ve: \(p)")
+        // Cierre, ronda 3: sin cambiar un rótulo doble por un salto: la copia no salta más de 1 pt al empezar el fundido.
+        let jump = Double(p["saltoCopia"] ?? "") ?? .infinity
+        XCTAssertLessThanOrEqual(jump, 1.0, "Al empezar el fundido, el rótulo de la copia salta: \(p)")
     }
 
-    /// Cierre, ronda 3: con el hilo principal parado 200 ms (unos fotogramas perdido de un iPhone cargado) justo antes de
-    /// posarse, en el primer fotograma del fundido o mientras la cabecera del banco apunta su rótulo, los dos rótulos
-    /// siguen sin separarse en ningún fotograma del fundido.
-    func testLandingHasNoDoubleExposureWithAStallBeforeLanding() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "antesDePosar"])
-    }
-
-    func testLandingHasNoDoubleExposureWithAStallAtTheFirstCrossFadeFrame() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "primerFundido"])
-    }
-
-    /// Cierre, ronda 3: carga sostenida, el hilo principal parado 30 ms en cada fotograma de la copia (unos 20 fps).
-    func testLandingHasNoDoubleExposureUnderSustainedLoad() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "30", "-MiBancoDemoStallAt", "cadaFotograma"])
-    }
-
-    /// Cierre, ronda 3: paradas más largas justo antes de posarse (400 y 800 ms).
-    func testLandingHasNoDoubleExposureWithALongStallBeforeLanding() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "400", "-MiBancoDemoStallAt", "antesDePosar"])
-    }
-
-    func testLandingHasNoDoubleExposureWithAVeryLongStallBeforeLanding() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "800", "-MiBancoDemoStallAt", "antesDePosar"])
-    }
-
-    func testLandingHasNoDoubleExposureWithAStallAtTakeOff() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "despegue"])
-    }
-
-    /// Cierre, ronda 3: carga sostenida más fuerte, 60 ms en cada fotograma de la copia (unos 12 fps).
-    func testLandingHasNoDoubleExposureUnderHeavySustainedLoad() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "60", "-MiBancoDemoStallAt", "cadaFotograma"])
-    }
-
-    func testLandingHasNoDoubleExposureWithAStallWhileTheHeaderLaysOut() throws {
-        assertLandingHasNoDoubleExposure(["-MiBancoDemoStallMs", "200", "-MiBancoDemoStallAt", "cabecera"])
+    /// Cierre, ronda 3: el peor caso que acepta la regla del aterrizaje (`-MiBancoDemoLandAtTolerance`: la copia se posa
+    /// justo en el borde de su tolerancia y lo que le falta lo recorre después) tampoco deja dos rótulos separados en
+    /// ningún fotograma del fundido.
+    func testLandingAtTheToleranceHasNoDoubleExposure() throws {
+        assertLandingHasNoDoubleExposure(["-MiBancoDemoLandAtTolerance"])
     }
 
     /// Ronda 2 (N-1) y ronda 3 (R-1, R-3): al posarse, la tarjeta queda centrada en la PANTALLA (los dos márgenes

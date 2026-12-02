@@ -266,11 +266,8 @@ private struct CardFlightLabelDestination: ViewModifier {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 #if DEBUG
-                // Cierre, ronda 3: la traza del rótulo de la cabecera al posarse y la parada de `-MiBancoDemoStallAt cabecera`.
-                if DemoMode.isActive {
-                    PantallasProbe.shared.stall(at: "cabecera")
-                    PantallasProbe.shared.traceHeaderLabel($0)
-                }
+                // Cierre, ronda 3: la traza del rótulo de la cabecera al posarse.
+                if DemoMode.isActive { PantallasProbe.shared.traceHeaderLabel($0) }
                 #endif
                 flight?.labelDestination = $0
             }

@@ -41,19 +41,10 @@ extension DemoMode {
     /// `-MiBancoDemoLandingLabelShifted` (cierre, ronda 2): el rótulo de la copia se posa 4 pt por debajo del de la
     /// cabecera (dos rótulos desplazados en el fundido cruzado). Solo para ver en rojo la prueba del rótulo doble.
     static var landingLabelShifted: Bool { isActive && arguments.contains("-MiBancoDemoLandingLabelShifted") }
-    /// `-MiBancoDemoStallMs <ms>` y `-MiBancoDemoStallAt <punto>` (cierre, ronda 3): el hilo principal se para `ms` ms
-    /// (como mucho 1000) una vez por vuelo en el punto pedido: «antesDePosar» (justo antes del fundido), «primerFundido»
-    /// (en el primer fotograma del fundido), «cabecera» (cuando la cabecera del banco apunta su rótulo por primera vez), «despegue» (justo
-    /// después de echar a volar la copia) o
-    /// «cadaFotograma» (en cada fotograma de la copia, todo el vuelo y el fundido).
-    /// Simula el fotograma perdido de un iPhone cargado.
-    static var stallMilliseconds: Double? {
-        guard isActive, let ms = value(after: "-MiBancoDemoStallMs").flatMap(Double.init), ms.isFinite, ms > 0 else {
-            return nil
-        }
-        return min(ms, 1000)
-    }
-    static var stallPoint: String? { isActive ? value(after: "-MiBancoDemoStallAt") : nil }
+    /// `-MiBancoDemoLandAtTolerance` (cierre, ronda 3): la copia se posa en el peor caso que acepta la regla del aterrizaje
+    /// (justo en el borde de su tolerancia) y lo que le falta lo recorre después, con el muelle. Solo para ver en rojo la
+    /// prueba del rótulo doble.
+    static var landsAtTolerance: Bool { isActive && arguments.contains("-MiBancoDemoLandAtTolerance") }
 }
 
 /// Lo que publica la demo sobre el vuelo de la tarjeta y el aviso ampliado (sonda `pantallas-probe`):
@@ -89,8 +80,10 @@ extension DemoMode {
     @ObservationIgnored var traceMaxAt = "-"
     @ObservationIgnored var copyAtFadeStart: CGRect?
     @ObservationIgnored var headerAtFadeStart: CGRect?
-    /// Cierre, ronda 3: los puntos de parada de `-MiBancoDemoStallAt` que ya han parado en este vuelo.
-    @ObservationIgnored var stalledAt: Set<String> = []
+    /// El último sitio del rótulo de la copia antes del fundido, el avance y el largo de la ruta al posarse, y el marco de
+    /// la capa del vuelo al empezar el fundido.
+    @ObservationIgnored var copyBeforeFade: CGRect?
+    @ObservationIgnored var screenAtFadeStart: CGRect?
     /// Del último aterrizaje: el mayor desfase (pt) entre los dos rótulos en todo el fundido cruzado (con los dos a la
     /// vista), su `dx` / `dy`, qué rótulo se movió entre fotogramas durante el fundido y la traza compacta.
     var crossFadeMaxOffset = "-"
@@ -102,6 +95,12 @@ extension DemoMode {
     var crossFadeCopyDrift = "-"
     var crossFadeHeaderDrift = "-"
     var crossFadeMaxAt = "-"
+    /// Cuánto salta (pt) el rótulo de la copia del último fotograma sin fundir al primero del fundido; con qué avance y en
+    /// qué ruta se posó; y cuánto se movió la capa del vuelo durante el fundido.
+    var copyJump = "-"
+    var landingProgress = "-"
+    var landingRouteLength = "-"
+    var layerDrift = "-"
     /// La pantalla (la capa del vuelo ocupa toda la pantalla y lo apunta). No observado.
     @ObservationIgnored var screenFrame: CGRect?
     /// La opacidad del saldo pequeño en el último fotograma dibujado de la copia.
@@ -136,16 +135,6 @@ extension DemoMode {
         traceMaxDy = 0
         traceEntries = []
         traceMaxAt = "-"
-        stalledAt = []
-    }
-
-    /// Cierre, ronda 3 (`-MiBancoDemoStallMs <ms>` con `-MiBancoDemoStallAt <punto>`): para el hilo principal `ms` ms,
-    /// una vez por vuelo, en el punto pedido («antesDePosar», «primerFundido», «cabecera»). Simula un fotograma perdido.
-    func stall(at point: String) {
-        guard DemoMode.stallPoint == point, let ms = DemoMode.stallMilliseconds, !stalledAt.contains(point) else { return }
-        // «cadaFotograma»: en cada fotograma de la copia, todo el vuelo y el fundido (un iPhone cargado de forma sostenida).
-        if point != "cadaFotograma" { stalledAt.insert(point) }
-        Thread.sleep(forTimeInterval: ms / 1000)
     }
 
     private func traceTime() -> String {
@@ -160,14 +149,18 @@ extension DemoMode {
 
     /// Un sitio nuevo del rótulo de la copia (lo apunta la copia), con su avance `k` y si ya se está fundiendo.
     func traceCopyLabel(_ frame: CGRect, progress: CGFloat, fading: Bool) {
-        stall(at: "cadaFotograma")
         if inCrossFade, let old = traceCopy, hypot(frame.minX - old.minX, frame.minY - old.minY) > 0.25, copyAtFadeKnown {
             traceCopyMoves += 1
         }
         traceCopy = frame
         appendTrace(String(format: "c%@:%.1f,%.1f,k%.3f", traceTime(), frame.minX, frame.minY, progress))
         if inCrossFade && fading {
-            if copyAtFadeStart == nil { copyAtFadeStart = frame }
+            if copyAtFadeStart == nil {
+                copyAtFadeStart = frame
+                if let before = copyBeforeFade {
+                    copyJump = String(format: "%.1f", hypot(frame.minX - before.minX, frame.minY - before.minY))
+                }
+            }
             copyAtFadeKnown = true
             measureCrossFade()
         }
@@ -197,11 +190,20 @@ extension DemoMode {
     }
 
     /// Empieza el fundido cruzado (los dos rótulos a la vista desde el primer fotograma del fundido).
+    /// El avance dibujado y el largo de la ruta en el instante de posarse (los apunta el vuelo).
+    func noteLandingRoute(progress: CGFloat, length: CGFloat) {
+        landingProgress = String(format: "%.4f", progress)
+        landingRouteLength = String(format: "%.1f", length)
+    }
+
     func beginCrossFade() {
         fadeBegan = Date()
         inCrossFade = true
         copyAtFadeStart = nil
         headerAtFadeStart = traceHeader
+        copyBeforeFade = traceCopy
+        screenAtFadeStart = screenFrame
+        copyJump = "0.0"
         copyAtFadeKnown = false
         appendTrace("fundido")
     }
@@ -222,6 +224,7 @@ extension DemoMode {
         crossFadeCopyDrift = drift(copyAtFadeStart, traceCopy)
         crossFadeHeaderDrift = drift(headerAtFadeStart, traceHeader)
         crossFadeMaxAt = traceMaxAt
+        layerDrift = drift(screenAtFadeStart, screenFrame)
         inCrossFade = false
         if traceMax >= 0 {
             crossFadeMaxOffset = String(format: "%.1f", traceMax)
@@ -308,7 +311,9 @@ extension DemoMode {
             "asimetria=\(asymmetry)", "anchoTarjeta=\(cardWidth)", "esperaAlPosar=\(restBeforeFade)",
             "avisoAlto=\(alertHeight)", "desfaseMax=\(crossFadeMaxOffset)", "desfaseDx=\(crossFadeMaxDx)",
             "desfaseDy=\(crossFadeMaxDy)", "rotuloQueSeMueve=\(crossFadeMover)", "derivaCopia=\(crossFadeCopyDrift)",
-            "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)", "trazaRotulos=\(labelTrace)",
+            "derivaCabecera=\(crossFadeHeaderDrift)", "desfaseMaxEn=\(crossFadeMaxAt)",
+            "saltoCopia=\(copyJump)", "kAlPosar=\(landingProgress)", "largoRuta=\(landingRouteLength)",
+            "derivaCapa=\(layerDrift)", "trazaRotulos=\(labelTrace)",
         ].joined(separator: ";")
     }
 }

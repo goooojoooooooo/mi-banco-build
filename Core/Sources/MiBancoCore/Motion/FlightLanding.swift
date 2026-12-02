@@ -23,6 +23,14 @@ public struct FlightLanding: Equatable, Sendable {
         gap < tolerance || progress >= 1
     }
 
+    /// Cierre, ronda 4 (I-A): el avance con que se DIBUJA la copia a partir del avance `progress` del muelle. Clavada
+    /// (`pinned`, desde el primer fotograma del fundido), exactamente en la llegada. Mientras vuela, hoy aún se dibuja
+    /// pasada la llegada (el rebote del muelle, hasta 1,15): es lo que había en `CardFlightEffect`, traído aquí tal cual
+    /// para ver en rojo las pruebas del paso atrás al clavarse.
+    public static func drawn(progress: Double, pinned: Bool = false) -> Double {
+        pinned ? 1 : min(max(progress, 0), 1.15)
+    }
+
     /// Apunta un fotograma dibujado y dice si la copia ya ha llegado.
     @discardableResult
     public mutating func note(progress: Double, gap: Double) -> Bool {

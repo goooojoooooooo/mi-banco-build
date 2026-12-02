@@ -57,36 +57,111 @@ import Testing
         #expect(!landing.arrived, "un vuelo nuevo empieza sin llegar")
     }
 
-    // MARK: «Expresivo» dibujado a 120 y a 60 Hz
+    // MARK: El vuelo dibujado a 120, 60 y 30 Hz
 
-    /// El muelle del vuelo con «Expresivo» (respuesta 0,62 × 1,12 s, amortiguación 1 − 0,16 × 1,7): rebota ~3,6 %.
-    private static func expressive(_ t: Double) -> Double {
-        let response = 0.62 * 1.12, zeta = 1 - 0.16 * 1.7
-        let omega = 2 * Double.pi / response
+    /// El recorrido del vuelo que modelan estas pruebas (pt; el de la tarjeta de la demo mide ~159).
+    private static let route = 159.0
+
+    /// El muelle del vuelo con la intensidad `level`, escalado como en la app (`MotionMath.scaled`). El muelle base es
+    /// `CardFlightLayer.spring` (respuesta 0,62 s, amortiguación 0,84): vive en la app, que Core no ve, y va copiado.
+    private static func spring(_ level: MotionLevel) -> SpringSpec {
+        MotionMath.scaled(SpringSpec(response: 0.62, dampingFraction: 0.84), level: level)
+    }
+
+    /// Lo avanzado por el muelle `spec` a los `t` s: 0 al despegar, 1 en la llegada, con su rebote.
+    private static func value(of spec: SpringSpec, at t: Double) -> Double {
+        let zeta = spec.dampingFraction
+        let omega = 2 * Double.pi / spec.response
         let damped = omega * (1 - zeta * zeta).squareRoot()
         return 1 - exp(-zeta * omega * t) * (cos(damped * t) + zeta * omega / damped * sin(damped * t))
     }
 
-    /// Los fotogramas de un vuelo de 159 pt dibujados cada `1/hz` s, empezando `phase` × un fotograma más tarde.
-    private static func expressiveFlight(hz: Double, phase: Double) -> [Frame] {
-        let route = 159.0
+    /// Un fotograma de un vuelo: lo que marca el muelle y lo que la copia dibuja con él (`FlightLanding.drawn`).
+    struct Sample: Sendable {
+        let spring: Double
+        let frame: Frame
+    }
+
+    /// Los fotogramas de un vuelo de `route` pt dibujados cada `1/hz` s, empezando `phase` × un fotograma más tarde.
+    /// La copia se dibuja con `FlightLanding.drawn` y su hueco es lo que separa lo DIBUJADO de su sitio.
+    private static func flight(_ level: MotionLevel, hz: Double, phase: Double) -> [Sample] {
+        let spec = spring(level)
         return (0..<Int(1.2 * hz)).map { i in
-            let k = expressive((Double(i) + phase) / hz)
-            return Frame(k, abs(1 - k) * route)
+            let s = value(of: spec, at: (Double(i) + phase) / hz)
+            let k = FlightLanding.drawn(progress: s)
+            return Sample(spring: s, frame: Frame(k, abs(1 - k) * route))
         }
     }
 
-    /// Rebote de 5–6 pt, ~1 pt por fotograma a 120 Hz y ~1,9 a 60 Hz al cruzar: con cualquier desfase entre el muelle y
-    /// los fotogramas, llega como tarde en el primer fotograma pasada la llegada (nunca de vuelta del rebote).
+    /// «Expresivo» (respuesta 0,62 × 1,12 s, amortiguación 1 − 0,16 × 1,7): el muelle rebota 5–6 pt, ~1 pt por fotograma
+    /// a 120 Hz y ~1,9 a 60 Hz al cruzar. Con cualquier desfase entre el muelle y los fotogramas, llega como tarde en el
+    /// primer fotograma con el muelle pasada la llegada (nunca de vuelta del rebote).
     @Test(arguments: [120.0, 60.0])
     func expresivoLlegaComoTardeEnElPrimerFotogramaPasado(_ hz: Double) throws {
         for step in 0..<8 {
-            let frames = Self.expressiveFlight(hz: hz, phase: Double(step) / 8)
-            let overshoot = (frames.map(\.k).max() ?? 1) - 1
-            #expect(overshoot * 159 > 5 && overshoot * 159 < 6.5, "rebote de 5–6 pt")
-            let firstPast = try #require(frames.firstIndex { $0.k >= 1 })
-            let arrived = try #require(Self.arrival(frames), "\(hz) Hz, desfase \(step)/8: no llega")
+            let samples = Self.flight(.expressive, hz: hz, phase: Double(step) / 8)
+            let overshoot = ((samples.map(\.spring).max() ?? 1) - 1) * Self.route
+            #expect(overshoot > 5 && overshoot < 6.5, "rebote de 5–6 pt")
+            let firstPast = try #require(samples.firstIndex { $0.spring >= 1 })
+            let arrived = try #require(Self.arrival(samples.map(\.frame)), "\(hz) Hz, desfase \(step)/8: no llega")
             #expect(arrived <= firstPast, "\(hz) Hz, desfase \(step)/8: llega en \(arrived), el primero pasado es \(firstPast)")
+        }
+    }
+
+    // MARK: Ronda 4 (I-A): el paso al clavarse
+
+    /// La copia nunca se dibuja pasada la llegada: el rebote del muelle no se dibuja. Clavada, exactamente en ella.
+    @Test func laCopiaNuncaSeDibujaPasadaLaLlegada() {
+        #expect(FlightLanding.drawn(progress: -0.02) == 0)
+        #expect(FlightLanding.drawn(progress: 0.5) == 0.5)
+        #expect(FlightLanding.drawn(progress: 1) == 1)
+        #expect(FlightLanding.drawn(progress: 1.036) == 1, "el rebote del muelle no se dibuja")
+        #expect(FlightLanding.drawn(progress: 0.99, pinned: true) == 1)
+        #expect(FlightLanding.drawn(progress: 1.036, pinned: true) == 1)
+    }
+
+    /// El fotograma con que se decide la llegada. Con `dropped`, se pierde justo el fotograma en que habría llegado (un
+    /// fotograma perdido en el cruce) y lo decide el siguiente, un fotograma entero más tarde.
+    private static func landingSample(_ level: MotionLevel, hz: Double, phase: Double, dropped: Bool) -> Sample? {
+        var samples = flight(level, hz: hz, phase: phase)
+        guard var at = arrival(samples.map(\.frame)) else { return nil }
+        if dropped {
+            samples.remove(at: at)
+            guard let next = arrival(samples.map(\.frame)) else { return nil }
+            at = next
+        }
+        return samples[at]
+    }
+
+    /// Al llegar, la copia se clava en la llegada. Lo que se mueve entonces es lo que separaba de su sitio al fotograma
+    /// con que se decidió: como mucho 1,0 pt (el tope del salto de la prueba de la app, `saltoCopia`) y nunca hacia
+    /// atrás. A 120, 60 y 30 Hz, con cada intensidad, con 200 desfases entre el muelle y los fotogramas, y también con
+    /// un fotograma perdido en el cruce. Sin dibujar el rebote, pasada la llegada la copia ya está en su sitio (0 pt) y
+    /// antes de ella le falta menos que la tolerancia.
+    @Test(arguments: MotionLevel.allCases, [120.0, 60.0, 30.0])
+    func alClavarseLaCopiaNoSaltaMasDeUnPuntoNiVuelveAtras(_ level: MotionLevel, _ hz: Double) throws {
+        for dropped in [false, true] {
+            var farthest = 0.0, farthestAt = 0
+            var back = 0.0, backAt = 0
+            for step in 0..<200 {
+                let landed = try #require(
+                    Self.landingSample(level, hz: hz, phase: Double(step) / 200, dropped: dropped),
+                    "\(level) a \(hz) Hz, desfase \(step)/200, fotograma perdido \(dropped): no llega")
+                // De donde la dibuja el fotograma de la llegada a donde queda clavada (pt): positivo hacia delante.
+                let pinStep = (FlightLanding.drawn(progress: landed.spring, pinned: true) - landed.frame.k) * Self.route
+                if landed.frame.gap > farthest {
+                    farthest = landed.frame.gap
+                    farthestAt = step
+                }
+                if pinStep < back {
+                    back = pinStep
+                    backAt = step
+                }
+            }
+            #expect(farthest <= 1.0,
+                    "\(level) a \(hz) Hz, fotograma perdido \(dropped): al clavarse salta \(farthest) pt (desfase \(farthestAt)/200)")
+            #expect(back == 0,
+                    "\(level) a \(hz) Hz, fotograma perdido \(dropped): al clavarse vuelve atrás \(-back) pt (desfase \(backAt)/200)")
         }
     }
 }

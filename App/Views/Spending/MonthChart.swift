@@ -1,10 +1,5 @@
 import SwiftUI
 import MiBancoCore
-#if DEBUG
-// Solo DEBUG y solo para la prueba de que se ve igual (`-MiBancoDemoChartReference`): el gráfico de antes, con Swift
-// Charts. La app no lo usa: en Release ni se enlaza.
-import Charts
-#endif
 
 /// El gráfico del mes en Gasto: lo gastado acumulado día a día (línea blanca, hasta hoy) sobre el mes anterior entero
 /// (línea gris de trazos). Se dibuja solo al entrar: aparecen la rejilla y el mes anterior (0,4 s), la línea del mes se
@@ -50,7 +45,7 @@ struct MonthChart: View {
     @ViewBuilder private var drawn: some View {
         let hidden = preferences.privateMode
         VStack(alignment: .leading, spacing: 8) {
-            chart(hidden: hidden)
+            handDrawn(hidden: hidden)
                 .frame(height: 124)
             HStack(spacing: 14) {
                 key(Theme.label, title)
@@ -95,17 +90,6 @@ struct MonthChart: View {
     /// Lo que Swift Charts ponía entre el área del dibujo y la columna de etiquetas de la derecha.
     static let labelGap: CGFloat = 4
 
-    private func chart(hidden: Bool) -> some View {
-        #if DEBUG
-        if DemoMode.chartReference {
-            return AnyView(chartsReference(hidden: hidden))
-        }
-        return AnyView(handDrawn(hidden: hidden))
-        #else
-        return handDrawn(hidden: hidden)
-        #endif
-    }
-
     /// La escala, la rejilla, el mes anterior y las etiquetas, a mano; encima, lo del mes (`month`).
     private func handDrawn(hidden: Bool) -> some View {
         let top = max(series.topCents + series.topCents / 8, 100)
@@ -141,53 +125,6 @@ struct MonthChart: View {
         .opacity(on ? 1 : 0)
         .animation(draws(.easeOut(duration: motion.seconds(0.4))), value: on)
     }
-
-    #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoChartReference`): el gráfico de antes, con Swift Charts, para comprobar que se ve igual.
-    private func chartsReference(hidden: Bool) -> some View {
-        let top = max(series.topCents + series.topCents / 8, 100)
-        return Chart {
-            ForEach(series.previous) { point in
-                LineMark(x: .value("Día", point.day), y: .value("Gasto", point.cents))
-            }
-            .foregroundStyle(Self.previousColor)
-            .lineStyle(StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 4]))
-            // Los puntos de Charts dirían cada importe: no existen para la accesibilidad (el gráfico se lee entero).
-            .accessibilityHidden(true)
-        }
-        .chartXScale(domain: 0...series.axisDays)
-        .chartYScale(domain: 0...top)
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: series.axisTicks()) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Theme.separator)
-                AxisValueLabel {
-                    if let cents = value.as(Int.self) {
-                        Text(hidden ? "•••" : formatEURWhole(cents))
-                            .font(.caption2)
-                            .foregroundStyle(Theme.label3)
-                    }
-                }
-            }
-        }
-        .chartLegend(.hidden)
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                if let anchor = proxy.plotFrame {
-                    let frame = geo[anchor]
-                    let points = series.current.compactMap { point in
-                        proxy.position(for: (x: point.day, y: point.cents))
-                            .map { CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y) }
-                    }
-                    month(points: points, floor: frame.maxY)
-                }
-            }
-        }
-        .opacity(on ? 1 : 0)
-        .animation(draws(.easeOut(duration: motion.seconds(0.4))), value: on)
-    }
-    #endif
 
     /// La línea del mes, su área y el punto de hoy (puntos ya en coordenadas del dibujo; `floor`, su suelo).
     @ViewBuilder private func month(points: [CGPoint], floor: CGFloat) -> some View {
@@ -263,10 +200,7 @@ struct MonthChart: View {
 extension DemoMode {
     /// `-MiBancoDemoNoChart`: Gasto sin el gráfico del mes (solo para medir lo que cuesta).
     static var hidesMonthChart: Bool { isActive && arguments.contains("-MiBancoDemoNoChart") }
-    /// `-MiBancoDemoChartReference`: el gráfico de antes, con Swift Charts (solo para comprobar que se ve igual).
-    static var chartReference: Bool { isActive && arguments.contains("-MiBancoDemoChartReference") }
 }
-
 #endif
 
 /// La escala del gráfico: días (`0…days`) de izquierda a derecha y céntimos (`0…top`) de abajo arriba.

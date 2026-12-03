@@ -6,10 +6,13 @@ import MiBancoCore
 /// Inicio se vuelve a evaluar sin que cambie su lista (al pasar a otra pestaña), sus filas no se rehacen: eso era la
 /// mayor parte del hueco al abrir Gasto (pilas del hilo principal: `MovementRowView.body`, `SwipeActionsRow.init`).
 extension ListEntryView: Equatable {
-    static func == (a: ListEntryView, b: ListEntryView) -> Bool {
-        a.entry == b.entry && a.logoDomain == b.logoDomain && a.isFresh == b.isFresh && a.zoom == b.zoom
-            && (a.openRow == nil) == (b.openRow == nil) && a.openRow?.wrappedValue == b.openRow?.wrappedValue
-            && (a.onFlag == nil) == (b.onFlag == nil)
+    nonisolated static func == (a: ListEntryView, b: ListEntryView) -> Bool {
+        // SwiftUI compara las vistas en el hilo principal.
+        MainActor.assumeIsolated {
+            a.entry == b.entry && a.logoDomain == b.logoDomain && a.isFresh == b.isFresh && a.zoom == b.zoom
+                && (a.openRow == nil) == (b.openRow == nil) && a.openRow?.wrappedValue == b.openRow?.wrappedValue
+                && (a.onFlag == nil) == (b.onFlag == nil)
+        }
     }
 }
 

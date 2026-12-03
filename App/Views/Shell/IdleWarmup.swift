@@ -37,6 +37,9 @@ extension EnvironmentValues {
 
     /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
     private(set) var mounted: [Piece] = []
+    /// El contenedor aparte de lo montado (`WarmIsolated`): se pone con el primer trozo y se quita al acabar (vacío entre
+    /// trozos: crear su controlador en cada trozo costaba ~15–20 ms más por trozo).
+    private(set) var containerUp = false
 
     @ObservationIgnored private var sequence = IdleWarmSequence(Piece.allCases)
     @ObservationIgnored private var link: CADisplayLink?
@@ -92,6 +95,7 @@ extension EnvironmentValues {
         if DemoMode.holdsWarmup, sequence.mounted == nil, canRun(now) {
             // Solo para la prueba: todas las piezas montadas a la vez y quietas, para mirar que no se ven ni se tocan.
             mounted = Piece.allCases
+            containerUp = true
             held = true
             stop()
             publishDebug()
@@ -102,6 +106,7 @@ extension EnvironmentValues {
         switch sequence.frame(canRun: can) {
         case .mount(let piece):
             mounted = [piece]
+            containerUp = true
             #if DEBUG
             sliceStarted(piece, at: now)
             #endif
@@ -114,6 +119,7 @@ extension EnvironmentValues {
             break
         case .finished:
             stop()
+            containerUp = false
             #if DEBUG
             debugAfter = debugInertnessNow()
             publishDebug()
@@ -324,7 +330,7 @@ struct IdleWarmupHost: View {
     var body: some View {
         let warm = IdleWarmup.shared
         ZStack {
-            if !warm.mounted.isEmpty {
+            if warm.containerUp {
                 ZStack {
                     WarmIsolated(content: AnyView(
                         ZStack {

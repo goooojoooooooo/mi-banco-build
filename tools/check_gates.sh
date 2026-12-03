@@ -278,6 +278,19 @@ ejecutar_todo() {
   check_aviso_ampliado
 }
 
+# Un IBAN con los dígitos de control correctos para un país y una cuenta dados (lo usa el autotest para inventar su
+# trampa en el momento: este fichero no lleva ningún IBAN válido que no sea un ejemplo público).
+iban_con_control() { # pais, cuenta
+  awk -v p="$1" -v c="$2" 'BEGIN {
+    s = c p "00"; r = 0
+    for (i = 1; i <= length(s); i++) {
+      ch = substr(s, i, 1)
+      if (ch ~ /[0-9]/) { r = (r * 10 + ch) % 97 } else { v = index("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch) + 9; r = (r * 100 + v) % 97 }
+    }
+    printf "%s%02d%s\n", p, 98 - r, c
+  }'
+}
+
 # --self-test: cada regla debe detectar su caso en un directorio temporal fuera del repo.
 self_test() {
   local script tmp ok=0 bad=0 o
@@ -299,7 +312,21 @@ self_test() {
   printf 'import UIKit\nUIPasteboard.general.string = "x"\n' > App/Views/Clip.swift
   printf 'jobs:\n  a:\n    runs-on: macos-15-intel\n' > .github/workflows/mala.yml
   printf 'default: "macos-15-intel"\n' > .github/workflows/mala2.yml
-  printf 'let p = "C:\\Users\\alguien"\nlet q = "C:/Users/otro"\n// yo@gmail.com\n' > Core/Sources/Ruta.swift
+  printf 'let p = "C:\\Users\\alguien"\nlet q = "C:/Users/otro"\n// yo@gmail.com\nlet r = "/c/Users/otro/x"\n' > Core/Sources/Ruta.swift
+  # Seguridad pro (C-2): un intent que apunta en el libro, con frase de Siri y sin authenticationPolicy; otro que no
+  # apunta nada puede tener frase.
+  mkdir -p App/Intents
+  printf 'struct ApuntaIntent: AppIntent {\n    func perform() async throws -> some IntentResult {\n        try await IngestRunner.run(x)\n    }\n}\n' > App/Intents/Apunta.swift
+  printf 'struct LeeIntent: AppIntent {\n    func perform() async throws -> some IntentResult { .result() }\n}\n' > App/Intents/Lee.swift
+  printf 'AppShortcut(intent: ApuntaIntent(), phrases: ["Apunta en \\(.applicationName)"])\nAppShortcut(intent: LeeIntent(), phrases: ["Lee \\(.applicationName)"])\n' > App/Intents/Atajos.swift
+  # Seguridad pro (C-12): cabecera de clave privada (partida aquí para que este fichero no la lleve), un IBAN con
+  # dígitos de control válidos inventado aquí mismo, el ejemplo público, uno con el control mal y uno con espacios.
+  printf 'texto\n%s%s\n' '-----BEGIN RSA PRIV' 'ATE KEY-----' > Core/Sources/Clave.txt
+  iban_trampa=$(iban_con_control ES 00000000000000000000)
+  iban_trampa_esp=$(iban_con_control ES 00000000000000000001 | sed -E 's/(.{4})/\1 /g; s/ $//')
+  printf 'let a = "%s"\nlet b = "ES9121000418450200051332"\nlet c = "ES9221000418450200051332"\nlet d = "%s"\n' \
+    "$iban_trampa" "$iban_trampa_esp" > App/Ib.swift
+  printf 'jobs:\n  a:\n    steps:\n      - uses: actions/upload-artifact@abc # v4\n        with:\n          name: x\n          path: y\n      - uses: actions/upload-artifact@abc # v4\n        with:\n          name: z\n          retention-days: 30\n          path: w\n' > .github/workflows/subida.yml
   printf 'let x = DemoMode.on\n#if DEBUG\nlet y = DemoMode.on\n#else\nlet z = DemoMode.on\n#endif\n#if DEBUG\n#if os(iOS)\nlet w = DemoMode.on\n#endif\nlet v = DemoMode.on\n#endif\n' > App/Views/Demo.swift
   printf 'import Foundation\n#if os(iOS)\n#endif\n' > App/DemoMode.swift
   printf 'a\r\nb\r\n' > crlf.txt
@@ -342,6 +369,20 @@ self_test() {
   esperar "aviso ampliado: hueco inicial grande" "$o" 'InitialContentSizeRatio debe ser <= 0.05 \(hay: 0.6\)'
   esperar "aviso ampliado: texto del sistema oculto" "$o" 'DefaultContentHidden debe ser false \(hay: true\)'
   esperar "aviso ampliado: grupo de apps en la extension" "$o" 'extension de avisos no debe usar el grupo de apps'
+  esperar "ruta de la carpeta del usuario (forma /c/Users)" "$o" 'Ruta\.swift:4 '
+  esperar "frase de Siri en un intent que apunta en el libro" "$o" 'App/Intents/Atajos\.swift:1 \(frase de Siri'
+  esperar "frase de Siri en un intent que no apunta (permitida)" "$o" 'App/Intents/Atajos\.swift:2 ' 0
+  esperar "intent que apunta sin authenticationPolicy" "$o" 'App/Intents/Apunta\.swift:1 \(sin authenticationPolicy'
+  esperar "intent que no apunta no necesita authenticationPolicy" "$o" 'App/Intents/Lee\.swift' 0
+  esperar "cabecera de clave privada" "$o" 'Core/Sources/Clave\.txt:2 \(cabecera de clave privada\)'
+  esperar "la cabecera no se imprime" "$o" 'PRIVATE|PRIV' 0
+  esperar "IBAN con control valido" "$o" 'App/Ib\.swift:1 \(IBAN'
+  esperar "IBAN con espacios" "$o" 'App/Ib\.swift:4 \(IBAN'
+  esperar "IBAN de ejemplo publico permitido" "$o" 'App/Ib\.swift:2 ' 0
+  esperar "IBAN con el control mal no cuenta" "$o" 'App/Ib\.swift:3 ' 0
+  esperar "el IBAN no se imprime" "$o" "${iban_trampa:0:8}" 0
+  esperar "subida sin retention-days" "$o" 'subida\.yml:4 \(retention-days'
+  esperar "subida con retention-days de mas" "$o" 'subida\.yml:8 \(retention-days'
   esperar "resumen con fallos" "$o" 'Comprobaciones: [0-9]+ fallo'
 
   printf 'UIPasteboard.general\n' > App/MoveMoney/Pasteboard.swift
@@ -364,6 +405,10 @@ self_test() {
   printf '#if DEBUG\nenum DemoMode {}\n#endif\n' > App/DemoMode.swift
   printf '#if DEBUG\nlet a = DemoMode.on\n#endif\nlet i = "icon@2x.png"\nlet c = "a@example.com b@users.noreply.github.com"\nlet r = footprint(3)\n' > App/Ok.swift
   printf 'runs-on: namespace-profile-onyx\n# NO usar macos-15-intel\n' > .github/workflows/ok.yml
+  printf 'jobs:\n  a:\n    steps:\n      - uses: actions/upload-artifact@abc # v4\n        with:\n          name: x\n          retention-days: 3\n          path: y\n' > .github/workflows/subida.yml
+  mkdir -p App/Intents
+  printf 'struct ApuntaIntent: AppIntent {\n    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed\n    func perform() async throws -> some IntentResult {\n        try await IngestRunner.run(x)\n    }\n}\n' > App/Intents/Apunta.swift
+  printf 'let b = "ES9121000418450200051332"\n' > App/Ib.swift
   git -c core.autocrlf=false add -A >/dev/null 2>&1
   o=$(correr)
   esperar "limpio: OK" "$o" '^Comprobaciones: OK'

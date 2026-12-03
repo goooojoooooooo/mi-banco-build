@@ -30,7 +30,8 @@ public final class FileStore: Sendable {
     }
 
     /// Igual, con la función de copia a la vista: así se puede provocar un fallo a mitad de copia en las pruebas.
-    func copyCurrent(to fileName: String, copy: (URL, URL) throws -> Void) throws {
+    func copyCurrent(to fileName: String, copy: (URL, URL) throws -> Void,
+                     protect: (URL) throws -> Void = { _ in }) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: fileURL.path) else { return }
         let target = directory.appendingPathComponent(fileName)

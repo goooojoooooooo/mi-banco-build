@@ -18,6 +18,23 @@ public func cleanMerchantName(_ raw: String) -> String {
 /// `"MP**DIA 18145 GETAFE"` -> (`[dia]`, `[dia, 18145, getafe]`). La segunda dice qué iba tras una cadena (ver
 /// `shopContextDomain(unpeeled:)`). Se calcula UNA vez por movimiento (`spendingCategory`).
 func cleanedMerchantTokens(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
+    let names = cleanedTokensMemo.value(for: raw) {
+        let tokens = cleanedMerchantTokensUncached($0)
+        return CleanedMerchantTokens(cleaned: tokens.cleaned, unpeeled: tokens.unpeeled)
+    }
+    return (names.cleaned, names.unpeeled)
+}
+
+private let cleanedTokensMemo = PureMemo<String, CleanedMerchantTokens>(limit: 8_192)
+
+/// Las dos listas de `cleanedMerchantTokens`, como valor `Sendable` para la memoria.
+struct CleanedMerchantTokens: Sendable {
+    let cleaned: [String]
+    let unpeeled: [String]
+}
+
+/// `cleanedMerchantTokens` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func cleanedMerchantTokensUncached(_ raw: String) -> (cleaned: [String], unpeeled: [String]) {
     let folded = foldKeepingSeparators(withoutLeadingShopNumber(raw))
     guard !folded.isEmpty else { return ([], []) }
 
@@ -257,18 +274,34 @@ private func peel(_ input: [String]) -> [String] {
 }
 
 /// Palabras de canal o de línea de una marca que, detrás de un alias corto, prueban que es la tienda: «ZARA.COM»,
-/// «MANGO OUTLET», «DIA EXPRESS», «BP ESTACION 123», «UBER ONE», «APPLE PAY», «O2 ONLINE». Tabla cerrada. «store» y
-/// «shop» no están: son otro negocio («Apple Store» es la tienda física, no la suscripción de apple.com).
+/// «MANGO OUTLET», «DIA EXPRESS», «BP ESTACION 123», «UBER ONE», «O2 ONLINE». Tabla cerrada. «store» y «shop» no
+/// están: son otro negocio («Apple Store» es la tienda física, no la suscripción de apple.com). «pay» tampoco: «APPLE
+/// PAY» es el monedero, no un cargo de Apple.
 private let shopTailWords: Set<String> = [
     "com", "es", "eu", "net", "online", "web", "app", "internet", "ecommerce", "home", "kids", "man", "woman", "teen",
-    "outlet", "express", "city", "go", "one", "plus", "pay", "eats", "trip", "rides", "pending", "drive", "fibra",
+    "outlet", "express", "city", "go", "one", "plus", "eats", "trip", "rides", "pending", "drive", "fibra",
     "recarga", "estacion", "servicio", "recharge", "order", "market", "gasolinera", "espana", "spain", "iberia",
     "iberica", "copenhagen",
 ]
 
+/// Pruebas que solo valen detrás de SU marca (dominio del directorio), de más a menos palabras: «CONSUM S COOP V»,
+/// «H&M HENNES & MAURITZ», «PRIMOR PERFUMERIAS», «ALSA BUS», «SHELL KM 12», «DIA MAXI», «STEAM GAMES». Detrás de otro
+/// alias siguen siendo palabras de persona («Zara Games», «Mango Bus»). Tabla cerrada.
+private let brandShopTailRuns: [String: [[String]]] = [
+    "consum.es": [["s", "coop", "v"], ["scoop", "v"]],
+    "hm.com": [["hennes"], ["mauritz"]],
+    "primor.eu": [["perfumeria"], ["perfumerias"]],
+    "alsa.es": [["bus"], ["autobuses"]],
+    "shell.es": [["km"]],
+    "dia.es": [["maxi"]],
+    "steampowered.com": [["games"]],
+]
+
 /// Formas jurídicas que, detrás de un alias corto, prueban que es una empresa: una persona no lleva «S. Coop.» ni «SL».
 /// Palabras enteras, de más a menos palabras. Las de puntos («S.L.») y las inequívocas en medio («SLU», «SCOOP») ya las
-/// quita `prePeelTokens`, y entonces el alias queda solo, que también casa.
+/// quita `prePeelTokens`: si no queda nada detrás, el alias solo casa; si queda una ciudad («ZARA S.L. MADRID»,
+/// «CONSUM SCOOP VALENCIA»), la prueba la da el respaldo sobre `normalizeMerchant` (compra en tienda), que no las quita
+/// en medio.
 private let shopTailLegalForms: [[String]] = [
     ["s", "l", "u"], ["s", "a", "u"], ["s", "l", "l"], ["s", "a", "s"],
     ["s", "coop"], ["s", "l"], ["s", "a"], ["s", "c"], ["c", "b"], ["b", "v"],
@@ -278,17 +311,24 @@ private let shopTailLegalForms: [[String]] = [
 /// ¿Es de una tienda lo que va detrás de un alias corto? `tokens`: las palabras SIN pelar que siguen al alias. Cada palabra
 /// es:
 /// - prueba: un número o código de tienda de 2 cifras o más, un centro comercial («plenilunio», «la vaguada», «gran
-///   via»), una palabra de canal o línea de la marca (`shopTailWords`) o una forma jurídica (`shopTailLegalForms`);
+///   via»), una palabra de canal o línea de la marca (`shopTailWords`), una forma jurídica (`shopTailLegalForms`) o,
+///   detrás de su marca (`domain`), una de las suyas (`brandShopTailRuns`);
 /// - neutra: una sola cifra, el país, una ciudad o provincia, otra forma jurídica, una etiqueta de tienda («tienda»,
 ///   «suc») u otra palabra con cifras;
 /// - persona: un nombre de pila o cualquier otra palabra sin cifra («López», «of», «bar»).
 /// true si no hay ninguna palabra de persona y hay al menos una prueba: «135 MADRID PLENILUNIO», «.COM», «ES 1234
 /// MADRID». «Zara León», «Zara Toledo», «Zara 2» y «ZARA MADRID» no (solo neutras); «Zara López» y «Zara Online López»
 /// tampoco. Quien llama mira antes si no hay nada detrás.
-func isShopTail(_ tokens: ArraySlice<String>) -> Bool {
+func isShopTail(_ tokens: ArraySlice<String>, domain: String? = nil) -> Bool {
     var rest = tokens
     var proof = false
+    let brandRuns = domain.flatMap { brandShopTailRuns[$0] } ?? []
     parsing: while let first = rest.first {
+        for run in brandRuns where rest.starts(with: run) {
+            proof = true
+            rest = rest.dropFirst(run.count)
+            continue parsing
+        }
         for centre in multiWordShoppingCentres where rest.starts(with: centre) {
             proof = true
             rest = rest.dropFirst(centre.count)

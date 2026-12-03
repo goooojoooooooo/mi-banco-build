@@ -191,6 +191,8 @@ struct HomeView: View {
         }
         // Una fila nueva: las demás le hacen sitio con el muelle de fila (con Reducir movimiento, sin animación).
         .animation(kit.reduce ? nil : kit.animation(.row), value: firstRowID)
+        // Remunerada 2: aparece o se va «N traspasos por confirmar» en «Todo»: tarjetas y lista se recolocan con el mismo muelle.
+        .animation(kit.reduce ? nil : kit.animation(.row), value: snapshot.savingsToConfirm.isEmpty)
         // Abrir o cerrar la búsqueda cambia las piezas en el acto (ningún muelle mueve la maquetación) y lo nuevo se
         // funde (`SearchSwapFade`).
         .transaction(value: searching) { $0.animation = nil }
@@ -265,6 +267,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()
+                    PerfProbeElement()
                 }
                 .allowsHitTesting(false)
             }
@@ -478,7 +481,13 @@ struct HomeView: View {
         guard !searching else { return }
         #if DEBUG
         HomeProbe.shared.assemblies += 1
+        // Tirones (`-MiBancoDemoPerfProbe`, `-MiBancoDemoOpenSync`): la medida empieza con el montaje.
+        PerfProbe.shared.markReveal()
+        model.demoSimulateOpen()
+        model.demoRaceArrival()
         #endif
+        // Lo ya leído del almacén (o el día nuevo) se publica ANTES de la entrada, nunca a mitad (ronda 1, I1).
+        model.prepareForEntrance()
         beginEntrance(.assembly)
         #if DEBUG
         // Solo demo (`-MiBancoDemoEyeOpensMidBuild`): el ojo se abre a mitad del montaje, como con el botón.
@@ -500,6 +509,12 @@ struct HomeView: View {
         let token = entrance.token + 1
         entrance = Entrance(token: token, active: true, scope: scope)
         let window = kit.seconds(1.4)
+        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada para
+        // publicarse (se lee igual, aparte). Con Reducir movimiento o solo fundidos no hay entrada por capas: no se espera.
+        if scope == .assembly {
+            let fadesOnly = kit.reduce || LaunchTimeline(kit).style == .fade
+            model.holdBackgroundUpdates(for: ReloadGate.entranceHold(entranceSeconds: window, fadesOnly: fadesOnly))
+        }
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }

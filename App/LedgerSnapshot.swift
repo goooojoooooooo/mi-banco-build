@@ -113,12 +113,14 @@ struct PaceLine: Equatable, Sendable {
 
 /// Valores derivados de `state`, calculados una sola vez por cambio de estado (o de día):
 /// las vistas solo leen; nada se ordena, filtra ni formatea en un `body`.
-struct LedgerSnapshot: Sendable {
+struct LedgerSnapshot: Equatable, Sendable {
     static let maxRows = 60
 
     var balances: [BankID: BalanceInfo] = [:]
     /// La cuenta remunerada de Revolut (base + traspasos + intereses estimados); nil si el dueño no la ha puesto.
     var savings: SavingsBalance?
+    /// Remunerada 2: traspasos con la remunerada por confirmar (no están en `savings` ni en `total` hasta que el dueño responde).
+    var savingsToConfirm: [Movement] = []
     /// Los saldos de los bancos más la cuenta remunerada.
     var total: Int?
     /// Lista de cada tarjeta, agrupada por día, recortada a `maxRows` y ya aplanada.
@@ -186,7 +188,9 @@ struct LedgerSnapshot: Sendable {
             }
         }
         savings = ledger.savingsBalance(now: now)
-        total = ledger.total(now: now)
+        savingsToConfirm = ledger.savingsTransfersToConfirm(now: now)
+        // Lo mismo que `ledger.total(now:)`, con la remunerada ya calculada.
+        total = Ledger.total(banks: ledger.banksTotal(), savings: savings)
         let unconfirmedSet = unconfirmedCaptureIDs(in: state, now: now)
         unconfirmed = unconfirmedSet
         // Lo que no suma como gasto (traspasos entre tus cuentas, capturados sin confirmar y capturados con pareja probable

@@ -146,3 +146,8 @@ public struct LiveActivityMoneyFields: Equatable, Sendable {
         )
     }
 }
+
+/// C-3: el texto neutro de una categoría cuando iOS oculta las previsualizaciones (pendiente).
+public func hiddenPreviewsPlaceholder(forCategory id: String) -> String? {
+    nil
+}

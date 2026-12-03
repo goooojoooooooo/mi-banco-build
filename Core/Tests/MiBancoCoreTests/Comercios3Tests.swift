@@ -112,7 +112,8 @@ private func categoria(_ movement: Movement) -> SpendingCategory? {
         // Bazares y tiendas con el nombre de su dueño: sin MCC no se pueden reconocer, pero NO son Personas.
         ("Wang Lei", false, nil, .sinCategoria),
         ("Zhang Wei", true, nil, .sinCategoria),
-        // Dejados a propósito (ver el informe): ninguna categoría para barberías; «Pc» solo no es PcComponentes.
+        // Dejados a propósito (ver el informe): una barbería sin la palabra ni MCC no se reconoce; «Pc» solo no es
+        // PcComponentes.
         ("Royal Gentlemen", false, nil, .sinCategoria),
         // Ronda 1 (C-1): personas sin señal con un alias corto delante y un número, una ciudad o un apellido detrás.
         ("Zara 3 López", false, nil, .sinCategoria),

@@ -4,6 +4,13 @@
 /// "MERCADONA Torrejón, S.A." -> "mercadona torrejon".
 /// Minúsculas, sin tildes, sin apóstrofos, el resto de signos como espacio y sin sufijos societarios al final.
 public func normalizeMerchant(_ raw: String) -> String {
+    normalizedMerchantMemo.value(for: raw, compute: normalizeMerchantUncached)
+}
+
+private let normalizedMerchantMemo = PureMemo<String, String>(limit: 8_192)
+
+/// `normalizeMerchant` sin memoria (función pura: la memoria solo evita repetir el cálculo).
+func normalizeMerchantUncached(_ raw: String) -> String {
     var out = ""
     for ch in raw.lowercased() {
         if ch == "'" || ch == "’" || ch == "`" || ch == "´" { continue }
@@ -45,7 +52,18 @@ public func merchantDomain(for merchant: String, isShop: Bool) -> String? {
 
 /// Igual, con el nombre ya limpiado (`cleanedMerchantTokens(merchant)`): `spendingCategory` limpia una vez. Con código de
 /// comercio (`hasMCC`), un alias corto en una compra en tienda casa como antes: basta con que no siga otro negocio.
+/// `cleaned` y `unpeeled` SIEMPRE salen de `cleanedMerchantTokens(merchant)`, así que la memoria va por el texto.
 func merchantDomain(for merchant: String, cleaned: [String], unpeeled: [String], isShop: Bool, hasMCC: Bool) -> String? {
+    merchantDomainMemo.value(for: MerchantShopKey(text: merchant, isShop: isShop, hasMCC: hasMCC)) {
+        merchantDomainUncached(for: $0.text, cleaned: cleaned, unpeeled: unpeeled, isShop: $0.isShop, hasMCC: $0.hasMCC)
+    }
+}
+
+private let merchantDomainMemo = PureMemo<MerchantShopKey, String?>(limit: 8_192)
+
+/// `merchantDomain(for:cleaned:unpeeled:isShop:hasMCC:)` sin memoria (recorre el directorio hasta tres veces).
+func merchantDomainUncached(for merchant: String, cleaned: [String], unpeeled: [String], isShop: Bool,
+                            hasMCC: Bool) -> String? {
     let ambiguousAllowed = isShop && !startsWithDayOfMonth(unpeeled, raw: merchant)
     func alias(in tokens: [String], tail: [String]) -> String? {
         longestAlias(in: tokens, tail: tail, ambiguousAllowed: ambiguousAllowed, requireShopTail: !hasMCC)
@@ -81,7 +99,7 @@ func shopContextDomain(unpeeled: [String], raw: String) -> String? {
     for entry in entries {
         let alias = entry.tokens
         guard unpeeled.count > alias.count, unpeeled.starts(with: alias),
-              isShopTail(unpeeled.dropFirst(alias.count)) else { continue }
+              isShopTail(unpeeled.dropFirst(alias.count), domain: entry.domain) else { continue }
         if alias.count > (best?.tokens.count ?? 0) { best = entry }
     }
     return best?.domain
@@ -149,8 +167,10 @@ private func longestAlias(in tokens: [String], tail: [String], ambiguousAllowed:
             // Un alias con cifra («O2 MADRID») no es un nombre: basta, como con MCC, con que no siga otro negocio.
             if requireShopTail && !entry.hasDigit {
                 // «Zara López», «Zara León», «Zara 2»: una persona, no la cadena. «ZARA.COM», «MANGO OUTLET»: la tienda.
-                let after = tail.starts(with: alias) ? tail[alias.count...] : tokens[alias.count...]
-                if !after.isEmpty, !isShopTail(after) { continue }
+                // `tail` siempre empieza por `tokens` (el nombre limpio solo pierde palabras del final; lo fija
+                // `TablaTests`), así que lo que sigue al alias se lee en `tail`.
+                let after = tail.dropFirst(alias.count)
+                if !after.isEmpty, !isShopTail(after, domain: entry.domain) { continue }
             } else {
                 let rest = tokens[alias.count...]
                 if rest.contains(where: { genericMerchantWords.contains($0) || otherBusinessWords.contains($0) }) { continue }
@@ -314,7 +334,8 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     // Combustible (gasolineras de supermercado como alias de varias palabras: ganan a la cadena de supermercado)
     ("repsol.es", ["Repsol", "Waylet", "Repsol E S", "E S Repsol"]),
     ("moeveglobal.com", ["Cepsa", "Moeve", "E S Cepsa", "E S Moeve"]),
-    ("bp.com", ["BP", "BP Oil", "BP Gasolinera", "E S BP"]),
+    // «BP ESTACION DE SERVICIO»: el «de» detrás del alias corto sería una palabra de persona; alias de varias palabras.
+    ("bp.com", ["BP", "BP Oil", "BP Gasolinera", "E S BP", "BP Estacion de Servicio"]),
     ("shell.es", ["Shell", "Shell Gasolinera", "E S Shell"]),
     ("galp.com", ["Galp", "Galp Energia", "Galp Gasolinera", "E S Galp"]),
     ("plenoil.es", ["Plenoil", "Plenergy"]),

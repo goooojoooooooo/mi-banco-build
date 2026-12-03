@@ -54,6 +54,11 @@ struct BriefingSheet: View {
     }()
     @State private var waveInLayout = false
     @State private var waveShown = false
+    /// Ronda 3: el borde de arriba de la barra de abajo y el de abajo de la respuesta, en pantalla.
+    @State private var bottomBarTop: CGFloat = 0
+    @State private var answerBottom: CGFloat = 0
+    /// Ronda 3: aire mínimo entre la respuesta que se lee y la barra de abajo.
+    static let answerClearance: CGFloat = 8
     @State private var didAutoRead = false
 
     init(
@@ -180,6 +185,18 @@ struct BriefingSheet: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !questionFocused {
                             bottomDoneBar
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { bottomBarTop = $0 }
+                        }
+                    }
+                    // Ronda 3 (NyxVoiceUITests en 47088328266): al empezar a leer, las barras de voz entran en la barra de
+                    // abajo y la hacen crecer; si la respuesta que se lee estaba justo encima, su «Parar» quedaba debajo
+                    // del degradado de la barra, que se traga el toque. Si la barra crece sobre la respuesta que se lee,
+                    // la lista la sube lo justo para que quede entera encima (sin recorrido con Reducir movimiento).
+                    .onChange(of: bottomBarTop) { old, new in
+                        guard new < old, speaker.activeTarget == .answer,
+                              answerBottom > new - Self.answerClearance else { return }
+                        withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
+                            proxy.scrollTo("assistant-answer-anchor", anchor: .bottom)
                         }
                     }
                     .simultaneousGesture(
@@ -896,6 +913,9 @@ struct BriefingSheet: View {
             } else if let answer = briefingModel.lastAnswer {
                 answerCard(answer)
                     .id("assistant-answer-anchor")
+                    // Ronda 3: dónde acaba la respuesta en pantalla (para que la barra de abajo, al crecer con la voz,
+                    // nunca tape su «Parar»).
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { answerBottom = $0 }
             }
         }
     }

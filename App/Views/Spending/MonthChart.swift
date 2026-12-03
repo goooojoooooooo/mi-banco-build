@@ -41,7 +41,7 @@ struct MonthChart: View {
         #endif
     }
 
-    private var drawn: some View {
+    @ViewBuilder private var drawn: some View {
         let hidden = preferences.privateMode
         VStack(alignment: .leading, spacing: 8) {
             chart(hidden: hidden)

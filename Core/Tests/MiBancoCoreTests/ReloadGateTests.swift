@@ -171,6 +171,131 @@ import Testing
         }
     }
 
+    // MARK: Tirones 2 (punto 4): cambios del dueño con la instantánea hecha aparte
+
+    @Test func laInstantaneaDeUnCambioSePublicaSiNadaEsMasNuevo() {
+        var gate = ReloadGate()
+        let (step, token) = gate.editPublished()
+        #expect(step == .idle)
+        #expect(gate.editBuildLands(token))
+        #expect(gate.editBuildLanded() == .idle)
+        #expect(!gate.editBuildLands(token), "una vez publicada, ya no vale otra vez")
+    }
+
+    @Test func laInstantaneaDeUnCambioViejoNoTapaOtroCambio() {
+        var gate = ReloadGate()
+        let first = gate.editPublished().token
+        let second = gate.editPublished().token
+        #expect(!gate.editBuildLands(first), "la del primer cambio ya es vieja")
+        #expect(gate.editBuildLands(second))
+    }
+
+    @Test func laInstantaneaDeUnCambioNoTapaUnaLlegadaNiUnaRelectura() {
+        var gate = ReloadGate()
+        let token = gate.editPublished().token
+        gate.arrivalAnnounced()
+        #expect(!gate.editBuildLands(token), "con una llegada anunciada después, no")
+        _ = gate.arrivalLanded()
+        #expect(!gate.editBuildLands(token))
+
+        var other = ReloadGate()
+        let (step, mine) = other.editPublished()
+        #expect(step == .idle)
+        #expect(other.request(sync) == .read(sync))
+        #expect(other.readFinished() == .init(.publish, .idle))
+        #expect(!other.editBuildLands(mine), "una relectura publicada después la deja vieja")
+    }
+
+    /// Una lectura empezada ANTES del cambio se tira (como con `published`); una empezada después del cambio se tira si
+    /// la instantánea del cambio se publica antes que ella, y se repite.
+    @Test func lasLecturasAlrededorDeUnCambio() {
+        var gate = ReloadGate()
+        #expect(gate.request(scene) == .read(scene))
+        let (step, token) = gate.editPublished()
+        #expect(step == .idle, "con una lectura en marcha no se empieza otra")
+        #expect(gate.readFinished() == .init(.discard, .read(scene)), "la de antes del cambio se tira y se repite")
+        #expect(gate.editBuildLands(token))
+        #expect(gate.editBuildLanded() == .idle)
+        #expect(gate.readFinished() == .init(.discard, .read(scene)), "empezó antes de publicarse la instantánea")
+        #expect(gate.readFinished() == .init(.publish, .idle))
+    }
+
+    /// La simulación de arriba con cambios del dueño cuya instantánea entera llega más tarde: lo que se ve nunca va hacia
+    /// atrás (ni el estado, que se publica en el acto, ni la instantánea, que llega después o se tira).
+    @Test func conCambiosDelDuenoNadaSePublicaMasViejo() {
+        var random = BigLedgerFixture.Random(seed: 0x5EED_0002)
+        for _ in 0..<400 {
+            var gate = ReloadGate()
+            var store = 0
+            var screen = 0
+            var readValue: Int?
+            var staged: Int?
+            var builds: [(token: Int, value: Int)] = []
+            func run(_ step: ReloadGate.Step) {
+                if case .read = step { readValue = store }
+            }
+            func finishRead() {
+                guard let value = readValue else { return }
+                readValue = nil
+                let outcome = gate.readFinished()
+                if outcome.verdict == .publish {
+                    #expect(value >= screen, "se publicó \(value) con \(screen) a la vista")
+                    screen = value
+                }
+                run(outcome.next)
+            }
+            func land() {
+                guard let value = staged else { return }
+                staged = nil
+                #expect(value >= screen)
+                screen = value
+                run(gate.arrivalLanded())
+            }
+            func landBuild() {
+                guard !builds.isEmpty else { return }
+                let build = builds.removeFirst()
+                guard gate.editBuildLands(build.token) else { return }
+                #expect(build.value >= screen, "la instantánea de un cambio (\(build.value)) tapó \(screen)")
+                screen = build.value
+                run(gate.editBuildLanded())
+            }
+            for _ in 0..<60 {
+                switch random.int(0...6) {
+                case 0:
+                    store += 1
+                    run(gate.request(sync))
+                case 1:
+                    run(gate.request(scene))
+                case 2:
+                    // Un cambio del dueño: el estado (y lo que se ve de él) en el acto; la instantánea entera, después.
+                    store += 1
+                    staged = nil
+                    screen = store
+                    let (step, token) = gate.editPublished()
+                    builds.append((token, store))
+                    run(step)
+                case 3:
+                    store += 1
+                    staged = store
+                    gate.arrivalAnnounced()
+                case 4:
+                    finishRead()
+                case 5:
+                    landBuild()
+                default:
+                    land()
+                }
+            }
+            for _ in 0..<10 {
+                land()
+                landBuild()
+                finishRead()
+            }
+            #expect(readValue == nil && staged == nil)
+            #expect(screen <= store)
+        }
+    }
+
     @Test func convergeAlUltimoValorTrasUnaConsulta() {
         var gate = ReloadGate()
         var store = 1

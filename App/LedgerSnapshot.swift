@@ -168,6 +168,8 @@ struct LedgerSnapshot: Equatable, Sendable {
     /// Categoría de cada pago (la del movimiento, la recordada del comercio o la que deduce la app); los ingresos no tienen.
     /// Se calcula una sola vez por reconstrucción: la hoja y las listas solo leen.
     var categories: [UUID: SpendingCategory] = [:]
+    /// Claves de las suscripciones activas con que se calculó `categories` (Tirones 2: las usa `patchedForEdit`).
+    var subscriptionKeys: Set<String> = []
     /// Ids de los traspasos entre tus cuentas (pares detectados y marcados a mano), calculados una sola vez.
     var ownTransfers: Set<UUID> = []
     /// Capturados sin confirmar por el banco tras el margen de cobertura (Plan 2, tarea 11).
@@ -288,6 +290,7 @@ struct LedgerSnapshot: Equatable, Sendable {
         // Categoría de cada pago (la hoja y las listas solo leen): las claves de las suscripciones activas son las de
         // esta misma detección, no se recalculan por movimiento.
         let activeKeys = Set(subscriptions.map(\.id))
+        subscriptionKeys = activeKeys
         for m in state.movements {
             if let category = categoryOf(m, in: state, subscriptionKeys: activeKeys) { categories[m.id] = category }
         }
@@ -313,6 +316,67 @@ struct LedgerSnapshot: Equatable, Sendable {
     }
 
     func list(for card: AccountCard) -> [ListEntry] { entries[card] ?? [] }
+
+    /// Tirones 2 (punto 4): lo que se VE de un cambio del dueño, en el acto y en el hilo principal, mientras la instantánea
+    /// entera se rehace aparte (`LedgerModel.publishEdit`). Solo lo que enseñan la hoja del movimiento, las filas y los
+    /// interruptores: la categoría de los pagos tocados (y de los de su comercio, si cambió la del comercio), los traspasos
+    /// entre tus cuentas, las filas de las listas de Inicio y de la búsqueda (nota, «No es mío», borrado), los comercios
+    /// silenciados, los ajustes de avisos y qué suscripciones se ocultan. Totales, Gasto y presupuestos llegan con la
+    /// instantánea entera, un instante después. Si no ha cambiado nada de eso, no toca nada.
+    func patchedForEdit(from old: LedgerState, to new: LedgerState, now: Date, calendar: Calendar = .current) -> LedgerSnapshot {
+        var out = self
+        if new.alertSettings != old.alertSettings { out.alertSettings = new.alertSettings }
+        if new.mutedMerchants != old.mutedMerchants {
+            out.mutedMerchants = new.mutedMerchants
+            out.mutedList = new.mutedMerchants
+                .map { MutedMerchant(key: $0, name: merchantNames[$0] ?? $0.capitalized, raw: merchantNames[$0] ?? $0) }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        if new.dismissedSubscriptions != old.dismissedSubscriptions {
+            // La fila va de una lista a la otra en el acto (`id` es la clave que guarda `dismissedSubscriptions`); las
+            // cuentas del mes y del año llegan con la instantánea entera.
+            let all = subscriptions + hiddenSubscriptions
+            out.subscriptions = all.filter { !new.dismissedSubscriptions.contains($0.id) }
+            out.hiddenSubscriptions = all.filter { new.dismissedSubscriptions.contains($0.id) }
+        }
+        // Los pagos que han cambiado (o desaparecido) y los de los comercios cuya categoría recordada ha cambiado.
+        let movementsChanged = new.movements != old.movements
+        let unreadChanged = new.unread != old.unread
+        let overridesChanged = new.categoryOverrides != old.categoryOverrides
+        guard movementsChanged || unreadChanged || overridesChanged else { return out }
+        let before = Dictionary(old.movements.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let changedMerchants = Set(new.categoryOverrides.keys).union(old.categoryOverrides.keys)
+            .filter { new.categoryOverrides[$0] != old.categoryOverrides[$0] }
+        var ownTransferTouched = false
+        for m in new.movements {
+            let previous = before[m.id]
+            let touched = previous != m
+                || (!changedMerchants.isEmpty && changedMerchants.contains(normalizeMerchant(m.merchant ?? "")))
+            guard touched else { continue }
+            // Una nota o una categoría no cambian los traspasos; cualquier otra cosa (marcarlo, «No es mío»…) puede.
+            var aside = previous
+            aside?.note = m.note
+            aside?.category = m.category
+            if aside != m { ownTransferTouched = true }
+            out.categories[m.id] = categoryOf(m, in: new, subscriptionKeys: subscriptionKeys)
+        }
+        if new.movements.count != old.movements.count { ownTransferTouched = true }
+        if ownTransferTouched { out.ownTransfers = ownTransferIDs(in: new.movements) }
+        guard movementsChanged || unreadChanged else { return out }
+        // Las listas (recortadas a `maxRows`) y la búsqueda, con los movimientos de ahora.
+        let byDate = new.movements.sorted { $0.date > $1.date }
+        out.searchIndex = byDate
+        let items = (byDate.map { LedgerItem.movement($0) } + new.unread.map { LedgerItem.unread($0) })
+            .sorted { $0.date > $1.date }
+        out.hasItems = !items.isEmpty
+        for card in AccountCard.bankCards {
+            let mine = card.bank.map { bank in items.filter { $0.bank == bank } } ?? items
+            let grouped = Self.sections(for: Array(mine.prefix(Self.maxRows)), showsBank: card == .all, now: now,
+                                        calendar: calendar, ownTransfers: out.ownTransfers, unconfirmed: unconfirmed)
+            out.entries[card] = ListEntry.flatten(grouped, prefix: card.rawValue)
+        }
+        return out
+    }
 
     func isMuted(_ merchant: String?) -> Bool {
         guard let merchant else { return false }

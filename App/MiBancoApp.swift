@@ -171,6 +171,7 @@ private struct AppShellView: View {
                 if DemoMode.isActive { LaunchProbeView() }
                 // Tirones 2 (`-MiBancoDemoPerfJourneys`): los recorridos medidos, legibles en cualquier pestaña.
                 PerfJourneysElement()
+                PerfHangsElement()
                 #endif
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,

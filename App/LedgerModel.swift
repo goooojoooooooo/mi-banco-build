@@ -59,6 +59,8 @@ final class LedgerModel {
     @ObservationIgnored private var resolvingMoves = false
     /// La instantánea de la llegada que se está haciendo aparte (se cancela con su llegada, ronda 1 m1).
     @ObservationIgnored private var stagedBuild: Task<LedgerSnapshot, Never>?
+    /// Tirones 2 (punto 4): la instantánea entera de un cambio del dueño, que se hace aparte (ver `publishEdit`).
+    @ObservationIgnored private var editBuild: Task<Void, Never>?
     /// Qué relecturas hechas aparte se pueden publicar (ronda 1, C1): ver `ReloadGate`.
     @ObservationIgnored private var gate = ReloadGate()
     /// Una relectura ya lista que espera a que acabe la entrada de Inicio para publicarse.
@@ -642,7 +644,7 @@ final class LedgerModel {
     // MARK: - Cambios (todos pasan por las mutaciones de Core y reconstruyen el snapshot)
 
     func setBalance(_ bank: BankID, cents: Int) throws {
-        try mutate { $0.setBalance(bank, cents: cents, now: Date()) }
+        try mutate(whole: true) { $0.setBalance(bank, cents: cents, now: Date()) }
     }
 
     /// Pone o corrige la cuenta remunerada: el saldo de ahora pasa a ser la base (Plan 12).
@@ -650,7 +652,7 @@ final class LedgerModel {
     /// `shownCents`: la cifra que enseñaba la hoja; se compara con esa (ronda 2: a caballo de la medianoche).
     func setSavings(cents: Int, annualRateBasisPoints: Int?, shownCents: Int? = nil) throws {
         var newBaseline = false
-        try mutate {
+        try mutate(whole: true) {
             newBaseline = $0.saveSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock,
                                          shownCents: shownCents)
         }
@@ -659,12 +661,12 @@ final class LedgerModel {
 
     /// Remunerada 2: respuesta a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?».
     func answerSavingsTransfer(_ id: UUID, alreadyIncluded: Bool) throws {
-        try mutate { $0.answerSavingsTransfer(id: id, alreadyIncluded: alreadyIncluded) }
+        try mutate(whole: true) { $0.answerSavingsTransfer(id: id, alreadyIncluded: alreadyIncluded) }
     }
 
     /// Deja de seguir la cuenta remunerada.
     func removeSavings() throws {
-        try mutate { $0.removeSavings() }
+        try mutate(whole: true) { $0.removeSavings() }
     }
 
     /// Tras poner la base, una consulta a Revolut (si está conectado): lo que traiga ya estaba en el saldo que puso el dueño
@@ -781,7 +783,7 @@ final class LedgerModel {
     }
 
     func setMonthlyBudget(_ cents: Int?) throws {
-        try mutate { $0.setMonthlyBudget(cents) }
+        try mutate(whole: true) { $0.setMonthlyBudget(cents) }
     }
 
     func setSubscriptionDismissed(_ dismissed: Bool, id: String) throws {
@@ -789,7 +791,7 @@ final class LedgerModel {
     }
 
     func setBudget(_ cents: Int?, for category: SpendingCategory) throws {
-        try mutate { $0.setBudget(cents, for: category) }
+        try mutate(whole: true) { $0.setBudget(cents, for: category) }
     }
 
     func previewImport(_ data: Data, bank: BankID, now: Date? = nil) throws -> ImportPreview {
@@ -889,17 +891,78 @@ final class LedgerModel {
     }
 
     /// En la demo, los cambios se quedan en memoria (las capturas nunca escriben en el almacén).
-    private func mutate(_ body: (inout Ledger) -> Void) throws {
+    /// Tirones 2 (punto 4): el cambio se publica con `publishEdit` (lo que se ve, en el acto; la instantánea entera,
+    /// aparte). Lo que se guardó es lo que devuelve `store.update`: ya no se vuelve a leer y decodificar `ledger.json`
+    /// en el hilo principal para saberlo (`reload()` hacía eso mismo).
+    /// `whole`: cambios cuyo efecto visible son totales (saldos, remunerada, presupuestos), que `patchedForEdit` no
+    /// adelanta: se publican con la instantánea entera hecha aquí, como antes, para que la cifra cambie en el acto.
+    private func mutate(whole: Bool = false, _ body: (inout Ledger) -> Void) throws {
         #if DEBUG
         if DemoMode.isActive {
             var ledger = Ledger(state: state)
             body(&ledger)
-            publish(ledger.state)
+            if whole { publish(ledger.state) } else { publishEdit(ledger.state) }
             return
         }
         #endif
-        try store.update { body(&$0) }
-        reload()
+        let saved = try store.update { ledger -> LedgerState in
+            body(&ledger)
+            return ledger.state
+        }
+        if !startupLoadSucceeded { noteFirstSuccessfulLoad(saved) }
+        if saved != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock) {
+            if whole { publish(saved) } else { publishEdit(saved) }
+        } else {
+            resolvePendingMoves()
+        }
+    }
+
+    /// Tirones 2 (punto 4): un cambio del dueño (categoría, nota, «No es mío», traspaso, silenciar, borrar, presupuestos,
+    /// avisos, suscripciones, saldos, remunerada) se ve EN EL ACTO y su instantánea entera se rehace fuera del hilo
+    /// principal. En el mismo pase que el estado se publica lo que se ve del cambio (`LedgerSnapshot.patchedForEdit`:
+    /// la categoría del pago, sus filas, el interruptor tocado), así la fila y la hoja cambian en el mismo fotograma que
+    /// el toque; la instantánea entera (totales, Gasto, presupuestos) llega un instante después, por la puerta: solo si
+    /// nada más nuevo se ha publicado entre medias (`ReloadGate.editBuildLands`). Antes, `publish` la rehacía entera en el
+    /// hilo principal con cada cambio.
+    private func publishEdit(_ next: LedgerState) {
+        let previous = state
+        let (step, token) = gate.editPublished()
+        cancelStagedArrival()
+        editBuild?.cancel()
+        #if DEBUG
+        if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
+        let patchStart = CACurrentMediaTime()
+        #endif
+        let now = clock
+        state = next
+        snapshot = snapshot.patchedForEdit(from: previous, to: next, now: now)
+        #if DEBUG
+        let patchMs = (CACurrentMediaTime() - patchStart) * 1_000
+        #endif
+        reschedule(next)
+        resolvePendingMoves()
+        let aspsps = BankConnector.shared.cachedASPSPs
+        editBuild = Task { [weak self] in
+            #if DEBUG
+            let buildStart = CACurrentMediaTime()
+            #endif
+            let built = await Task.detached(priority: .userInitiated) {
+                LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+            }.value
+            guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
+            #if DEBUG
+            let landStart = CACurrentMediaTime()
+            #endif
+            self.snapshot = built
+            self.editBuild = nil
+            let after = self.gate.editBuildLanded()
+            #if DEBUG
+            PerfProbe.shared.recordBuild(mainMs: patchMs + (CACurrentMediaTime() - landStart) * 1_000,
+                                         totalMs: (CACurrentMediaTime() - buildStart) * 1_000)
+            #endif
+            self.start(after)
+        }
+        start(step)
     }
 }
 

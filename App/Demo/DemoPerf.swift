@@ -149,6 +149,9 @@ extension DemoMode {
 
     /// Lo que se ha medido en cada recorrido, en orden: «n=2 | 1:peor=…,… | 2:peor=…,…». Solo cambia al cerrar una ventana.
     private(set) var journeys = "n=0"
+    /// Diagnóstico (`-MiBancoDemoHangSampler`): qué llamadas ocupaban el hilo principal en los huecos de cada recorrido.
+    private(set) var hangs = "n=0"
+    @ObservationIgnored private var hangResults: [String] = []
     /// Segundos que se mide tras cada toque: el empuje de una pantalla, el vuelo de una tarjeta o una lista que se desliza
     /// y se para caben de sobra.
     static let journeyWindow: Double = 2.5
@@ -185,6 +188,7 @@ extension DemoMode {
         journeyGaps = []
         journeyGapEnds = []
         journeyBuilds = []
+        HangSampler.shared.begin()
         let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -199,6 +203,7 @@ extension DemoMode {
     private func journeyFrame(_ link: CADisplayLink) {
         guard let start = journeyStart else { return }
         let t = link.timestamp
+        HangSampler.shared.beat(t)
         if let last = journeyLast, t - start <= Self.journeyWindow {
             journeyGaps.append((t - last) * 1_000)
             journeyGapEnds.append((t - start) * 1_000)
@@ -227,6 +232,10 @@ extension DemoMode {
             "totalMaxMs=\(r(journeyBuilds.map(\.totalMs).max() ?? 0))", "huecos=\(gapList.isEmpty ? "-" : gapList)",
         ].joined(separator: ","))
         journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
+        if HangSampler.isEnabled {
+            hangResults.append("\(number): " + HangSampler.shared.end())
+            hangs = (["n=\(hangResults.count)"] + hangResults).joined(separator: " || ")
+        }
     }
 
     /// Ve empezar cada toque de la ventana y no hace nada más: falla en el acto (nunca reconoce, nunca retrasa ni cancela
@@ -282,6 +291,21 @@ struct PerfJourneysElement: View {
                         try? await Task.sleep(for: .milliseconds(100))
                     }
                 }
+        }
+    }
+}
+
+/// Diagnóstico (`-MiBancoDemoHangSampler`): el elemento invisible con lo que ocupaba el hilo principal en los huecos de cada
+/// recorrido (`perf-hangs`, ver `HangSampler`).
+struct PerfHangsElement: View {
+    var body: some View {
+        if HangSampler.isEnabled {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("perf-hangs")
+                .accessibilityValue(PerfProbe.shared.hangs)
+                .allowsHitTesting(false)
         }
     }
 }

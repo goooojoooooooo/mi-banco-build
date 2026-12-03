@@ -54,10 +54,12 @@ struct BriefingSheet: View {
     }()
     @State private var waveInLayout = false
     @State private var waveShown = false
-    /// Ronda 3: el borde de arriba de la barra de abajo y el de abajo de la respuesta, en pantalla.
-    @State private var bottomBarTop: CGFloat = 0
-    @State private var answerBottom: CGFloat = 0
-    /// Ronda 3: aire mínimo entre la respuesta que se lee y la barra de abajo.
+    /// Ronda 3: dónde están la barra de abajo, la respuesta y la lista (sin redibujar la hoja a cada fotograma).
+    @State private var answerReveal = AnswerRevealMetrics()
+    /// Ronda 3: la lista se sube por su desplazamiento, no con `scrollTo(anchor: .bottom)`, que se alinea con el hueco
+    /// de abajo de antes de que la barra cambie de alto (y la respuesta se quedaba debajo de «Vale» o de las barras).
+    @State private var briefingScroll = ScrollPosition(idType: Never.self)
+    /// Ronda 3: aire mínimo entre la respuesta y la barra de abajo.
     static let answerClearance: CGFloat = 8
     @State private var didAutoRead = false
 
@@ -185,19 +187,25 @@ struct BriefingSheet: View {
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !questionFocused {
                             bottomDoneBar
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { bottomBarTop = $0 }
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+                                    answerReveal.barTop = $0
+                                    revealAnswerIfCovered()
+                                }
                         }
                     }
-                    // Ronda 3 (NyxVoiceUITests en 47088328266): al empezar a leer, las barras de voz entran en la barra de
-                    // abajo y la hacen crecer; si la respuesta que se lee estaba justo encima, su «Parar» quedaba debajo
-                    // del degradado de la barra, que se traga el toque. Si la barra crece sobre la respuesta que se lee,
-                    // la lista la sube lo justo para que quede entera encima (sin recorrido con Reducir movimiento).
-                    .onChange(of: bottomBarTop) { old, new in
-                        guard new < old, speaker.activeTarget == .answer,
-                              answerBottom > new - Self.answerClearance else { return }
-                        withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
-                            proxy.scrollTo("assistant-answer-anchor", anchor: .bottom)
-                        }
+                    // Ronda 3 (NyxVoiceUITests y NyxRonda3UITests en 47129437057/47130379618): la respuesta llegaba
+                    // mientras se iba el teclado y se quedaba debajo de «Vale» (su «Escuchar» cerraba la hoja), y al
+                    // leerla las barras de voz hacían crecer la barra de abajo sobre su «Parar». Mientras la respuesta
+                    // esté «por enseñar» (acaba de llegar o se empieza a leer, y el dueño no ha tocado la lista), si la
+                    // barra de abajo la tapa, la lista sube lo justo para dejarla entera encima.
+                    .scrollPosition($briefingScroll)
+                    .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+                        answerReveal.offsetY = geometry.contentOffset.y
+                        answerReveal.maxOffsetY = geometry.contentSize.height + geometry.contentInsets.bottom
+                            - geometry.containerSize.height
+                    }
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { answerReveal.pending = false }
                     }
                     .simultaneousGesture(
                         TapGesture().onEnded {
@@ -207,6 +215,7 @@ struct BriefingSheet: View {
                     )
                     .onChange(of: questionFocused) { _, focused in
                         guard focused else { return }
+                        answerReveal.pending = false
                         Task {
                             try? await Task.sleep(for: .milliseconds(180))
                             withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
@@ -300,6 +309,9 @@ struct BriefingSheet: View {
         #if DEBUG
         .onChange(of: NyxDemoScene.shared.tick) { _, _ in sceneChanged(NyxDemoScene.shared.phase) }
         #endif
+        .onChange(of: speaker.activeTarget == .answer) { _, readingAnswer in
+            if readingAnswer { armAnswerReveal() }
+        }
         .onChange(of: speaker.isSpeaking) { _, speaking in
             if speaking {
                 waveInLayout = true
@@ -913,9 +925,11 @@ struct BriefingSheet: View {
             } else if let answer = briefingModel.lastAnswer {
                 answerCard(answer)
                     .id("assistant-answer-anchor")
-                    // Ronda 3: dónde acaba la respuesta en pantalla (para que la barra de abajo, al crecer con la voz,
-                    // nunca tape su «Parar»).
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { answerBottom = $0 }
+                    // Ronda 3: dónde acaba la respuesta en pantalla (para que la barra de abajo nunca tape sus botones).
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: {
+                        answerReveal.answerBottom = $0
+                        revealAnswerIfCovered()
+                    }
             }
         }
     }
@@ -1143,9 +1157,32 @@ struct BriefingSheet: View {
                 let spoken = BriefingLineView.accessibleText(for: announced.parts, hidden: preferences.privateMode)
                 AccessibilityNotification.Announcement(spoken).post()
             }
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
-                scrollProxy.scrollTo("assistant-answer-anchor", anchor: .bottom)
-            }
+            armAnswerReveal()
+        }
+    }
+
+    /// Ronda 3: la respuesta pasa a estar «por enseñar» (acaba de llegar o se empieza a leer).
+    private func armAnswerReveal() {
+        answerReveal.pending = true
+        answerReveal.lastTarget = nil
+        revealAnswerIfCovered()
+    }
+
+    /// Ronda 3: si la barra de abajo tapa la respuesta por enseñar, la lista sube lo justo (nunca baja, y nunca mientras
+    /// el dueño la mueve o escribe). Con Reducir movimiento, sin recorrido.
+    private func revealAnswerIfCovered() {
+        let m = answerReveal
+        guard m.pending, !questionFocused, m.barTop > 0, m.answerBottom > 0,
+              briefingModel.lastAnswer != nil, !briefingModel.isAnswering else { return }
+        let covered = m.answerBottom - (m.barTop - Self.answerClearance)
+        guard covered > 0.5 else { return }
+        let target = min(m.offsetY + covered, m.maxOffsetY)
+        guard target > m.offsetY + 0.5 else { return }
+        // Mientras sube, respuesta y desplazamiento se mueven a la vez y el destino no cambia: no se relanza.
+        if let last = m.lastTarget, abs(last - target) < 1 { return }
+        m.lastTarget = target
+        withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
+            briefingScroll.scrollTo(y: target)
         }
     }
 
@@ -1254,6 +1291,22 @@ struct BriefingSheet: View {
             errorTick += 1
         }
     }
+}
+
+/// Ronda 3: medidas para dejar la respuesta entera encima de la barra de abajo. Es una caja (no se observa) para que
+/// moverse por la lista no vuelva a dibujar la hoja a cada fotograma.
+@MainActor
+private final class AnswerRevealMetrics {
+    /// Borde de arriba de la barra de abajo y de abajo de la respuesta, en pantalla.
+    var barTop: CGFloat = 0
+    var answerBottom: CGFloat = 0
+    /// Desplazamiento de la lista y el máximo posible.
+    var offsetY: CGFloat = 0
+    var maxOffsetY: CGFloat = 0
+    /// La respuesta está por enseñar (acaba de llegar o se empieza a leer, sin que el dueño haya movido la lista).
+    var pending = false
+    /// A dónde se está subiendo ya la lista (para no relanzar el mismo recorrido).
+    var lastTarget: CGFloat?
 }
 
 /// B1: un bloque del resumen. Entra en su turno (`stage` 1…8: desde 0,12 s, 120 ms × 0,92ⁿ), sube 20 pt con el muelle

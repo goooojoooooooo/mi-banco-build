@@ -37,7 +37,10 @@ struct SpendingView: View {
         let content = page.flatMap { snapshot.spendingPages[$0] }
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                // Regla 10 (d): perezosas, la de fuera y la del mes: al abrir la pestaña solo se construye lo que cabe en la
+                // primera pantalla (las categorías y los enlaces de más abajo, al acercarse al deslizar). Mismo orden para
+                // VoiceOver y los mismos identificadores.
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if let content, let page {
                         let top = parts.top, bottom = parts.bottom
                         if top {
@@ -54,7 +57,7 @@ struct SpendingView: View {
                         }
 
                         // Lo que cambia con el mes: se funde y se desliza hacia donde vas; las filas entran escalonadas.
-                        VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                             if top {
                             SpendingSentences(comparison: content.comparison, forecast: content.forecast)
                                 .padding(.horizontal, Theme.Space.gutter)

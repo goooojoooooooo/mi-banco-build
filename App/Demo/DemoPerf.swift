@@ -2,6 +2,8 @@
 import Foundation
 import QuartzCore
 import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import os
 import MiBancoCore
 
@@ -25,6 +27,16 @@ extension DemoMode {
     /// (relectura aparte del almacén, que aún no tiene el pago) y 50 ms después llega un pago de Cartera (ronda 1, C1). La
     /// sonda dice al cerrar si el pago está en el libro, en la lista y con «Te quedan» (`llegada=libro,lista,teQuedan`).
     static var racesArrival: Bool { isActive && arguments.contains("-MiBancoDemoRaceArrival") }
+
+    /// `-MiBancoDemoPerfJourneys` (Tirones 2): cada toque (o arrastre) abre una ventana de medida de `PerfProbe.journeyWindow`
+    /// segundos: peor hueco entre fotogramas, reconstrucciones de la instantánea y su tiempo en el hilo principal. Lo
+    /// publica el elemento `perf-journeys`, en la raíz (se lee en cualquier pantalla).
+    static var measuresJourneys: Bool { isActive && arguments.contains("-MiBancoDemoPerfJourneys") }
+
+    /// `-MiBancoDemoNewDay` (Tirones 2, punto 5): la instantánea de la demo se hace con el día de AYER, como la que tiene en
+    /// memoria una app que vuelve de segundo plano pasada la medianoche. Al desbloquear, Inicio tiene que montarse con el
+    /// día de hoy.
+    static var startsWithYesterdaysSnapshot: Bool { isActive && arguments.contains("-MiBancoDemoNewDay") }
 }
 
 /// Solo DEBUG (`-MiBancoDemoPerfProbe`): lo que cuesta abrir Inicio. Cuenta las reconstrucciones de la instantánea (y
@@ -53,6 +65,8 @@ extension DemoMode {
     @ObservationIgnored private var marks: [String] = []
     /// `-MiBancoDemoRaceArrival`: cómo acabó la llegada que cae en plena relectura (lo rellena el modelo al cerrar).
     @ObservationIgnored var raceCheck: (@MainActor () -> String)?
+    /// Tirones 2 (punto 5): si Inicio se montó con la instantánea del día de hoy (lo apunta `prepareForEntrance`).
+    @ObservationIgnored var mountedToday: Bool?
 
     /// Un momento con nombre (solo dentro de la ventana de medida).
     func mark(_ name: String) {
@@ -65,6 +79,7 @@ extension DemoMode {
 
     /// Una reconstrucción de la instantánea: cuánto tardó en total y cuánto de eso fue en el hilo principal.
     func recordBuild(mainMs: Double, totalMs: Double) {
+        if journeyStart != nil { journeyBuilds.append((mainMs, totalMs)) }
         guard DemoMode.exposesPerfProbe else { return }
         let at = CACurrentMediaTime()
         if let revealAt, at >= revealAt {
@@ -126,7 +141,104 @@ extension DemoMode {
             "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)",
             "marcas=\(marks.isEmpty ? "-" : marks.joined(separator: ","))", "llegada=\(raceCheck?() ?? "-")",
             "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
+            "montadoHoy=\(mountedToday.map { $0 ? "1" : "0" } ?? "-")",
         ].joined(separator: ";")
+    }
+
+    // MARK: Recorridos (Tirones 2, `-MiBancoDemoPerfJourneys`)
+
+    /// Lo que se ha medido en cada recorrido, en orden: «n=2 | 1:peor=…,… | 2:peor=…,…». Solo cambia al cerrar una ventana.
+    private(set) var journeys = "n=0"
+    /// Segundos que se mide tras cada toque: el empuje de una pantalla, el vuelo de una tarjeta o una lista que se desliza
+    /// y se para caben de sobra.
+    static let journeyWindow: Double = 2.5
+    @ObservationIgnored private var journeyStart: CFTimeInterval?
+    @ObservationIgnored private var journeyLink: CADisplayLink?
+    @ObservationIgnored private var journeyLast: CFTimeInterval?
+    @ObservationIgnored private var journeyGaps: [Double] = []
+    @ObservationIgnored private var journeyGapEnds: [Double] = []
+    @ObservationIgnored private var journeyBuilds: [(mainMs: Double, totalMs: Double)] = []
+    @ObservationIgnored private var journeyResults: [String] = []
+    @ObservationIgnored private var touchWatcher: TouchWatcher?
+    var watchesTouches: Bool { touchWatcher != nil }
+
+    /// Pone el vigía de toques en la ventana de la app (una vez). No toma ningún toque: solo apunta que empezó uno.
+    func installTouchWatcher() {
+        guard DemoMode.measuresJourneys, touchWatcher == nil else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
+        let watcher = TouchWatcher(target: nil, action: nil)
+        watcher.onTouch = { [weak self] in self?.beginJourney() }
+        watcher.cancelsTouchesInView = false
+        watcher.delaysTouchesBegan = false
+        watcher.delaysTouchesEnded = false
+        watcher.delegate = watcher
+        window.addGestureRecognizer(watcher)
+        touchWatcher = watcher
+    }
+
+    /// Un toque: abre una ventana de medida (si no hay ya una abierta).
+    private func beginJourney() {
+        guard DemoMode.measuresJourneys, journeyStart == nil else { return }
+        journeyStart = CACurrentMediaTime()
+        journeyLast = nil
+        journeyGaps = []
+        journeyGapEnds = []
+        journeyBuilds = []
+        let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
+        let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        journeyLink = link
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.journeyWindow + 0.1))
+            self?.endJourney()
+        }
+    }
+
+    private func journeyFrame(_ link: CADisplayLink) {
+        guard let start = journeyStart else { return }
+        let t = link.timestamp
+        if let last = journeyLast, t - start <= Self.journeyWindow {
+            journeyGaps.append((t - last) * 1_000)
+            journeyGapEnds.append((t - start) * 1_000)
+        }
+        journeyLast = t
+    }
+
+    private func endJourney() {
+        guard journeyStart != nil else { return }
+        journeyLink?.invalidate()
+        journeyLink = nil
+        journeyStart = nil
+        let gaps = journeyGaps
+        let worst = gaps.max() ?? 0
+        let frame = gaps.sorted().dropLast(gaps.count / 2).last ?? 0
+        let limit = 2.5 * max(frame, 8)
+        let hitches = gaps.filter { $0 > limit }.count
+        let worstEight = gaps.indices.filter { gaps[$0] > limit }.sorted { gaps[$0] > gaps[$1] }.prefix(8).sorted()
+        let gapList = worstEight.map { "\(Int(gaps[$0].rounded()))@\(Int(journeyGapEnds[$0].rounded()))" }
+            .joined(separator: "/")
+        func r(_ v: Double) -> String { String(Int(v.rounded())) }
+        let number = journeyResults.count + 1
+        journeyResults.append("\(number):" + [
+            "peorHuecoMs=\(r(worst))", "tirones=\(hitches)", "fotogramas=\(gaps.count)",
+            "reconstrucciones=\(journeyBuilds.count)", "principalMaxMs=\(r(journeyBuilds.map(\.mainMs).max() ?? 0))",
+            "totalMaxMs=\(r(journeyBuilds.map(\.totalMs).max() ?? 0))", "huecos=\(gapList.isEmpty ? "-" : gapList)",
+        ].joined(separator: ","))
+        journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
+    }
+
+    /// Ve empezar cada toque de la ventana y no hace nada más: falla en el acto (nunca reconoce, nunca retrasa ni cancela
+    /// toques y deja reconocer a la vez a todos los demás).
+    private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+        var onTouch: (@MainActor () -> Void)?
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            onTouch?()
+            state = .failed
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 
     /// El destino del `CADisplayLink` (lo retiene el propio enlace hasta `invalidate`).
@@ -147,6 +259,29 @@ struct PerfProbeElement: View {
                 .accessibilityLabel("Sonda de tirones")
                 .accessibilityValue(PerfProbe.shared.summary)
                 .accessibilityIdentifier("perf-probe")
+        }
+    }
+}
+
+/// Tirones 2 (`-MiBancoDemoPerfJourneys`): el elemento invisible que publica los recorridos medidos (`perf-journeys`). Va
+/// en la raíz de la app, así se lee en cualquier pestaña; pone el vigía de toques al aparecer.
+struct PerfJourneysElement: View {
+    var body: some View {
+        if DemoMode.measuresJourneys {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("perf-journeys")
+                .accessibilityValue(PerfProbe.shared.journeys)
+                .allowsHitTesting(false)
+                .task {
+                    // La ventana de la app puede no estar aún: se prueba hasta que esté (como mucho 5 s).
+                    for _ in 0..<50 {
+                        PerfProbe.shared.installTouchWatcher()
+                        if PerfProbe.shared.watchesTouches { return }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                }
         }
     }
 }

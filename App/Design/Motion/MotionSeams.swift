@@ -48,6 +48,10 @@ import MiBancoCore
         let bank: BankID
         let card: AccountCard
         let source: CGRect
+        /// El saldo que enseña la tarjeta tocada (la copia que vuela lo lleva igual, con su máscara si el ojo está cerrado).
+        var cents: Int? = nil
+        /// Dónde está, en esa tarjeta, su rótulo (logo y nombre), si lo apuntó (`.cardFlightLabelSource`).
+        var labelSource: CGRect? = nil
     }
 
     /// Qué tarjeta apuntó su marco con `.cardFlightSource(bank:card:)`.
@@ -62,11 +66,16 @@ import MiBancoCore
     /// Marcos de las tarjetas de origen que están en pantalla (los apunta `.cardFlightSource`). Se apuntan en cada
     /// cambio de sitio (también al desplazar) y solo se leen al tocar: no son observados, apuntarlos no redibuja nada.
     @ObservationIgnored var sources: [Source: CGRect] = [:]
+    /// Lo mismo para el rótulo (logo y nombre) de cada tarjeta de origen.
+    @ObservationIgnored var labelSources: [Source: CGRect] = [:]
+    /// El rótulo (logo y nombre) de la cabecera donde aterriza la tarjeta: ahí se posa el de la copia. No observado.
+    @ObservationIgnored var labelDestination: CGRect?
 
     /// Una petición de vuelo con el último marco apuntado de esa tarjeta; `nil` si no está en pantalla.
-    func makeRequest(bank: BankID, card: AccountCard) -> Request? {
-        guard let frame = sources[Source(bank: bank, card: card)] else { return nil }
-        return Request(bank: bank, card: card, source: frame)
+    func makeRequest(bank: BankID, card: AccountCard, cents: Int? = nil) -> Request? {
+        let key = Source(bank: bank, card: card)
+        guard let frame = sources[key] else { return nil }
+        return Request(bank: bank, card: card, source: frame, cents: cents, labelSource: labelSources[key])
     }
 }
 
@@ -143,6 +152,16 @@ extension View {
     /// Apunta el marco de la cabecera donde aterriza la tarjeta (`CardFlight.destination`).
     func cardFlightDestination() -> some View {
         modifier(CardFlightDestination())
+    }
+
+    /// Apunta el rótulo (logo y nombre) de esta tarjeta de origen (`CardFlight.labelSources`).
+    func cardFlightLabelSource(bank: BankID, card: AccountCard) -> some View {
+        modifier(CardFlightLabelSource(source: CardFlight.Source(bank: bank, card: card)))
+    }
+
+    /// Apunta el rótulo (logo y nombre) de la cabecera donde aterriza la tarjeta (`CardFlight.labelDestination`).
+    func cardFlightLabelDestination() -> some View {
+        modifier(CardFlightLabelDestination())
     }
 
     /// Apunta el marco del importe de la fila de este movimiento (`DetailAmountFrames.frames[id]`).
@@ -224,6 +243,35 @@ private struct CardFlightDestination: ViewModifier {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.destination = $0 }
             .onDisappear { flight?.destination = nil }
+    }
+}
+
+/// El rótulo (logo y nombre) de una tarjeta de origen: de ahí sale el rótulo de la copia que vuela.
+private struct CardFlightLabelSource: ViewModifier {
+    let source: CardFlight.Source
+    @Environment(\.cardFlight) private var flight
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.labelSources[source] = $0 }
+            .onDisappear { flight?.labelSources[source] = nil }
+    }
+}
+
+/// El rótulo (logo y nombre) de la cabecera: ahí se posa el de la copia.
+private struct CardFlightLabelDestination: ViewModifier {
+    @Environment(\.cardFlight) private var flight
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                #if DEBUG
+                // Cierre, ronda 3: la traza del rótulo de la cabecera al posarse.
+                if DemoMode.isActive { PantallasProbe.shared.traceHeaderLabel($0) }
+                #endif
+                flight?.labelDestination = $0
+            }
+            .onDisappear { flight?.labelDestination = nil }
     }
 }
 

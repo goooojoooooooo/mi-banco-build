@@ -105,7 +105,14 @@ final class LedgerModel {
             let demoState = DemoMode.state()
             state = demoState
             if DemoMode.simulatesOpenSync { demoStore = try? JSONEncoder().encode(demoState) }
-            snapshot = buildSnapshotOnMain(demoState)
+            if DemoMode.startsWithYesterdaysSnapshot {
+                // Tirones 2 (`-MiBancoDemoNewDay`): la instantánea que tendría en memoria la app que vuelve pasada la
+                // medianoche. Como en el iPhone, la relectura empieza al volver, con el bloqueo aún puesto
+                // (`sceneWillEnterForeground`); con `-MiBancoDemoNewDay tarde`, no empieza hasta el desbloqueo.
+                snapshot = buildSnapshotOnMain(demoState, now: DemoMode.now.addingTimeInterval(-86_400))
+            } else {
+                snapshot = buildSnapshotOnMain(demoState)
+            }
             let decision = onboardingDecision(
                 load: .success(demoState),
                 onboardingDone: DemoMode.onboardingStep == nil
@@ -113,6 +120,9 @@ final class LedgerModel {
             startupLoadSucceeded = true
             onboardingSessionActive = decision.startSession
             resolvePendingMoves()
+            if DemoMode.startsWithYesterdaysSnapshot, DemoMode.value(after: "-MiBancoDemoNewDay") != "tarde" {
+                sceneWillEnterForeground()
+            }
         } else {
             loadInitialFromStore()
         }
@@ -143,7 +153,7 @@ final class LedgerModel {
     }
 
     /// La instantánea de `state`, calculada aquí mismo (en el hilo principal).
-    private func buildSnapshotOnMain(_ state: LedgerState) -> LedgerSnapshot {
+    private func buildSnapshotOnMain(_ state: LedgerState, now: Date? = nil) -> LedgerSnapshot {
         #if DEBUG
         let signpost = PerfProbe.signposter.beginInterval("Instantánea")
         let start = CACurrentMediaTime()
@@ -153,7 +163,7 @@ final class LedgerModel {
             PerfProbe.signposter.endInterval("Instantánea", signpost)
         }
         #endif
-        return LedgerSnapshot(state: state, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+        return LedgerSnapshot(state: state, now: now ?? clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
     }
 
     /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén, fuera del hilo
@@ -180,6 +190,9 @@ final class LedgerModel {
             snapshot = buildSnapshotOnMain(state)
             start(gate.published())
         }
+        #if DEBUG
+        PerfProbe.shared.mountedToday = Calendar.current.isDate(snapshot.day, inSameDayAs: clock)
+        #endif
     }
 
     /// Inicio se está montando: lo que se lea aparte mientras tanto se publica cuando acabe la entrada (`seconds`; 0 con

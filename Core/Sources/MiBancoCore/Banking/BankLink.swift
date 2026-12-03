@@ -39,6 +39,9 @@ public enum QuotaKind: String, Codable, Sendable {
     case background
     /// «Actualizar ahora», tirar hacia abajo o la consulta justo después de conectar: el dueño la pidió.
     case manual
+    /// Integración: un aviso de dinero sin importe pidió poner ese banco al día (sin el dueño delante). Es automática.
+    /// Una versión anterior de la app que no lo conozca lo lee como apertura (también automática).
+    case notice
 
     /// Las automáticas no pueden pasar de 3 en 24 h: la cuarta queda para el dueño.
     public var isAutomatic: Bool { self != .manual }

@@ -150,17 +150,16 @@ import Testing
             .hasPrefix("Mañana se cobra Luis"))
     }
 
-    @Test func elGeneradorDeSuscripcionesPasaLaContraparte() {
+    @Test func elGeneradorDeSuscripcionesPasaLaContraparte() throws {
         let cal = Calendar.current
         func day(_ d: Int) -> Date { cal.date(byAdding: .day, value: d, to: t0)! }
         let rent = [-30, 0].map { Movement(bank: .rev, amountCents: $0 == 0 ? -52_000 : -50_000, merchant: "Luis",
                                             kind: .payment, source: .notification, date: day($0)) }
         let state = LedgerState(movements: rent)
-        let change = immediateAlerts(afterStoring: rent[1], in: state, now: day(0), calendar: cal)
-            .first { $0.kind == .subscriptionPriceChange }
-        if let change {
-            #expect(change.facts.counterparty == .unnamed)
-            #expect(notificationText(for: change, hidden: true).title == "Una suscripción ha subido de precio")
-        }
+        // m-N7: si el generador dejara de disparar, la prueba falla (no pasa sin comprobar nada).
+        let change = try #require(immediateAlerts(afterStoring: rent[1], in: state, now: day(0), calendar: cal)
+            .first { $0.kind == .subscriptionPriceChange })
+        #expect(change.facts.counterparty == .unnamed)
+        #expect(notificationText(for: change, hidden: true).title == "Una suscripción ha subido de precio")
     }
 }

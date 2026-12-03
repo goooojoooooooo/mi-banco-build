@@ -262,6 +262,10 @@ private struct DetailContent: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
+            #if DEBUG
+            // Tirones 2 (`-MiBancoDemoPerfJourneys`): los recorridos medidos también se leen con la hoja delante.
+            .background(alignment: .topLeading) { PerfJourneysElement() }
+            #endif
         }
         .sensoryFeedback(Haptics.warning, trigger: flagTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)

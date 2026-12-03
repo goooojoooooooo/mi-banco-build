@@ -70,6 +70,8 @@ struct HomeView: View {
     @State private var openRow: UUID?
     /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
     @State private var fan: WalletFanRequest?
+    /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
+    @State private var fanRemoval: Task<Void, Never>?
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
@@ -638,6 +640,8 @@ struct HomeView: View {
     /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta.
     private func openFan() {
         guard fan == nil, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
+        fanRemoval?.cancel()
+        fanRemoval = nil
         openRow = nil
         flipped = nil
         fan = WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame)
@@ -646,10 +650,21 @@ struct HomeView: View {
     /// Una tarjeta del abanico: la de un banco abre su pantalla (el vuelo ya está apuntado); «Todo» e «Inversiones»
     /// se quedan delante en el carrusel.
     private func pickFromFan(_ card: AccountCard) {
-        fan = nil
         if let bank = card.bank {
             openBankSettings(bank)
+            // Con Reducir movimiento la pantalla del banco entra con un fundido: el abanico se queda debajo hasta que
+            // acaba (un fundido cruzado del abanico al banco; antes Inicio asomaba entre los dos).
+            guard kit.reduce else { fan = nil; return }
+            let wait = kit.fadeDuration
+            fanRemoval?.cancel()
+            fanRemoval = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                fan = nil
+                fanRemoval = nil
+            }
         } else {
+            fan = nil
             withAnimation(kit.reduce ? nil : kit.animation(.snap)) { selection = card }
         }
     }

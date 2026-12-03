@@ -48,7 +48,7 @@ public func sanitizePSUHeaders(_ raw: [String: String]) -> [String: String] {
 }
 
 /// Regla pura de cabeceras PSU (Enable Banking, «todas las requeridas o ninguna»):
-/// - En segundo plano (`.background`) devuelve siempre `nil`.
+/// - En segundo plano (`.background`) y por un aviso (`.notice`, el dueño no está delante) devuelve siempre `nil`.
 /// - Solo acepta cabeceras de la lista oficial, sin distinguir mayúsculas/minúsculas, y filtra valores vacíos o con control/CR/LF.
 /// - Si `required` pide alguna cabecera que no está disponible (p. ej. `Psu-Ip-Address`) o no está en la lista oficial, devuelve `nil`.
 /// - Si el usuario está presente, todas las requeridas están cubiertas y hay al menos una cabecera válida, devuelve los nombres canónicos.
@@ -57,7 +57,7 @@ public func psuHeaders(
     required: [String]?,
     available: [String: String]
 ) -> [String: String]? {
-    guard trigger != .background else { return nil }
+    guard trigger != .background, trigger != .notice else { return nil }
     let sanitized = sanitizePSUHeaders(available)
     guard !sanitized.isEmpty else { return nil }
     if let required {

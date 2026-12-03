@@ -966,32 +966,126 @@ final class MotionShellTests: XCTestCase {
 
     /// Lote final (ojo de diseño 4.4, 5.1): la barra de pestañas cierra el montaje de Inicio. Se tapa en el mismo
     /// instante en que empieza el montaje y no empieza a destaparse hasta ~0,45 s después (× intensidad × cámara lenta;
-    /// a ×10 en Expresivo, ~5 s): antes de eso ya han entrado la tarjeta, el selector y las primeras filas.
+    /// a ×10 en Expresivo, ~5 s): antes de eso ya han entrado la tarjeta, el selector y las primeras filas. Destapada, se
+    /// puede tocar. (El toque con el velo delante lo prueba `testTabBarRefusesATapUnderTheVeil`, con el velo retenido.)
     func testTabBarEntersLast() throws {
         launch(["-MiBancoMotionScale", "10"])
         // M-1 (ronda 1): lo DIBUJADO del velo (que llegue hasta el borde y tape el canto) solo lo enseñan las hojas
         // (`launch`, `unlock*`): la barra de cristal se puede tocar por encima de cualquier capa de SwiftUI, así que su
         // «tocable» no dice si está tapada. Aquí: se tapa al empezar, se destapa después y entonces se puede tocar.
         XCTAssertTrue(waitUntil(60) { (self.probe()["barraTapada"] ?? "-") != "-" }, "La barra no se tapó: \(probe())")
-        let homeTab = app.tabBars.buttons["Inicio"]
-        // Ronda 2 (M-10 / M-1): con el velo delante, tocar «Gasto» no cambia de pestaña.
-        let spendingTab = app.tabBars.buttons["Gasto"]
-        // N-8: sin `if` que la salten: la barra tiene que seguir tapada antes y después del toque.
-        XCTAssertTrue(spendingTab.exists, "Falta la pestaña «Gasto»")
-        XCTAssertEqual(probe()["barraDestapada"] ?? "-", "-", "La barra ya se había destapado: el toque no prueba nada")
-        spendingTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-        Thread.sleep(forTimeInterval: 0.5)
-        XCTAssertEqual(probe()["barraDestapada"] ?? "-", "-", "La barra se destapó durante el toque: no prueba nada")
-        XCTAssertFalse(element("gasto.total").exists, "Con el velo delante, tocar «Gasto» cambió de pestaña")
-        XCTAssertTrue(homeTab.isSelected, "Con el velo delante, la barra marca otra pestaña")
-        XCTAssertTrue(waitUntil(90) { self.probe()["barraDestapada"] != "-" && self.probe()["barraDestapada"] != nil },
+        XCTAssertTrue(waitUntil(90) { (self.probe()["barraDestapada"] ?? "-") != "-" },
                       "La barra de pestañas no se destapó: \(probe())")
+        let homeTab = app.tabBars.buttons["Inicio"]
         XCTAssertTrue(waitUntil(15) { homeTab.isHittable }, "Destapada, la barra no se puede tocar")
         let p = probe()
         let covered = Double(p["barraTapada"] ?? "") ?? 0
         let uncovered = Double(p["barraDestapada"] ?? "") ?? 0
         XCTAssertGreaterThan(covered, 0, "La barra no se tapó al empezar el montaje: \(p)")
         XCTAssertGreaterThanOrEqual(uncovered - covered, 0.4 * 10, "La barra se destapa antes de que entre lo demás: \(p)")
+    }
+
+    /// Ronda 2 (M-10), cierre: con el velo delante, un toque que LLEGA a la barra («Gasto») no cambia de pestaña. El velo
+    /// se retiene (`-MiBancoDemoHoldTabBarCurtain`) hasta que la prueba lo suelta, así que el toque cae con la barra
+    /// tapada por muy cargado que vaya el simulador (batería 46708314450: sin retenerlo, a ×10 el velo se destapaba
+    /// antes de acabar el toque). Suelto el velo, la barra se destapa y el mismo toque sí cambia de pestaña.
+    func testTabBarRefusesATapUnderTheVeil() throws {
+        tapSpendingUnderTheHeldVeil()
+        let p = probe()
+        XCTAssertEqual(p["pestanasRechazadas"], "1", "Se contó como rechazado algo más que el toque: \(p)")
+        releaseTheVeilAndTapSpending()
+    }
+
+    /// Cierre: la prueba de la barra se pone roja si la barra se queda en la pestaña rechazada. Con
+    /// `-MiBancoDemoTabBarKeepsRefusedTab` vuelve el defecto de la batería 46664941806: el toque con el velo delante se
+    /// rechaza (`pestanasRechazadas` sube) pero nada devuelve la barra a «Inicio» y Gasto se queda a la vista. Se espera
+    /// exactamente ese fallo (estricto; cualquier otro, no). Con el velo retenido, igual de determinista que la buena.
+    func testTabBarTestFailsWhenTheRefusedTabStays() throws {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { issue in
+            issue.compactDescription.contains("Con el velo delante, tocar «Gasto» cambió de pestaña")
+                || issue.compactDescription.contains("Con el velo delante, la barra marca otra pestaña")
+        }
+        continueAfterFailure = true
+        XCTExpectFailure("Sin devolver la barra, la pestaña rechazada se queda: la prueba debe fallar", options: options) {
+            tapSpendingUnderTheHeldVeil(["-MiBancoDemoTabBarKeepsRefusedTab"])
+        }
+        XCTAssertNotEqual(probe()["pestanasRechazadas"] ?? "0", "0", "Con la bandera, el toque debía rechazarse: \(probe())")
+    }
+
+    /// Arranca con el velo de la barra retenido, espera a que se haya ido la capa del arranque (que se queda los toques
+    /// para saltarse) y toca «Gasto» con el velo delante: no cambia de pestaña.
+    private func tapSpendingUnderTheHeldVeil(_ extra: [String] = []) {
+        launch(["-MiBancoDemoHoldTabBarCurtain"] + extra)
+        XCTAssertTrue(waitUntil(60) { (self.probe()["barraTapada"] ?? "-") != "-" }, "La barra no se tapó: \(probe())")
+        // La capa del arranque se queda los toques hasta que la marca echa a volar (`saltos`, run 46683574898): se toca
+        // cuando ya no está. Con el velo retenido, la barra sigue tapada el tiempo que haga falta.
+        XCTAssertTrue(waitUntil(60) { !self.element("launch-layer").exists }, "El arranque no terminó: \(probe())")
+        let homeTab = app.tabBars.buttons["Inicio"]
+        let spendingTab = app.tabBars.buttons["Gasto"]
+        // N-8: sin `if` que la salten.
+        XCTAssertTrue(spendingTab.exists, "Falta la pestaña «Gasto»")
+        let before = probe()
+        XCTAssertEqual(before["barraDestapada"] ?? "-", "-", "La barra ya se había destapado: el toque no prueba nada (\(before))")
+        XCTAssertEqual(before["pestanasRechazadas"], "0", "Se contó un rechazo sin tocar la barra (M-2): \(before)")
+        spendingTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        // Gasto no se ve en ningún momento del medio segundo siguiente (no solo al final).
+        var spendingShown = false
+        let watchUntil = Date().addingTimeInterval(0.5)
+        while Date() < watchUntil {
+            if element("gasto.total").exists { spendingShown = true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let afterTap = probe()
+        XCTAssertEqual(afterTap["barraDestapada"] ?? "-", "-", "La barra se destapó durante el toque: no prueba nada")
+        XCTAssertEqual(afterTap["veloSoltado"], "0", "El velo se soltó antes de tiempo: \(afterTap)")
+        // El toque llegó a la barra y la barra lo rechazó (si no llegara, que no cambie de pestaña no diría nada).
+        XCTAssertNotEqual(afterTap["pestanasRechazadas"] ?? "0", "0", "El toque no llegó a la barra: no prueba nada (\(afterTap))")
+        XCTAssertFalse(spendingShown || element("gasto.total").exists, "Con el velo delante, tocar «Gasto» cambió de pestaña")
+        XCTAssertTrue(homeTab.isSelected, "Con el velo delante, la barra marca otra pestaña")
+        XCTAssertEqual(afterTap["pestana"], "home", "Con el velo delante, la pestaña de la app cambió: \(afterTap)")
+    }
+
+    /// Suelta el velo retenido, espera a que la barra se destape y comprueba que entonces «Gasto» sí abre Gasto.
+    private func releaseTheVeilAndTapSpending() {
+        let release = element("demo-soltar-velo")
+        XCTAssertTrue(release.waitForExistence(timeout: 10), "Falta el botón que suelta el velo: \(probe())")
+        release.tap()
+        XCTAssertTrue(waitUntil(30) { (self.probe()["barraDestapada"] ?? "-") != "-" },
+                      "Suelto el velo, la barra no se destapó: \(probe())")
+        let spendingTab = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(waitUntil(15) { spendingTab.isHittable }, "Destapada, la barra no se puede tocar")
+        spendingTab.tap()
+        XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "Destapada la barra, «Gasto» no abre Gasto")
+        XCTAssertEqual(probe()["pestana"], "spending", "Destapada la barra, la pestaña de la app no cambió: \(probe())")
+    }
+
+    /// Cierre, ronda 2 (M-1): con el bloqueo delante, un toque donde está «Gasto» no cambia de pestaña: al quitarse el
+    /// bloqueo, Inicio sigue marcado. El sitio de la pestaña se mide antes, en un arranque sin bloqueo (con el bloqueo
+    /// delante la barra no está en el árbol de accesibilidad).
+    func testTabTapUnderTheLockDoesNotChangeTab() throws {
+        launch()
+        let spending = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(waitUntil(30) { spending.exists && spending.isHittable }, "Falta la pestaña «Gasto»")
+        let tab = spending.frame
+        app.terminate()
+        launch(["-MiBancoDemoLock", "-MiBancoDemoLockSeconds", "20"])
+        let unlock = app.buttons["Desbloquear"]
+        XCTAssertTrue(unlock.waitForExistence(timeout: 15), "Falta la pantalla de bloqueo")
+        // «Desbloquear» llega hasta la mitad de arriba de la pestaña (run 46727836729): se toca en su mitad de abajo, a
+        // 8 pt por debajo del botón, para no tocar «Desbloquear».
+        let point = CGPoint(x: tab.midX, y: min(max(tab.midY, unlock.frame.maxY + 8), tab.maxY - 4))
+        XCTAssertFalse(unlock.frame.contains(point), "No queda sitio de la pestaña fuera de «Desbloquear»: \(tab) \(unlock.frame)")
+        XCTAssertTrue(tab.contains(point), "No queda sitio de la pestaña fuera de «Desbloquear»: \(tab) \(unlock.frame)")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(unlock.exists, "El bloqueo se quitó antes del toque: la prueba no dice nada (\(probe()))")
+        XCTAssertEqual(probe()["pestana"], "home", "Con el bloqueo delante, la pestaña de la app cambió: \(probe())")
+        XCTAssertTrue(waitUntil(60) { self.probe()["fundido"] == "0" && !unlock.exists }, "El bloqueo no se quitó: \(probe())")
+        XCTAssertTrue(waitUntil(15) { app.tabBars.buttons["Inicio"].exists }, "Falta la barra de pestañas")
+        XCTAssertTrue(app.tabBars.buttons["Inicio"].isSelected, "Un toque con el bloqueo delante cambió de pestaña")
+        XCTAssertFalse(element("gasto.total").exists, "Un toque con el bloqueo delante abrió Gasto")
+        XCTAssertEqual(probe()["pestana"], "home", "Un toque con el bloqueo delante cambió la pestaña: \(probe())")
     }
 
     /// C8 (C6, 9.5): tocar una tarjeta del abanico abre su banco ENCIMA de Inicio (la pestaña marcada sigue siendo

@@ -104,7 +104,8 @@ private struct AppShellView: View {
     /// de CI): activa siempre, salvo cuando una prueba pide simular «inactiva tras desbloquear».
     private var coverScene: ShellState.Scene {
         #if DEBUG
-        if DemoMode.isActive { return simulatedInactive ? .inactive : .active }
+        // `-MiBancoDemoRealCover` (Pantallas): la tapa sigue a la fase de verdad, para grabar la vuelta a la app con ella.
+        if DemoMode.isActive, !DemoMode.usesRealCover { return simulatedInactive ? .inactive : .active }
         #endif
         switch scenePhase {
         case .active: return .active
@@ -150,6 +151,9 @@ private struct AppShellView: View {
         if ProcessInfo.processInfo.arguments.contains("-MiBancoSelfTest") {
             BankingSelfTestView()
                 .preferredColorScheme(.dark)
+        } else if DemoMode.showsExpandedAlert {
+            ExpandedAlertPreview()
+                .preferredColorScheme(.dark)
         } else {
             content
         }
@@ -165,6 +169,8 @@ private struct AppShellView: View {
             return ZStack {
                 #if DEBUG
                 if DemoMode.isActive { LaunchProbeView() }
+                // Tirones 2 (`-MiBancoDemoPerfJourneys`): los recorridos medidos, legibles en cualquier pestaña.
+                PerfJourneysElement()
                 #endif
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,

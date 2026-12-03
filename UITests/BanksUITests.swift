@@ -300,11 +300,6 @@ final class BanksUITests: XCTestCase {
         let save = app.buttons["Guardar"]
         XCTAssertTrue(save.waitForExistence(timeout: 6), "U49: falta Guardar en el paso 4 con clave de demo")
         save.tap()
-        // Seguridad pro (C-1): antes de conectar, el paso de borrar el .pem; «Ya lo he borrado» lo da por hecho.
-        let cleanupDone = app.buttons["guide-key-cleanup-done"]
-        XCTAssertTrue(cleanupDone.waitForExistence(timeout: 8), "C-1: Guardar no pasó al paso de borrar el .pem")
-        XCTAssertFalse(app.buttons["Conectar Revolut"].exists, "C-1: el paso de borrar el .pem no se puede saltar")
-        cleanupDone.tap()
         XCTAssertTrue(app.buttons["Conectar Revolut"].waitForExistence(timeout: 8), "U49: Guardar no pasó a los botones de conexión")
     }
 

@@ -10,6 +10,10 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+  configs:
+    Debug:
+      ENABLE_DEBUG_DYLIB: NO
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
 targets:
   MiBanco:
     type: application

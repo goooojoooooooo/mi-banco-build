@@ -316,7 +316,7 @@ final class TironesPantallasTests: XCTestCase {
         printWarm("en reposo")
         let w = warm()
         XCTAssertNotEqual(w["cortes"], "-", "No corrió ningún trozo: \(w)")
-        XCTAssertEqual(w["cortes"]?.split(separator: ",").count, 7, "No corrieron los siete trozos: \(w)")
+        XCTAssertEqual(w["cortes"]?.split(separator: ",").count, 9, "No corrieron los nueve trozos: \(w)")
         XCTAssertTrue((0...100).contains(Int(w["peorCorteMs"] ?? "") ?? -1), "Un trozo pasó de 100 ms: \(w)")
         XCTAssertNotEqual(w["antes"], "-", "Falta lo de antes: \(w)")
         XCTAssertEqual(w["antes"], w["despues"], "La construcción adelantada cambió algo del libro o de fuera: \(w)")
@@ -360,7 +360,7 @@ final class TironesPantallasTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
         let p = measure("inicio, deslizar calentando") { app.swipeUp() }
         printWarm("tras deslizar")
-        XCTAssertEqual(p["calentar"], "7", "Al deslizar no estaban los siete trozos pendientes: \(p)")
+        XCTAssertEqual(p["calentar"], "9", "Al deslizar no estaban los nueve trozos pendientes: \(p)")
         assertSmooth("inicio, deslizar calentando", p)
     }
 
@@ -398,6 +398,19 @@ final class TironesPantallasTests: XCTestCase {
         printWarm("tras Gasto")
         XCTAssertEqual(open["calentar"], "1", "Al cambiar a Gasto no estaba pendiente el trozo del presupuesto: \(open)")
         assertSmooth("gasto calentando", open)
+    }
+
+    /// Referencia (sin tope): abrir Gasto sin el gráfico del mes (`-MiBancoDemoNoChart`), para saber cuánto del primer
+    /// dibujo de Gasto es del gráfico (Swift Charts).
+    func testGastoSinElGraficoComoReferencia() throws {
+        launch(["-MiBancoDemoNoChart"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+        let tab = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        let open = measure("gasto sin gráfico") { tab.tap() }
+        XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "La pestaña Gasto no se abrió")
+        print("TIRONES2 referencia gasto sin gráfico=\(open["peorHuecoMs"] ?? "-")")
     }
 
     /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero

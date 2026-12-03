@@ -28,6 +28,20 @@ struct MonthChart: View {
     private static let previousColor = Color(hex: "#5A5A5E")
 
     var body: some View {
+        #if DEBUG
+        // `-MiBancoDemoNoChart` (Tirones 2, ronda 2, solo para medir): el mismo hueco sin el gráfico, para saber cuánto
+        // del primer dibujo de Gasto es suyo.
+        if DemoMode.hidesMonthChart {
+            Color.clear.frame(height: 150).accessibilityElement().accessibilityIdentifier("gasto.grafico")
+        } else {
+            drawn
+        }
+        #else
+        drawn
+        #endif
+    }
+
+    private var drawn: some View {
         let hidden = preferences.privateMode
         VStack(alignment: .leading, spacing: 8) {
             chart(hidden: hidden)
@@ -182,6 +196,13 @@ struct MonthChart: View {
         }
     }
 }
+
+#if DEBUG
+extension DemoMode {
+    /// `-MiBancoDemoNoChart`: Gasto sin el gráfico del mes (solo para medir lo que cuesta).
+    static var hidesMonthChart: Bool { isActive && arguments.contains("-MiBancoDemoNoChart") }
+}
+#endif
 
 /// Lo que se anima del punto de hoy (en reposo, entero y a la vista).
 private struct DotPop {

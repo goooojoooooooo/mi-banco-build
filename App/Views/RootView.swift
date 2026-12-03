@@ -100,7 +100,8 @@ struct RootView: View {
     private var router: AlertRouter { AlertRouter.shared }
 
     var body: some View {
-        let warnings = model.snapshot.warningInsightIDs
+        // Tirones 2, ronda 2: solo los avisos (un presupuesto guardado no vuelve a evaluar la raíz ni, con ella, Inicio).
+        let warnings = model.warningIDs
         let activeRevealToken = revealToken + onboardingRevealToken
         tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings)
         // Para las pantallas: la hoja única abierta y el estado de la carcasa (bloqueo, montaje por capas).

@@ -55,7 +55,7 @@ final class LedgerModel {
         }
         set {
             withMutation(keyPath: \.state) { stateValue = newValue }
-            refreshHomeInputs()
+            refreshStateInputs()
         }
     }
     private(set) var arrival: Arrival?
@@ -67,12 +67,29 @@ final class LedgerModel {
         }
         set {
             withMutation(keyPath: \.snapshot) { snapshotValue = newValue }
-            refreshHomeInputs()
+            refreshHomeSnapshot()
         }
     }
-    /// Lo que lee Inicio de la instantánea: la última que cambió algo de lo que Inicio enseña (ver
-    /// `LedgerSnapshot.sameForHome`). Lo demás de la instantánea puede ir por detrás: Inicio no lo lee.
-    private(set) var homeSnapshot = LedgerSnapshot()
+    /// Lo que lee Inicio de la instantánea: la última, pero solo AVISA a quien la lee si cambió algo de lo que Inicio
+    /// enseña (`LedgerSnapshot.sameForHome`); si no, se cambia en silencio (mismos datos para Inicio).
+    @ObservationIgnored private var homeSnapshotValue = LedgerSnapshot()
+    private(set) var homeSnapshot: LedgerSnapshot {
+        get {
+            access(keyPath: \.homeSnapshot)
+            return homeSnapshotValue
+        }
+        set {
+            withMutation(keyPath: \.homeSnapshot) { homeSnapshotValue = newValue }
+        }
+    }
+    /// Sube cada vez que se avisa de un `homeSnapshot` nuevo: una comparación hecha aparte vale si no ha cambiado.
+    @ObservationIgnored private var homeVersion = 0
+    /// Lo que ya se sabe (comparado aparte, fuera del hilo principal) de la próxima instantánea que se asigne: con qué
+    /// `homeVersion` se comparó y si era igual para Inicio. Comparar dos libros enteros en el hilo principal costaba
+    /// ~100 ms con el libro grande.
+    @ObservationIgnored private var nextHomeVerdict: (version: Int, same: Bool)?
+    /// Los avisos (la insignia de Avisos): lo único de la instantánea que lee `RootView` al evaluarse.
+    private(set) var warningIDs: [String] = []
     /// Las conexiones de los bancos (las tarjetas de Inicio) y cuántos movimientos hay (la llegada de Inicio).
     private(set) var homeLinks: [BankID: BankLinkInfo] = [:]
     private(set) var movementCount = 0
@@ -247,11 +264,32 @@ final class LedgerModel {
     }
 
     /// Deja al día lo que lee Inicio, solo si cambia (ver `homeSnapshot`).
-    private func refreshHomeInputs() {
-        if !snapshotValue.sameForHome(as: homeSnapshot) { homeSnapshot = snapshotValue }
+    private func refreshHomeSnapshot() {
+        let verdict = nextHomeVerdict
+        nextHomeVerdict = nil
+        let same: Bool
+        if let verdict, verdict.version == homeVersion {
+            same = verdict.same
+        } else {
+            same = snapshotValue.sameForHome(as: homeSnapshotValue)
+        }
+        if same {
+            // Lo mismo para Inicio: sin avisar (y compartiendo memoria con la nueva, la próxima comparación es corta).
+            homeSnapshotValue = snapshotValue
+        } else {
+            homeSnapshot = snapshotValue
+            homeVersion += 1
+        }
+        if snapshotValue.warningInsightIDs != warningIDs { warningIDs = snapshotValue.warningInsightIDs }
+    }
+
+    private func refreshStateInputs() {
         if stateValue.links != homeLinks { homeLinks = stateValue.links }
         if stateValue.movements.count != movementCount { movementCount = stateValue.movements.count }
     }
+
+    /// Para comparar aparte la instantánea que se está haciendo con lo que ve Inicio ahora.
+    private var homeBaseline: (snapshot: LedgerSnapshot, version: Int) { (homeSnapshotValue, homeVersion) }
 
     #if DEBUG
     /// Tirones 2, ronda 2 (`-MiBancoDemoStoreTiming`): lo que costaría este cambio en el iPhone con el almacén de verdad:
@@ -314,6 +352,7 @@ final class LedgerModel {
         let now = clock
         let day = snapshot.day
         let current = snapshot
+        let home = homeBaseline
         let load = backgroundLoader()
         let forceRebuild = request.afterSync
         let aspsps = BankConnector.shared.cachedASPSPs
@@ -332,13 +371,15 @@ final class LedgerModel {
                 let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
                 // Igual que la que hay (lo normal tras una consulta que solo cambia su hora): no se vuelve a asignar.
                 let same = built == current
+                let sameForHome = (home.version, built.sameForHome(as: home.snapshot))
                 #if DEBUG
                 PerfProbe.signposter.endInterval("Instantánea aparte", signpost)
                 return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same, buildMs: (CACurrentMediaTime() - start) * 1_000)
+                                        sameSnapshot: same, homeVerdict: sameForHome,
+                                        buildMs: (CACurrentMediaTime() - start) * 1_000)
                 #else
                 return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same)
+                                        sameSnapshot: same, homeVerdict: sameForHome)
                 #endif
             }.value
             await self?.readCompleted(result)
@@ -381,9 +422,13 @@ final class LedgerModel {
                 if result.changed, let loaded = result.loaded {
                     state = loaded
                     // Una instantánea igual a la que hay no se vuelve a asignar: asignarla redibuja todo lo que la lee.
-                    if !result.sameSnapshot { snapshot = built }
+                    if !result.sameSnapshot {
+                        nextHomeVerdict = result.homeVerdict
+                        snapshot = built
+                    }
                     reschedule(loaded)
                 } else if !result.sameSnapshot {
+                    nextHomeVerdict = result.homeVerdict
                     snapshot = built
                 }
             }
@@ -630,6 +675,8 @@ final class LedgerModel {
             let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : Theme.Motion.roll
             withAnimation(animation) {
                 self.state = next
+                // Una llegada cambia lo que enseña Inicio: no hace falta comparar.
+                self.nextHomeVerdict = (self.homeVersion, false)
                 self.snapshot = built
             }
             self.staged = nil
@@ -1081,17 +1128,21 @@ final class LedgerModel {
         reschedule(next)
         resolvePendingMoves()
         let aspsps = BankConnector.shared.cachedASPSPs
+        let home = homeBaseline
         editBuild = Task { [weak self] in
             #if DEBUG
             let buildStart = CACurrentMediaTime()
             #endif
-            let (built, differences) = await Task.detached(priority: .userInitiated) { () -> (LedgerSnapshot, [String]) in
+            let (built, sameForHome, differences) = await Task.detached(priority: .userInitiated) {
+                () -> (LedgerSnapshot, Bool, [String]) in
                 let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+                // Si es la misma para Inicio que la que ve, aquí aparte (no en el hilo principal).
+                let sameForHome = built.sameForHome(as: home.snapshot)
                 // Demo: lo adelantado frente a la instantánea entera, aquí aparte (no ocupa el hilo principal).
                 #if DEBUG
-                return (built, patch.snapshot.patchDifferences(from: built, claims: patch.claims))
+                return (built, sameForHome, patch.snapshot.patchDifferences(from: built, claims: patch.claims))
                 #else
-                return (built, [])
+                return (built, sameForHome, [])
                 #endif
             }.value
             guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
@@ -1101,6 +1152,7 @@ final class LedgerModel {
             #else
             _ = differences
             #endif
+            self.nextHomeVerdict = (home.version, sameForHome)
             self.snapshot = built
             self.editBuild = nil
             let after = self.gate.editBuildLanded()
@@ -1142,5 +1194,7 @@ private struct BackgroundReload: Sendable {
     var changed: Bool
     var snapshot: LedgerSnapshot?
     var sameSnapshot = false
+    /// Si la instantánea es la misma para Inicio que la que veía (y con qué `homeVersion` se comparó).
+    var homeVerdict: (version: Int, same: Bool)?
     var buildMs: Double?
 }

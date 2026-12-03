@@ -32,7 +32,7 @@ extension EnvironmentValues {
     /// Las piezas, en orden: primero el banco (el vuelo de la tarjeta es la primera queja), luego Gasto y lo que aparece
     /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
     enum Piece: String, CaseIterable, Hashable, Sendable {
-        case navegacion, bancoPiezas, banco, grafico, gastoPiezas, gasto, presupuesto
+        case pila, navegacion, bancoPiezas, bancoCuerpo, banco, grafico, gastoPiezas, gasto, presupuesto
     }
 
     /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
@@ -339,9 +339,7 @@ struct IdleWarmupHost: View {
                 .environment(\.tabEntrance, TabEntrance())
                 .environment(\.fillBarsOnScreen, false)
                 .allowsHitTesting(false)
-                // Ni VoiceOver ni las pruebas ven nada de dentro (un solo elemento vacío y oculto).
-                .accessibilityElement(children: .ignore)
-                .accessibilityHidden(true)
+                .warmInert(true)
             }
             #if DEBUG
             PerfWarmElement()
@@ -385,6 +383,18 @@ struct IdleWarmupHost: View {
     }
 }
 
+extension View {
+    /// Montada por adelantado: ni VoiceOver ni las pruebas ven nada de dentro (un solo elemento vacío y oculto). Hace
+    /// falta también DENTRO de cada pila de navegación: UIKit aloja su contenido aparte y lo de fuera no le llega.
+    @ViewBuilder func warmInert(_ on: Bool) -> some View {
+        if on {
+            accessibilityElement(children: .ignore).accessibilityHidden(true)
+        } else {
+            self
+        }
+    }
+}
+
 /// Una pieza de la construcción adelantada, con los datos de la instantánea de ahora y los mismos tipos que la pantalla
 /// de verdad (la pantalla del banco va como en `RootView.bankOverHomeLayer`; Gasto, como su pestaña).
 private struct IdleWarmPiece: View {
@@ -396,26 +406,36 @@ private struct IdleWarmPiece: View {
 
     var body: some View {
         switch piece {
+        case .pila:
+            // La primera pila de navegación del proceso, sola (con su barra, sin nada en ella).
+            NavigationStack { Color.clear.warmInert(true) }
         case .navegacion:
             NavigationStack {
                 Color.clear
+                    .warmInert(true)
                     .navigationTitle(" ")
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {} label: { Label("Inicio", systemImage: "chevron.left") }
+                                .accessibilityHidden(true)
                         }
                     }
             }
         case .bancoPiezas:
             bankPieces
+        case .bancoCuerpo:
+            // La pantalla del banco sin su pila (así el trozo del banco entero se queda en el tope).
+            BankLinkView(model: model, portfolio: portfolio, bank: bank)
         case .banco:
             NavigationStack {
+                // Dentro de la pila (que la aloja aparte, en UIKit) también: lo de fuera no llega aquí.
                 BankLinkView(model: model, portfolio: portfolio, bank: bank)
+                    .warmInert(true)
                     .navigationBarBackButtonHidden()
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {} label: { Label("Inicio", systemImage: "chevron.left") }
-                                .accessibilityIdentifier("bank-over-home-back")
+                                .accessibilityHidden(true)
                         }
                     }
             }

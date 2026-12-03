@@ -24,6 +24,8 @@ struct BankLinkView: View {
     @Environment(\.motion) private var motion
     @Environment(\.cardFlight) private var flight
     @Environment(AppPreferences.self) private var preferences
+    /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin efectos fuera de esta vista.
+    @Environment(\.warmMount) private var warmMount
 
     @State private var importPreview: ImportPreview?
     @State private var importError: String?
@@ -335,7 +337,8 @@ struct BankLinkView: View {
             }
         }
         .onDisappear {
-            if failedMessageForThisBank != nil {
+            // Montada por adelantado, quitarla no es «salir de la pantalla»: el trámite del conector no se toca.
+            if failedMessageForThisBank != nil, !warmMount {
                 resetTransientPhase()
             }
         }
@@ -352,6 +355,8 @@ struct BankLinkView: View {
         #endif
         .sensoryFeedback(Haptics.error, trigger: errorTick)
         .onAppear {
+            // Montada por adelantado: nada de la demo (vuelo pedido, extracto abierto) ni del vuelo (no hay `cardFlight`).
+            guard !warmMount else { return }
             #if DEBUG
             if DemoMode.requestsFlightOnOpen, flight?.request == nil {
                 flight?.request = CardFlight.Request(bank: bank, card: AccountCard(bank: bank), source: .zero)

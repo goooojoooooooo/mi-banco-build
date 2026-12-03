@@ -215,6 +215,21 @@ jobs:
               grep -E "error:" build/ui-tirones.log | sort -u | head -n 40 || true
             fi
           fi
+          # Tirones 2, ronda 2: el mensaje de cada fallo, leído del `.xcresult` (solo se imprime; no cambia el resultado).
+          for XR in build/ui.xcresult ${FULL:+build/ui-tirones.xcresult}; do
+            if [ -d "$XR" ]; then
+              echo "== Fallos (mensaje) de $XR =="
+              xcrun xcresulttool get test-results summary --path "$XR" 2>/dev/null | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          for f in data.get("testFailures", []):
+              print("%s :: %s" % (f.get("testIdentifierString") or f.get("testName"), f.get("failureText")))
+          ' || true
+            fi
+          done
           test "$(cat build/status.txt)" = "0"
           if [ -n "$FULL" ]; then test "$(cat build/status-tirones.txt)" = "0"; fi
           # M6: una clase que no existe (o un filtro que no elige nada) sale con 0 y 0 pruebas: eso es rojo, no verde.

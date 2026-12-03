@@ -37,6 +37,11 @@ extension DemoMode {
     /// memoria una app que vuelve de segundo plano pasada la medianoche. Al desbloquear, Inicio tiene que montarse con el
     /// día de hoy.
     static var startsWithYesterdaysSnapshot: Bool { isActive && arguments.contains("-MiBancoDemoNewDay") }
+
+    /// `-MiBancoDemoStoreTiming` (Tirones 2, ronda 2): cada cambio del dueño en la demo se escribe también en un
+    /// `FileStore` de verdad, en un fichero temporal con el libro entero, en el hilo principal (como en el iPhone), y se
+    /// mide (`almacenMs` del recorrido). Solo para medir.
+    static var timesStore: Bool { isActive && arguments.contains("-MiBancoDemoStoreTiming") }
 }
 
 /// Solo DEBUG (`-MiBancoDemoPerfProbe`): lo que cuesta abrir Inicio. Cuenta las reconstrucciones de la instantánea (y
@@ -164,6 +169,13 @@ extension DemoMode {
     @ObservationIgnored private var journeyResults: [String] = []
     /// Punto 4: lo que el arreglo en el acto de un cambio del dueño no acertó (nil = ningún cambio en el recorrido).
     @ObservationIgnored private var journeyPatch: [String]?
+    /// Ronda 2: trozos de la construcción adelantada pendientes al empezar el recorrido y los que corrieron dentro.
+    @ObservationIgnored private var journeyWarmPending = 0
+    @ObservationIgnored private var journeyWarmSlices = 0
+    /// Ronda 2: veces que se evaluó el cuerpo de Inicio dentro del recorrido.
+    @ObservationIgnored private var journeyHomeBodies = 0
+    /// Ronda 2 (`-MiBancoDemoStoreTiming`): lo que tardó en el hilo principal el almacén de verdad por cada cambio.
+    @ObservationIgnored private var journeyStoreMs: [Double] = []
     @ObservationIgnored private var touchWatcher: TouchWatcher?
     var watchesTouches: Bool { touchWatcher != nil }
 
@@ -191,6 +203,10 @@ extension DemoMode {
         journeyGapEnds = []
         journeyBuilds = []
         journeyPatch = nil
+        journeyWarmPending = IdleWarmup.shared.pendingCount
+        journeyWarmSlices = 0
+        journeyHomeBodies = 0
+        journeyStoreMs = []
         HangSampler.shared.begin()
         let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
@@ -234,12 +250,30 @@ extension DemoMode {
             "reconstrucciones=\(journeyBuilds.count)", "principalMaxMs=\(r(journeyBuilds.map(\.mainMs).max() ?? 0))",
             "totalMaxMs=\(r(journeyBuilds.map(\.totalMs).max() ?? 0))", "huecos=\(gapList.isEmpty ? "-" : gapList)",
             "parche=\(journeyPatch.map { $0.isEmpty ? "igual" : $0.joined(separator: "+") } ?? "-")",
+            "calentar=\(journeyWarmPending)", "cortes=\(journeyWarmSlices)", "inicio=\(journeyHomeBodies)",
+            "almacenMs=\(journeyStoreMs.isEmpty ? "-" : journeyStoreMs.map(r).joined(separator: "/"))",
         ].joined(separator: ","))
         journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
         if HangSampler.isEnabled {
             hangResults.append("\(number): " + HangSampler.shared.end())
             hangs = (["n=\(hangResults.count)"] + hangResults).joined(separator: " || ")
         }
+    }
+
+    /// Ronda 2: un trozo de la construcción adelantada empieza (dentro de un recorrido, se cuenta).
+    func noteWarmSlice() {
+        if journeyStart != nil { journeyWarmSlices += 1 }
+    }
+
+    /// Ronda 2: se evalúa el cuerpo de Inicio (dentro de un recorrido, se cuenta). Devuelve algo para poder ir en un `body`.
+    @discardableResult func noteHomeBody() -> Int {
+        if journeyStart != nil { journeyHomeBodies += 1 }
+        return journeyHomeBodies
+    }
+
+    /// Ronda 2 (`-MiBancoDemoStoreTiming`): lo que tardó el almacén de verdad en el hilo principal con un cambio.
+    func noteStore(ms: Double) {
+        if journeyStart != nil { journeyStoreMs.append(ms) }
     }
 
     /// Punto 4: lo que difiere entre lo adelantado de un cambio del dueño y su instantánea entera, al llegar esta.

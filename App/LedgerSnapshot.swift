@@ -182,6 +182,15 @@ struct LedgerSnapshot: Equatable, Sendable {
 
     init() {}
 
+    /// Tirones 2, ronda 2: lo que enseña Inicio (sus tarjetas, el abanico, la lista, «Gastado en 7 días», la búsqueda)
+    /// es igual en las dos. Si se añade a Inicio algo que lea otro campo, va aquí también.
+    func sameForHome(as other: LedgerSnapshot) -> Bool {
+        total == other.total && balances == other.balances && savings == other.savings
+            && savingsToConfirm == other.savingsToConfirm && monthSpent == other.monthSpent && pace == other.pace
+            && weeks == other.weeks && ownTransfers == other.ownTransfers && logoDomains == other.logoDomains
+            && day == other.day && entries == other.entries && searchIndex == other.searchIndex
+    }
+
     init(state: LedgerState, now: Date = Date(), calendar: Calendar = .current, cachedASPSPs: [EBASPSP]? = nil) {
         day = calendar.startOfDay(for: now)
         let ledger = Ledger(state: state)

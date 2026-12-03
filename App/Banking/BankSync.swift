@@ -184,6 +184,9 @@ actor BankSync {
     }
 
     func refresh(trigger: SyncTrigger, only bank: BankID? = nil, isUnlocked: Bool = true) async -> [BankID: SyncOutcome] {
+        #if DEBUG
+        IdleWarmup.sideEffects.refreshes += 1
+        #endif
         guard Self.isEnabled else { return [:] }
         let banks = bank.map { [$0] } ?? BankID.allCases
         // Integración ronda 1: la consulta de un aviso va con tope de tiempo y puede cancelarse; una apertura o un «tras

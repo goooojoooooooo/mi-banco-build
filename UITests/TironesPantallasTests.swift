@@ -231,6 +231,8 @@ final class TironesPantallasTests: XCTestCase {
         let saved = measure("presupuesto guardado") { month.tap() }
         XCTAssertTrue(waitUntil(10) { ((field.value as? String) ?? "").contains("100") }, "El presupuesto no se ve en su campo")
         assertSmooth("presupuesto guardado", saved, builds: 1)
+        // Ronda 2 (punto 4): Inicio, oculto en otra pestaña, no se vuelve a evaluar por un cambio que no enseña.
+        XCTAssertEqual(saved["inicio"], "0", "«presupuesto guardado»: Inicio se volvió a evaluar estando oculto")
         XCTAssertEqual(saved["parche"], "igual", "«presupuesto guardado»: lo adelantado no coincide con la instantánea entera")
     }
 
@@ -288,5 +290,132 @@ final class TironesPantallasTests: XCTestCase {
     func testDesbloqueoConLaEscenaInactivaSinTirones() throws {
         let p = openHomeAfterUnlock(["-MiBancoDemoUnlockInactive", "0.6"])
         assertHomeSmooth("desbloqueo con la escena inactiva", p)
+    }
+
+    // MARK: Ronda 2: construir antes, en reposo
+
+    /// Lo que publicó la construcción adelantada (`perf-warm`): «hecho=…;sujeto=…;cortes=…;peorCorteMs=…;antes=…;despues=…».
+    private func warm() -> [String: String] { pairs((element("perf-warm").value as? String) ?? "") }
+
+    private func printWarm(_ name: String) {
+        let text = (element("perf-warm").value as? String) ?? "-"
+        print("TIRONES2 calentar \(name): \(text)")
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "Tirones 2 · calentar · \(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// Cada trozo cabe en el tope (100 ms en el simulador de CI) y, al acabar, nada del libro ni de fuera cambió: ni la
+    /// generación del libro, ni los avisos sin leer, ni los movimientos, ni refrescos de bancos, conexiones, reinicios
+    /// del conector o peticiones de red.
+    func testConstruccionAdelantadaEnTrozosEInerte() throws {
+        launch([])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+        printWarm("en reposo")
+        let w = warm()
+        XCTAssertNotEqual(w["cortes"], "-", "No corrió ningún trozo: \(w)")
+        XCTAssertEqual(w["cortes"]?.split(separator: ",").count, 7, "No corrieron los siete trozos: \(w)")
+        XCTAssertTrue((0...100).contains(Int(w["peorCorteMs"] ?? "") ?? -1), "Un trozo pasó de 100 ms: \(w)")
+        XCTAssertNotEqual(w["antes"], "-", "Falta lo de antes: \(w)")
+        XCTAssertEqual(w["antes"], w["despues"], "La construcción adelantada cambió algo del libro o de fuera: \(w)")
+    }
+
+    /// Todas las piezas montadas a la vez y quietas (`-MiBancoDemoWarmHold`): no se ven, no se tocan, no duplican ningún
+    /// identificador y, con el ojo cerrado, no dibujan ninguna cifra.
+    func testConstruccionAdelantadaNoSeVeNiSeToca() throws {
+        launch(["-MiBancoDemoWarmHold", "-MiBancoDemoPrivate", "-MiBancoDemoDrawnText"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(60) { self.warm()["sujeto"] == "1" }, "Las piezas no se montaron: \(warm())")
+        printWarm("sujeto")
+        // En Inicio no hay banco abierto, ni Gasto, ni Presupuestos: cualquiera de estos sería de lo montado.
+        for id in ["bank-header-balance", "bank-over-home-back", "bank-mini-title", "gasto.total", "gasto.grafico",
+                   "gasto.presupuestos", "presupuestos.mes", "categoria.total"] {
+            XCTAssertEqual(app.descendants(matching: .any).matching(identifier: id).count, 0,
+                           "«\(id)» se ve desde Inicio con las piezas montadas")
+        }
+        XCTAssertEqual(app.navigationBars["Gasto"].count, 0, "La barra de Gasto se ve desde Inicio")
+        let audit = app.descendants(matching: .any).matching(identifier: "drawn-text-audit").firstMatch
+        XCTAssertTrue(audit.exists, "Falta la sonda de lo dibujado")
+        XCTAssertEqual(pairs(audit.label)["conCifras"], "0", "Con el ojo cerrado se dibujó una cifra: \(audit.label)")
+        // Lo de encima se sigue tocando y, en Gasto, cada identificador está una sola vez.
+        let tab = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10) && tab.isHittable, "La pestaña Gasto no se puede tocar")
+        tab.tap()
+        let total = element("gasto.total")
+        XCTAssertTrue(waitUntil(10) { total.exists && total.isHittable }, "Gasto no se abrió o no se puede tocar")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "gasto.total").count, 1,
+                       "«gasto.total» está dos veces")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "gasto.grafico").count, 1,
+                       "«gasto.grafico» está dos veces")
+        if audit.exists {
+            XCTAssertEqual(pairs(audit.label)["conCifras"], "0", "Con el ojo cerrado se dibujó una cifra: \(audit.label)")
+        }
+    }
+
+    /// No se movió (a): deslizar Inicio con todos los trozos pendientes; corren después, en reposo, sin tirones.
+    func testDeslizarInicioMientrasSeCalientaSinTirones() throws {
+        launch(["-MiBancoDemoWarmSplit", "-", "1"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let p = measure("inicio, deslizar calentando") { app.swipeUp() }
+        printWarm("tras deslizar")
+        XCTAssertEqual(p["calentar"], "7", "Al deslizar no estaban los siete trozos pendientes: \(p)")
+        assertSmooth("inicio, deslizar calentando", p)
+    }
+
+    /// No se movió (b): tocar una tarjeta del abanico con trozos pendientes (los de Gasto y el presupuesto): el vuelo
+    /// empieza con ellos pendientes y la pantalla del banco se abre sin tirones.
+    func testTarjetaDelAbanicoMientrasSeCalientaSinTirones() throws {
+        launch(["-MiBancoDemoCardMoment", "fan", "-MiBancoDemoWarmSplit", "banco", "2"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        XCTAssertTrue(waitUntil(30) { (self.warm()["cortes"] ?? "").contains("banco:") }, "No se calentó el banco: \(warm())")
+        todo.tap()
+        XCTAssertTrue(app.staticTexts["Tus tarjetas"].waitForExistence(timeout: 20), "No se abrió el abanico")
+        let card = app.buttons["wallet-card-rev"]
+        XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+        let open = measure("banco calentando") {
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        }
+        let header = element("bank-header-balance")
+        XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "No se abrió la pantalla del banco")
+        printWarm("tras el banco")
+        XCTAssertEqual(open["calentar"], "4", "Al tocar la tarjeta no estaban pendientes los cuatro de Gasto: \(open)")
+        assertSmooth("banco calentando", open)
+    }
+
+    /// No se movió (c): cambiar a Gasto con el último trozo pendiente (el del presupuesto) sin tirones.
+    func testGastoMientrasSeCalientaSinTirones() throws {
+        launch(["-MiBancoDemoWarmSplit", "gasto", "1"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(30) { (self.warm()["cortes"] ?? "").contains("gasto:") }, "No se calentó Gasto: \(warm())")
+        let tab = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        let open = measure("gasto calentando") { tab.tap() }
+        XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "La pestaña Gasto no se abrió")
+        printWarm("tras Gasto")
+        XCTAssertEqual(open["calentar"], "1", "Al cambiar a Gasto no estaba pendiente el trozo del presupuesto: \(open)")
+        assertSmooth("gasto calentando", open)
+    }
+
+    /// Referencia (punto 5, sin tope): lo que tarda en el hilo principal el almacén de verdad (`FileStore` en un fichero
+    /// temporal con el libro grande) por cada cambio del dueño: leer, decodificar, codificar y escribir.
+    func testAlmacenDeVerdadPorCambioComoReferencia() throws {
+        launch(["-MiBancoDemoStoreTiming"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let row = app.buttons.matching(identifier: "movementRow").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let chip = app.buttons["category-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "La hoja no tiene la fila de categoría")
+        let raw = chip.label.contains("Comer fuera") ? "supermercado" : "comerFuera"
+        chip.tap()
+        let tile = app.buttons["category-tile-\(raw)"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "No se desplegó la rejilla")
+        let chosen = measure("almacén, categoría elegida") { tile.tap() }
+        print("TIRONES2 almacén de verdad por cambio: almacenMs=\(chosen["almacenMs"] ?? "-")")
+        XCTAssertNotEqual(chosen["almacenMs"] ?? "-", "-", "No se midió el almacén")
     }
 }

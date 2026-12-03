@@ -43,10 +43,39 @@ struct ImportPreview: Equatable, Hashable, Sendable, Identifiable {
 
 @MainActor @Observable
 final class LedgerModel {
-    private(set) var state = LedgerState()
+    /// Tirones 2, ronda 2 (punto 4): `state` y `snapshot` se observan como siempre, y al cambiar dejan al día lo único
+    /// que lee Inicio (`homeSnapshot`, `homeLinks`, `movementCount`), que solo se publica si de verdad cambia. Así un
+    /// cambio que Inicio no enseña (un presupuesto, un aviso) no vuelve a evaluar Inicio, oculto en otra pestaña.
+    @ObservationIgnored private var stateValue = LedgerState()
+    @ObservationIgnored private var snapshotValue = LedgerSnapshot()
+    private(set) var state: LedgerState {
+        get {
+            access(keyPath: \.state)
+            return stateValue
+        }
+        set {
+            withMutation(keyPath: \.state) { stateValue = newValue }
+            refreshHomeInputs()
+        }
+    }
     private(set) var arrival: Arrival?
     /// Se reconstruye solo cuando `state` cambia (ver `publish`).
-    private(set) var snapshot = LedgerSnapshot()
+    private(set) var snapshot: LedgerSnapshot {
+        get {
+            access(keyPath: \.snapshot)
+            return snapshotValue
+        }
+        set {
+            withMutation(keyPath: \.snapshot) { snapshotValue = newValue }
+            refreshHomeInputs()
+        }
+    }
+    /// Lo que lee Inicio de la instantánea: la última que cambió algo de lo que Inicio enseña (ver
+    /// `LedgerSnapshot.sameForHome`). Lo demás de la instantánea puede ir por detrás: Inicio no lo lee.
+    private(set) var homeSnapshot = LedgerSnapshot()
+    /// Las conexiones de los bancos (las tarjetas de Inicio) y cuántos movimientos hay (la llegada de Inicio).
+    private(set) var homeLinks: [BankID: BankLinkInfo] = [:]
+    private(set) var movementCount = 0
     /// Traspasos preparados con «Mover dinero» pendientes o recién confirmados (nunca llevan IBAN).
     private(set) var pendingMoves: [PendingMove] = []
     private(set) var pendingMoveStates: [UUID: MoveState] = [:]
@@ -201,6 +230,40 @@ final class LedgerModel {
         let until = ContinuousClock.now + .milliseconds(Int(seconds * 1_000))
         quietUntil = max(quietUntil ?? until, until)
     }
+
+    /// Tirones 2, ronda 2: la entrada por capas de Inicio ya terminó (la construcción adelantada espera a eso). Se lee en
+    /// una acción (no en un `body`).
+    var homeEntranceOver: Bool {
+        guard let quietUntil else { return true }
+        return ContinuousClock.now >= quietUntil
+    }
+
+    /// Deja al día lo que lee Inicio, solo si cambia (ver `homeSnapshot`).
+    private func refreshHomeInputs() {
+        if !snapshotValue.sameForHome(as: homeSnapshot) { homeSnapshot = snapshotValue }
+        if stateValue.links != homeLinks { homeLinks = stateValue.links }
+        if stateValue.movements.count != movementCount { movementCount = stateValue.movements.count }
+    }
+
+    #if DEBUG
+    /// Tirones 2, ronda 2 (`-MiBancoDemoStoreTiming`): lo que costaría este cambio en el iPhone con el almacén de verdad:
+    /// un `FileStore` en una carpeta temporal con el libro de antes del cambio (escrito sin medir) y `store.update` con el
+    /// mismo cambio, en el hilo principal y medido (leer, decodificar, cambiar, codificar y escribir `ledger.json`).
+    private func timeRealStore(before: LedgerState, _ body: (inout Ledger) -> Void) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("medida-almacen", isDirectory: true)
+        let timed = FileStore(directory: directory)
+        guard (try? timed.save(before)) != nil else { return }
+        let start = CACurrentMediaTime()
+        _ = try? timed.update { ledger in body(&ledger) }
+        PerfProbe.shared.noteStore(ms: (CACurrentMediaTime() - start) * 1_000)
+    }
+
+    /// Tirones 2, ronda 2: lo que la construcción adelantada no puede tocar (la generación del libro, los avisos sin
+    /// leer y los movimientos). Lo compara la prueba antes y después.
+    var warmInertness: String {
+        "generacion=\(gate.generation)/sinLeer=\(stateValue.unread.count)/movimientos=\(stateValue.movements.count)"
+    }
+    #endif
 
     /// Relee el libro y rehace la instantánea FUERA del hilo principal, y publica las dos cosas a la vez (Tirones: con
     /// meses de historial, rehacerla en el hilo principal en plena entrada de Inicio congelaba fotogramas). Cuándo se lee
@@ -491,8 +554,9 @@ final class LedgerModel {
         if removedExpired {
             PendingMoves.save(kept)
         }
-        pendingMoves = kept
-        pendingMoveStates = states
+        // Solo si cambian: cada escritura vuelve a evaluar a quien los lee (Inicio), aunque sea lo mismo.
+        if kept != pendingMoves { pendingMoves = kept }
+        if states != pendingMoveStates { pendingMoveStates = states }
 
         for movementID in ownTransfersToMark {
             try? setOwnTransfer(true, for: movementID)
@@ -897,9 +961,11 @@ final class LedgerModel {
     private func mutate(_ body: (inout Ledger) -> Void) throws {
         #if DEBUG
         if DemoMode.isActive {
+            let before = state
             var ledger = Ledger(state: state)
             body(&ledger)
             publishEdit(ledger.state)
+            if DemoMode.timesStore { timeRealStore(before: before, body) }
             return
         }
         #endif

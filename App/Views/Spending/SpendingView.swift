@@ -24,6 +24,8 @@ struct SpendingView: View {
     @Environment(\.singleSheetOpen) private var singleSheetOpen
     /// El cambio de pestaña que anuncia `RootView`: juega la entrada de Gasto.
     @Environment(\.tabEntrance) private var tabEntrance
+    /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin las rutas de la demo.
+    @Environment(\.warmMount) private var warmMount
 
     var body: some View {
         let snapshot = model.snapshot
@@ -165,7 +167,7 @@ struct SpendingView: View {
         .environment(\.entrance, entrance)
         #if DEBUG
         .onAppear {
-            guard DemoMode.isActive else { return }
+            guard DemoMode.isActive, !warmMount else { return }
             if let category = DemoMode.openCategory, let current = model.snapshot.spendingMonths.last {
                 path = [.category(category, current)]
             } else if DemoMode.opensUpcoming {

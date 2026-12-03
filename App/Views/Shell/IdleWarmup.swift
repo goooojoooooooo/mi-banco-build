@@ -1,0 +1,493 @@
+import MiBancoCore
+import QuartzCore
+import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+// Tirones 2, ronda 2: construir antes, en reposo.
+//
+// La primera vez que se abre la pantalla de un banco, la pestaña Gasto o se guarda un presupuesto, SwiftUI y UIKit
+// construyen por primera vez en el proceso esos tipos de vista (conformidades, enlace perezoso, el primer estado de
+// render): 200–400 ms del hilo principal en el toque. Ese coste se paga antes, en trozos, cuando la app está quieta.
+//
+// - Cada trozo monta UNA pieza en su propio fotograma y la quita en el siguiente: nada se queda montado.
+// - Solo con la carcasa quieta (sin bloqueo ni su fundido, sin arranque, sin tapa), la entrada de Inicio terminada, sin
+//   dedos en la pantalla, sin lista moviéndose y sin transición propia en curso (vuelo de tarjeta, hoja, entrada de
+//   pestaña). Un toque aplaza los trozos que faltan; siguen cuando vuelve la calma (`IdleWarmPolicy`, Core).
+// - Lo montado es INERTE e invisible: va DEBAJO de las pestañas y tapado por un fondo opaco, no recibe toques, no existe
+//   para la accesibilidad (ni para VoiceOver ni para las pruebas: ningún identificador duplicado) y no tiene efectos:
+//   sin vuelo de tarjeta, sin marcos que apuntar, sin hoja que abrir, sin barras que avisen, sin logos que pedir
+//   (`\.warmMount`). El ojo y los textos son los de siempre: con el ojo cerrado, máscaras.
+
+extension EnvironmentValues {
+    /// La pieza está montada por la construcción adelantada: sin efectos (ni logos que pedir, ni demo, ni conector).
+    @Entry var warmMount = false
+    /// La carcasa está quieta: sin bloqueo, sin su fundido, sin arranque ni marca que vuela, sin tapa, escena activa.
+    @Entry var shellSettled = false
+}
+
+@MainActor @Observable final class IdleWarmup {
+    static let shared = IdleWarmup()
+
+    /// Las piezas, en orden: primero el banco (el vuelo de la tarjeta es la primera queja), luego Gasto y lo que aparece
+    /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
+    enum Piece: String, CaseIterable, Hashable, Sendable {
+        case navegacion, bancoPiezas, banco, grafico, gastoPiezas, gasto, presupuesto
+    }
+
+    /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
+    private(set) var mounted: [Piece] = []
+
+    @ObservationIgnored private var sequence = IdleWarmSequence(Piece.allCases)
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var watcher: IdleWarmTouchWatcher?
+    @ObservationIgnored private var armed = false
+    @ObservationIgnored private var scrollCheckSkip = 0
+
+    // Lo que cuenta el anfitrión (`IdleWarmupHost`), leído en cada fotograma.
+    @ObservationIgnored var shellSettled = false
+    @ObservationIgnored var sheetOpen = false
+    @ObservationIgnored var transitionUntil: CFTimeInterval = 0
+    @ObservationIgnored var homeEntranceOver: @MainActor () -> Bool = { false }
+    @ObservationIgnored var cardFlying: @MainActor () -> Bool = { false }
+
+    /// Trozos que faltan (también el montado ahora).
+    var pendingCount: Int { sequence.pending.count + (sequence.mounted == nil ? 0 : 1) }
+
+    /// Una transición propia empieza: hasta `seconds` después no corre ningún trozo.
+    func transition(_ seconds: Double) {
+        transitionUntil = max(transitionUntil, CACurrentMediaTime() + seconds)
+    }
+
+    /// Inicio ya se montó: empieza a mirar en cada fotograma si puede correr un trozo. Una sola vez por proceso.
+    func arm() {
+        installWatcher()
+        guard !armed, !sequence.isFinished else { return }
+        armed = true
+        #if DEBUG
+        debugBefore = debugInertnessNow()
+        #endif
+        let target = WarmFrameTarget { [weak self] link in self?.frame(link) }
+        let link = CADisplayLink(target: target, selector: #selector(WarmFrameTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    /// El vigía de toques en la ventana de la app (una vez).
+    func installWatcher() {
+        guard watcher == nil, let window = Self.appWindow() else { return }
+        let watcher = IdleWarmTouchWatcher(target: nil, action: nil)
+        watcher.cancelsTouchesInView = false
+        watcher.delaysTouchesBegan = false
+        watcher.delaysTouchesEnded = false
+        watcher.delegate = watcher
+        window.addGestureRecognizer(watcher)
+        self.watcher = watcher
+    }
+
+    private func frame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        #if DEBUG
+        recordFrame(now)
+        if DemoMode.holdsWarmup, sequence.mounted == nil, canRun(now) {
+            // Solo para la prueba: todas las piezas montadas a la vez y quietas, para mirar que no se ven ni se tocan.
+            mounted = Piece.allCases
+            held = true
+            stop()
+            publishDebug()
+            return
+        }
+        #endif
+        let can = sequence.mounted == nil && canRun(now)
+        switch sequence.frame(canRun: can) {
+        case .mount(let piece):
+            mounted = [piece]
+            #if DEBUG
+            sliceStarted(piece, at: now)
+            #endif
+        case .unmount:
+            mounted = []
+            #if DEBUG
+            sliceMounted(at: now)
+            #endif
+        case .wait:
+            break
+        case .finished:
+            stop()
+            #if DEBUG
+            debugAfter = debugInertnessNow()
+            publishDebug()
+            #endif
+        }
+    }
+
+    private func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    /// Lo de `IdleWarmPolicy`, con lo de ahora. Lo caro (recorrer las listas de la ventana) solo si todo lo demás deja.
+    private func canRun(_ now: CFTimeInterval) -> Bool {
+        var inputs = IdleWarmInputs(
+            shellSettled: shellSettled,
+            homeEntranceOver: homeEntranceOver(),
+            fingersDown: watcher?.fingers ?? 0,
+            sinceLastTouch: watcher?.lastLift.map { CACurrentMediaTime() - $0 },
+            cardFlying: cardFlying(),
+            sheetOpen: sheetOpen,
+            transitionLeft: max(0, transitionUntil - CACurrentMediaTime()))
+        guard IdleWarmPolicy.canRun(inputs) else { return false }
+        #if DEBUG
+        if splitHolds { return false }
+        #endif
+        if scrollCheckSkip > 0 {
+            scrollCheckSkip -= 1
+            return false
+        }
+        inputs.scrolling = Self.appWindow().map(Self.scrolling(in:)) ?? false
+        if inputs.scrolling { scrollCheckSkip = 6 }
+        return IdleWarmPolicy.canRun(inputs)
+    }
+
+    private static func appWindow() -> UIWindow? {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return windows.first(where: \.isKeyWindow) ?? windows.first
+    }
+
+    /// Alguna lista de la ventana se arrastra o sigue por inercia.
+    private static func scrolling(in view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.isTracking || scroll.isDragging || scroll.isDecelerating {
+            return true
+        }
+        for sub in view.subviews where !sub.isHidden && sub.alpha > 0 {
+            if scrolling(in: sub) { return true }
+        }
+        return false
+    }
+
+    // MARK: Solo DEBUG: lo que mide la prueba (`perf-warm`)
+
+    #if DEBUG
+    /// «hecho=…;sujeto=…;pendientes=…;cortes=pieza:montarMs/quitarMs,…;peorCorteMs=…;antes=…;despues=…».
+    private(set) var debugSummary = "hecho=0"
+    @ObservationIgnored private var held = false
+    @ObservationIgnored private var sliceAt: CFTimeInterval?
+    @ObservationIgnored private var unmountAt: CFTimeInterval?
+    @ObservationIgnored private var slicePiece: Piece?
+    @ObservationIgnored private var slices: [(piece: Piece, mountMs: Double, unmountMs: Double?)] = []
+    @ObservationIgnored private var debugBefore = "-"
+    @ObservationIgnored private var debugAfter = "-"
+    /// Lo que la prueba compara antes y después (lo pone `IdleWarmupHost` con el modelo).
+    @ObservationIgnored var modelInertness: @MainActor () -> String = { "-" }
+    /// Efectos que no pueden pasar por montar una pieza: refrescos de bancos, conexiones, reinicios del conector y
+    /// peticiones de red (logos). Los cuentan sus sitios, siempre (la prueba mira que no cambien).
+    nonisolated(unsafe) static var sideEffects = (refreshes: 0, connects: 0, resets: 0, network: 0)
+
+    /// `-MiBancoDemoWarmSplit`: pasada la pieza dicha, se espera al toque número n (la prueba toca con trozos pendientes).
+    private var splitHolds: Bool {
+        guard let split = DemoMode.warmSplit, (watcher?.touches ?? 0) < split.touch else { return false }
+        return split.after.map { sequence.done.contains($0) } ?? true
+    }
+
+    private func sliceStarted(_ piece: Piece, at now: CFTimeInterval) {
+        slicePiece = piece
+        sliceAt = now
+        PerfProbe.shared.noteWarmSlice()
+    }
+
+    private func sliceMounted(at now: CFTimeInterval) {
+        guard let piece = slicePiece, let start = sliceAt else { return }
+        slices.append((piece, (now - start) * 1_000, nil))
+        sliceAt = nil
+        unmountAt = now
+    }
+
+    private func recordFrame(_ now: CFTimeInterval) {
+        // El fotograma siguiente a quitar una pieza: lo que costó quitarla.
+        guard let start = unmountAt, sliceAt == nil, sequence.mounted == nil else { return }
+        if !slices.isEmpty, slices[slices.count - 1].unmountMs == nil {
+            slices[slices.count - 1].unmountMs = (now - start) * 1_000
+        }
+        unmountAt = nil
+        // La prueba lee los trozos ya hechos mientras quedan otros pendientes (`-MiBancoDemoWarmSplit`).
+        if DemoMode.measuresJourneys { publishDebug() }
+    }
+
+    private func publishDebug() {
+        func r(_ v: Double) -> String { String(Int(v.rounded())) }
+        let list = slices.map { "\($0.piece.rawValue):\(r($0.mountMs))/\($0.unmountMs.map(r) ?? "-")" }
+        let worst = slices.map { max($0.mountMs, $0.unmountMs ?? 0) }.max() ?? 0
+        debugSummary = [
+            "hecho=\(sequence.isFinished ? 1 : 0)", "sujeto=\(held ? 1 : 0)", "pendientes=\(pendingCount)",
+            "cortes=\(list.isEmpty ? "-" : list.joined(separator: ","))", "peorCorteMs=\(r(worst))",
+            "antes=\(debugBefore)", "despues=\(debugAfter)",
+        ].joined(separator: ";")
+    }
+
+    private func debugInertnessNow() -> String {
+        let e = Self.sideEffects
+        return modelInertness() + "/refrescos=\(e.refreshes)/conexiones=\(e.connects)/reinicios=\(e.resets)/red=\(e.network)"
+    }
+    #endif
+}
+
+#if DEBUG
+extension DemoMode {
+    /// `-MiBancoDemoWarmSplit <pieza|-> <n>` (Tirones 2, ronda 2): la construcción adelantada corre hasta esa pieza
+    /// incluida («-»: ninguna) y espera a que empiece el toque número n: así la prueba toca con trozos aún pendientes
+    /// (los de esa pieza en adelante) y los ve correr después, en reposo.
+    static var warmSplit: (after: IdleWarmup.Piece?, touch: Int)? {
+        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoWarmSplit"), i + 2 < arguments.count,
+              let touch = Int(arguments[i + 2]) else { return nil }
+        return (IdleWarmup.Piece(rawValue: arguments[i + 1]), touch)
+    }
+
+    /// `-MiBancoDemoWarmHold`: todas las piezas montadas a la vez y quietas (para comprobar que no se ven, no se tocan y
+    /// no duplican ningún identificador).
+    static var holdsWarmup: Bool { isActive && arguments.contains("-MiBancoDemoWarmHold") }
+}
+
+/// El elemento invisible con lo que midió la construcción adelantada (`perf-warm`).
+struct PerfWarmElement: View {
+    var body: some View {
+        if DemoMode.measuresJourneys {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("perf-warm")
+                .accessibilityValue(IdleWarmup.shared.debugSummary)
+                .allowsHitTesting(false)
+        }
+    }
+}
+#endif
+
+/// Ve los dedos en la ventana y nada más: nunca reconoce nada, nunca retrasa ni cancela toques y deja reconocer a la vez
+/// a todos los demás. Cuenta los dedos puestos y cuándo se levantó el último.
+final class IdleWarmTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private(set) var fingers = 0
+    private(set) var lastLift: CFTimeInterval?
+    /// Toques (secuencias) empezados desde que se puso.
+    private(set) var touches = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if fingers == 0 { self.touches += 1 }
+        fingers += touches.count
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches.count) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches.count) }
+
+    private func lift(_ count: Int) {
+        fingers = max(0, fingers - count)
+        lastLift = CACurrentMediaTime()
+        if fingers == 0 { state = .failed }
+    }
+
+    /// Si otro reconocedor lo deja fuera a mitad de un toque, deja de ver los dedos: cuenta como levantado (si el dedo
+    /// sigue arrastrando una lista, lo ve `IdleWarmup` en la propia lista).
+    override func reset() {
+        super.reset()
+        if fingers > 0 {
+            fingers = 0
+            lastLift = CACurrentMediaTime()
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+/// El destino del `CADisplayLink` (lo retiene el propio enlace hasta `invalidate`).
+private final class WarmFrameTarget: NSObject {
+    let onFrame: @MainActor (CADisplayLink) -> Void
+    init(_ onFrame: @escaping @MainActor (CADisplayLink) -> Void) { self.onFrame = onFrame }
+    @MainActor @objc func tick(_ link: CADisplayLink) { onFrame(link) }
+}
+
+/// Va DEBAJO de las pestañas: monta lo que diga `IdleWarmup`, tapado por un fondo opaco, sin toques ni accesibilidad,
+/// y le cuenta en cada cambio lo que sabe de la carcasa, la hoja, el vuelo y las entradas.
+struct IdleWarmupHost: View {
+    let model: LedgerModel
+    let portfolio: PortfolioModel
+    let accountBook: AccountBookModel
+
+    @Environment(\.shellSettled) private var shellSettled
+    @Environment(\.shellReveal) private var reveal
+    @Environment(\.singleSheetOpen) private var sheetOpen
+    @Environment(\.tabEntrance) private var tabEntrance
+    @Environment(\.cardFlight) private var flight
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        let warm = IdleWarmup.shared
+        ZStack {
+            if !warm.mounted.isEmpty {
+                ZStack {
+                    ForEach(warm.mounted, id: \.self) { piece in
+                        IdleWarmPiece(piece: piece, model: model, portfolio: portfolio, accountBook: accountBook)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    // Tapado: aunque algo de encima dejara ver lo de debajo, aquí solo hay el fondo de la app.
+                    Theme.canvas.ignoresSafeArea()
+                }
+                .environment(\.warmMount, true)
+                .environment(\.cardFlight, nil)
+                .environment(\.detailAmountFrames, nil)
+                .environment(\.presentationGate, nil)
+                .environment(\.launchAnchor, nil)
+                .environment(\.tabEntrance, TabEntrance())
+                .environment(\.fillBarsOnScreen, false)
+                .allowsHitTesting(false)
+                // Ni VoiceOver ni las pruebas ven nada de dentro (un solo elemento vacío y oculto).
+                .accessibilityElement(children: .ignore)
+                .accessibilityHidden(true)
+            }
+            #if DEBUG
+            PerfWarmElement()
+            #endif
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            warm.homeEntranceOver = { [model] in model.homeEntranceOver }
+            let flight = self.flight
+            warm.cardFlying = { flight.map { $0.request != nil && !$0.landed } ?? false }
+            #if DEBUG
+            warm.modelInertness = { [model] in model.warmInertness }
+            #endif
+            warm.installWatcher()
+        }
+        .onChange(of: shellSettled, initial: true) { _, settled in
+            warm.shellSettled = settled
+            armIfReady()
+        }
+        .onChange(of: reveal.token, initial: true) { _, _ in
+            // Inicio empieza a montarse (o a fundirse, sin entrada por capas): eso también es una transición.
+            warm.transition(motion.fadeDuration)
+            armIfReady()
+        }
+        .onChange(of: sheetOpen, initial: true) { _, open in
+            warm.sheetOpen = open
+            warm.transition(motion.seconds(MotionEntranceWindow.seconds))
+        }
+        .onChange(of: tabEntrance.token) { _, _ in
+            warm.transition(motion.seconds(MotionEntranceWindow.seconds))
+        }
+        .onChange(of: flight?.landed ?? false) { _, landed in
+            // La cabecera del banco entra cuando la tarjeta aterriza.
+            if landed { warm.transition(motion.seconds(MotionEntranceWindow.seconds)) }
+        }
+    }
+
+    private func armIfReady() {
+        guard shellSettled, reveal.token > 0, !reveal.locked, !model.needsOnboarding else { return }
+        IdleWarmup.shared.arm()
+    }
+}
+
+/// Una pieza de la construcción adelantada, con los datos de la instantánea de ahora y los mismos tipos que la pantalla
+/// de verdad (la pantalla del banco va como en `RootView.bankOverHomeLayer`; Gasto, como su pestaña).
+private struct IdleWarmPiece: View {
+    let piece: IdleWarmup.Piece
+    let model: LedgerModel
+    let portfolio: PortfolioModel
+    let accountBook: AccountBookModel
+    @FocusState private var focus: BudgetScope?
+
+    var body: some View {
+        switch piece {
+        case .navegacion:
+            NavigationStack {
+                Color.clear
+                    .navigationTitle(" ")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Label("Inicio", systemImage: "chevron.left") }
+                        }
+                    }
+            }
+        case .bancoPiezas:
+            bankPieces
+        case .banco:
+            NavigationStack {
+                BankLinkView(model: model, portfolio: portfolio, bank: bank)
+                    .navigationBarBackButtonHidden()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Label("Inicio", systemImage: "chevron.left") }
+                                .accessibilityIdentifier("bank-over-home-back")
+                        }
+                    }
+            }
+            .background(Theme.canvas.ignoresSafeArea())
+        case .grafico:
+            if let page {
+                MonthChart(series: page.series, title: page.title, previousTitle: page.previousTitle)
+                    .padding(.horizontal, Theme.Space.gutter)
+            }
+        case .gastoPiezas:
+            spendingPieces
+        case .gasto:
+            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+        case .presupuesto:
+            VStack(spacing: 12) {
+                AmountField(id: BudgetScope.month, text: .constant("100,00"), focused: $focus, placeholder: "Sin límite",
+                            label: "Presupuesto del mes", identifier: "presupuestos.mes", saved: true, stacked: false,
+                            onSubmit: {})
+                BudgetBar(status: budget, name: "Presupuesto del mes", index: 0, textTrailingInset: 10)
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    /// El banco que se monta: el primero con saldo (los tipos son los mismos para todos).
+    private var bank: BankID {
+        BankID.allCases.first { model.snapshot.balances[$0] != nil } ?? BankID.allCases[0]
+    }
+
+    /// La página de Gasto del mes en curso.
+    private var page: SpendingPage? {
+        let snapshot = model.snapshot
+        return snapshot.spendingMonths.last.flatMap { snapshot.spendingPages[$0] }
+    }
+
+    /// Un presupuesto de la instantánea (o, sin ninguno, el del mes con lo sugerido y lo gastado).
+    private var budget: BudgetStatus {
+        let snapshot = model.snapshot
+        if let first = snapshot.budgets.first { return first }
+        return BudgetStatus(scope: .month, limitCents: snapshot.budgetSuggestions["month"] ?? 100_000,
+                            spentCents: page?.month.totalCents ?? 0)
+    }
+
+    private var bankPieces: some View {
+        let entries = Array((model.snapshot.entries[AccountCard(bank: bank)] ?? []).prefix(10))
+        let balance = model.snapshot.balances[bank]
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                BankLogo(bank: bank, size: 28)
+                Text(bank.displayName).titan(.cardTitle)
+            }
+            if let balance {
+                RollingAmount(cents: balance.cents, style: .hero(euros: 46, cents: 24, centsColor: Theme.label2))
+            }
+            ForEach(entries) { entry in
+                BankMovementEntry(entry: entry, logoDomain: nil, onOpen: { _ in })
+            }
+        }
+    }
+
+    @ViewBuilder private var spendingPieces: some View {
+        if let page {
+            VStack(alignment: .leading, spacing: 0) {
+                MonthSelector(title: page.title, canGoBack: true, canGoForward: false) { _ in }
+                SpendingTotal(cents: page.month.totalCents, monthName: page.title)
+                SpendingSentences(comparison: page.comparison, forecast: page.forecast)
+                BudgetBar(status: budget, name: "Presupuesto del mes")
+                ForEach(Array(page.rows.prefix(8).enumerated()), id: \.element.id) { i, row in
+                    CategoryRow(row: row, index: i, markName: page.markName)
+                }
+                SpendingLinkRows(links: model.snapshot.spendingLinks)
+            }
+        }
+    }
+}

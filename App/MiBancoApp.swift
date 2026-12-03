@@ -186,6 +186,8 @@ private struct AppShellView: View {
                     .equatable()
                     // VoiceOver no lee Inicio con el bloqueo delante, ni bajo el negro del arranque, ni bajo la tapa.
                     .accessibilityHidden(shell.hidesHomeFromVoiceOver || layers.contains(.cover))
+                    // Tirones 2, ronda 2: la carcasa quieta (lo lee solo la construcción adelantada, `IdleWarmup`).
+                    .environment(\.shellSettled, shell.homeTakesTouches && layers == [.home] && coverScene == .active)
                 // Tirones ronda 1: los toques a Inicio (ni con el bloqueo delante ni mientras se funde: un toque tardío
                 // sobre «Desbloquear» caería en la barra de pestañas de debajo) los corta una capa transparente ENCIMA de
                 // Inicio, no un `allowsHitTesting` en su raíz: cambiarlo al acabar el fundido volvía a recorrer todo

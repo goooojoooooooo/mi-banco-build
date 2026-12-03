@@ -166,7 +166,7 @@ struct HomeView: View {
                 SearchResults(index: snapshot.searchIndex, logoDomains: snapshot.logoDomains,
                               ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom, onOpen: open)
             } else if snapshot.total != nil || portfolio.hasPositions {
-                CardCarousel(snapshot: snapshot, links: model.state.links, cards: cards,
+                CardCarousel(snapshot: snapshot, links: model.homeLinks, cards: cards,
                              portfolioSummary: portfolio.summary,
                              portfolioLastImport: portfolio.portfolio.lastImport,
                              selection: $selection, flipped: $flipped, motion: motion,
@@ -326,7 +326,7 @@ struct HomeView: View {
             }
             // El modelo publica el movimiento un instante después de anunciar la llegada: entonces la cifra rueda, la
             // tarjeta enseña su ✓ y la fila cae.
-            .onChange(of: model.state.movements.count) { _, _ in landArrival() }
+            .onChange(of: model.movementCount) { _, _ in landArrival() }
             .onChange(of: revealToken) { _, _ in assemble() }
     }
 
@@ -366,7 +366,11 @@ struct HomeView: View {
     }
 
     var body: some View {
-        let snapshot = model.snapshot
+        // Tirones 2, ronda 2: solo lo que enseña Inicio (un presupuesto o un aviso no lo vuelven a evaluar).
+        let snapshot = model.homeSnapshot
+        #if DEBUG
+        let _ = PerfProbe.shared.noteHomeBody()
+        #endif
         let reacting = withFrontReactions(withArrivalReactions(withSelectionReactions(withFeedback(layered(snapshot)))))
         withTilt(reacting)
             .task(id: snapshot.logoDomains.count) {

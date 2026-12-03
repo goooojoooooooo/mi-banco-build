@@ -178,7 +178,8 @@ final class TironesMismoAspectoTests: XCTestCase {
             return nil
         }
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
-        guard element("bank-header-balance").waitForExistence(timeout: 20) else {
+        // La pantalla del banco (con la hoja muy subida, la cabecera ya no existe para la accesibilidad).
+        guard element("bank-screen-scroll").waitForExistence(timeout: 20) else {
             XCTFail("No se abrió el banco")
             return nil
         }
@@ -211,20 +212,26 @@ final class TironesMismoAspectoTests: XCTestCase {
         add(attachment)
     }
 
-    /// Ajuste: la sombra pintada con varias σ contra la de antes, con la hoja en tres puntos (solo cifras).
+    /// La hoja parada en tres puntos del recorrido, con el sistema en oscuro y en claro: la de ahora (sombra pintada,
+    /// cabecera tapada por un trozo del fondo) frente a la de antes. Cambia como mucho el 0,1 % de los píxeles (más de 24
+    /// de 255 en algún canal); se escribe también la mayor diferencia.
     func testHojaPintadaComoLaDeAntes() throws {
-        XCUIDevice.shared.appearance = .dark
-        for at in [0.0, 0.5, 0.9] {
-            guard let before = sheetShot(reference: true, at: at, sigma: nil) else { continue }
-            attach(before, "Hoja · \(at) · antes")
-            for sigma in [7.0, 10.0, 14.0, 20.0] {
-                guard let after = sheetShot(reference: false, at: at, sigma: sigma) else { continue }
-                attach(after, "Hoja · \(at) · σ \(sigma)")
-                if let diff = changedPixels(before, after) {
-                    let share = Double(diff.changed) / Double(max(diff.total, 1)) * 100
-                    print("TIRONES2 hoja en \(at) σ=\(sigma): píxeles que cambian \(diff.changed) de \(diff.total) "
-                          + "(\(String(format: "%.3f", share)) %), peor \(diff.worst)")
+        for appearance in [XCUIDevice.Appearance.dark, .light] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "oscuro" : "claro"
+            for at in [0.0, 0.5, 0.9] {
+                guard let before = sheetShot(reference: true, at: at, sigma: nil),
+                      let after = sheetShot(reference: false, at: at, sigma: nil) else { continue }
+                attach(before, "Hoja · \(at) · \(mode) · antes")
+                attach(after, "Hoja · \(at) · \(mode) · ahora")
+                guard let diff = changedPixels(before, after) else {
+                    XCTFail("Hoja en \(at), \(mode): las capturas no tienen el mismo tamaño")
+                    continue
                 }
+                let share = Double(diff.changed) / Double(max(diff.total, 1)) * 100
+                print("TIRONES2 hoja en \(at) · \(mode): píxeles que cambian \(diff.changed) de \(diff.total) "
+                      + "(\(String(format: "%.3f", share)) %), peor \(diff.worst)")
+                XCTAssertLessThanOrEqual(share, 0.1, "Hoja en \(at), \(mode): cambia el \(share) % de los píxeles")
             }
         }
     }

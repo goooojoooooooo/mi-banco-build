@@ -371,6 +371,9 @@ struct HomeView: View {
     var body: some View {
         // Tirones 2, ronda 2: solo lo que enseña Inicio (un presupuesto o un aviso no lo vuelven a evaluar).
         let snapshot = model.homeSnapshot
+        // Lo que hacen las filas al tocarlas, con lo de esta evaluación (antes de construir ninguna fila).
+        let _ = rowActions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
+                                  flag: { id, flagged in flag(id, flagged) })
         #if DEBUG
         let _ = PerfProbe.shared.noteHomeBody()
         #endif
@@ -396,8 +399,6 @@ struct HomeView: View {
         // Solo la lista de Inicio lleva filas deslizables (ni el estado vacío ni la búsqueda).
         let rowBinding: Binding<UUID?>? = swipes ? $openRow : nil
         let actions = rowActions
-        actions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
-                       flag: { id, flagged in flag(id, flagged) })
         let onFlag: ((UUID, Bool) -> Void)? = swipes ? { actions.flag($0, $1) } : nil
         return ListEntryView(entry: entry, logoDomain: domain, isFresh: fresh, zoom: zoom,
                              onOpen: { actions.open($0) }, onDeleteUnread: { actions.deleteUnread($0) },

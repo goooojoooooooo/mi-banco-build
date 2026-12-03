@@ -353,7 +353,9 @@ struct BankSheetShadow: View {
             return CGFloat(v)
         }
         #endif
-        return 10
+        // Ajustada contra la sombra de antes (`.shadow(radius: 20)`), con la hoja en 0, 0,5 y 0,9 del recorrido: la que
+        // menos cambia (run 47155026458).
+        return 20
     }
 
     /// Lo que cubre la forma difuminada en `d` puntos más allá de su borde (positivo = fuera): 1 − Φ(d / σ).
@@ -429,14 +431,30 @@ private struct BankHeaderFade: View {
     var body: some View {
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size)
+            let ramp = GraphicsContext.Shading.linearGradient(Gradient(colors: [.black, .clear]), startPoint: .zero,
+                                                               endPoint: CGPoint(x: 0, y: size.height))
+            // El mismo degradado radial que el fondo, con su centro arriba del todo de la pantalla.
+            let backdrop = GraphicsContext.Shading.radialGradient(BankHeaderBackdrop.colors,
+                                                                  center: CGPoint(x: size.width / 2, y: -inset),
+                                                                  startRadius: 0, endRadius: BankHeaderBackdrop.endRadius)
+            #if DEBUG
+            // `-MiBancoDemoSheetFadeSourceIn` (solo para medir la causa del hueco al subir la hoja): el orden de antes.
+            if DemoMode.sheetFadeSourceIn {
+                context.drawLayer { layer in
+                    layer.fill(Path(rect), with: ramp)
+                    layer.blendMode = .sourceIn
+                    layer.fill(Path(rect), with: backdrop)
+                }
+                return
+            }
+            #endif
+            // El fondo y, encima, la rampa que le quita opacidad hacia abajo. Con el mismo modo de mezcla que la sombra de
+            // la hoja (`.destinationIn`): su estado de render ya está hecho al abrir el banco (o calentado), no se prepara
+            // en el primer fotograma en que se sube la hoja (con `.sourceIn`, un hueco de 250 ms ahí; run 47155019827).
             context.drawLayer { layer in
-                layer.fill(Path(rect), with: .linearGradient(Gradient(colors: [.black, .clear]), startPoint: .zero,
-                                                             endPoint: CGPoint(x: 0, y: size.height)))
-                layer.blendMode = .sourceIn
-                // El mismo degradado radial que el fondo, con su centro arriba del todo de la pantalla.
-                layer.fill(Path(rect), with: .radialGradient(BankHeaderBackdrop.colors,
-                                                             center: CGPoint(x: size.width / 2, y: -inset),
-                                                             startRadius: 0, endRadius: BankHeaderBackdrop.endRadius))
+                layer.fill(Path(rect), with: backdrop)
+                layer.blendMode = .destinationIn
+                layer.fill(Path(rect), with: ramp)
             }
         }
     }
@@ -468,6 +486,8 @@ private struct BankHeaderReferenceMask: ViewModifier {
 extension DemoMode {
     /// `-MiBancoDemoSheetReference`: la hoja y la cabecera de antes (sombra difuminada y máscara), para comparar.
     static var sheetReference: Bool { isActive && arguments.contains("-MiBancoDemoSheetReference") }
+    /// `-MiBancoDemoSheetFadeSourceIn`: el fundido de arriba pintado con `.sourceIn`, como antes (para medir el hueco).
+    static var sheetFadeSourceIn: Bool { isActive && arguments.contains("-MiBancoDemoSheetFadeSourceIn") }
     /// `-MiBancoDemoSheetAt <fracción>`: la hoja parada en esa fracción del recorrido (0 abajo, 1 acoplada).
     static var sheetAt: CGFloat? {
         guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSheetAt"), i + 1 < arguments.count,

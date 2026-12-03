@@ -20,6 +20,7 @@ struct RootView: View {
     var requestBanner: () -> Void = {}
     var dismissBanner: (Int) -> Void = { _ in }
     @State private var tab: AppTab = .home
+    @State private var homeFront = HomeFront()
     @State private var settingsFocus: BankID?
     @State private var settingsScroll: String?
     @State private var openAccountsRequest = false
@@ -103,7 +104,13 @@ struct RootView: View {
         // Tirones 2, ronda 2: solo los avisos (un presupuesto guardado no vuelve a evaluar la raíz ni, con ella, Inicio).
         let warnings = model.warningIDs
         let activeRevealToken = revealToken + onboardingRevealToken
+        let _ = homeFront.update(openDetail: { openDetail($0, zooms: true) }, openPosition: openPosition,
+                                 openMoveMoney: openMoveMoney, openBriefing: openManualBriefing, shareText: shareText,
+                                 openSettings: openSettings, openBankSettings: openBankSettings,
+                                 openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts)
         tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings)
+        // Inicio delante: solo lo leen las piezas de Inicio que lo necesitan (`HomeFrontWatch`), no su cuerpo.
+        .onChange(of: tab == .home && !isLocked, initial: true) { _, front in homeFront.visible = front }
         // Para las pantallas: la hoja única abierta y el estado de la carcasa (bloqueo, montaje por capas).
         .environment(\.singleSheetOpen, sheet != nil)
         .environment(\.shellReveal, ShellReveal(locked: isLocked, token: activeRevealToken))
@@ -341,20 +348,12 @@ struct RootView: View {
                     if tabBarCovered || isLocked { refuseTab() } else { tab = new }
                 })) {
                     Tab("Inicio", systemImage: "house", value: AppTab.home) {
-                        HomeView(model: model, portfolio: portfolio, accountBook: accountBook,
-                                 isVisible: tab == .home && !isLocked,
+                        // Regla 10a: lo que cambia sin cambiar lo que Inicio enseña va en `homeFront` (al día arriba).
+                        HomeView(model: model, portfolio: portfolio, accountBook: accountBook, front: homeFront,
                                  revealToken: activeRevealToken, zoom: zoom,
                                  detailOpen: sheet != nil,
-                                 openDetail: { openDetail($0, zooms: true) },
-                                 openPosition: openPosition,
-                                 openMoveMoney: openMoveMoney,
-                                 openBriefing: openManualBriefing,
-                                 shareText: shareText,
-                                 openSettings: openSettings,
-                                 openBankSettings: openBankSettings,
-                                 openInvestmentsSettings: openInvestmentsSettings,
-                                 openAccounts: openAccounts,
                                  selectCardRequest: $selectHomeCard)
+                            .equatable()
                             .id(restoreToken)
                             // Ronda 1 (I-6): con el banco encima, Inicio queda fuera del árbol de accesibilidad
                             // (VoiceOver no llega a «Tu dinero» ni a las filas de debajo).

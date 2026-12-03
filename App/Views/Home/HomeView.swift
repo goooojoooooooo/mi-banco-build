@@ -9,8 +9,8 @@ struct HomeView: View {
     let model: LedgerModel
     let portfolio: PortfolioModel
     let accountBook: AccountBookModel
-    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada.
-    var isVisible = true
+    /// Lo que cambia sin cambiar lo que Inicio enseña (regla 10a): si Inicio está delante y lo que hace al tocar.
+    let front: HomeFront
     /// Sube al arrancar (tras la marca) y al desbloquear: Inicio se monta por capas.
     var revealToken = 0
     /// Origen de la transición de zoom fila → hoja. La hoja la presenta `RootView` (una sola hoja en toda la app,
@@ -18,16 +18,21 @@ struct HomeView: View {
     let zoom: Namespace.ID
     /// Hay una hoja de movimiento abierta: la llegada no mueve nada debajo.
     var detailOpen = false
-    let openDetail: (UUID) -> Void
-    let openPosition: (String) -> Void
-    let openMoveMoney: (MoveRequest) -> Void
-    let openBriefing: () -> Void
-    let shareText: (String) -> Void
-    let openSettings: (BankID?) -> Void
-    var openBankSettings: (BankID) -> Void = { _ in }
-    let openInvestmentsSettings: () -> Void
-    let openAccounts: () -> Void
     @Binding var selectCardRequest: AccountCard?
+
+    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada. Solo se
+    /// lee al pasar algo (nunca al evaluar `body`: lo que depende de ello en pantalla lo lleva `HomeFrontWatch`).
+    private var isVisible: Bool { front.visible }
+    // Cada uno llama a lo que tenga la caja AL TOCAR (no a lo de cuando se evaluó Inicio).
+    private var openDetail: (UUID) -> Void { { [front] in front.openDetail($0) } }
+    private var openPosition: (String) -> Void { { [front] in front.openPosition($0) } }
+    private var openMoveMoney: (MoveRequest) -> Void { { [front] in front.openMoveMoney($0) } }
+    private var openBriefing: () -> Void { { [front] in front.openBriefing() } }
+    private var shareText: (String) -> Void { { [front] in front.shareText($0) } }
+    private var openSettings: (BankID?) -> Void { { [front] in front.openSettings($0) } }
+    private var openBankSettings: (BankID) -> Void { { [front] in front.openBankSettings($0) } }
+    private var openInvestmentsSettings: () -> Void { { [front] in front.openInvestmentsSettings() } }
+    private var openAccounts: () -> Void { { [front] in front.openAccounts() } }
 
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
@@ -38,7 +43,7 @@ struct HomeView: View {
 
     @State private var motion = HomeMotion()
     /// La inclinación del teléfono que mueve la tarjeta de delante y su brillo. Solo lee los sensores mientras
-    /// `tiltRuns` (Inicio a la vista, la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
+    /// Inicio está delante y `tiltOthers` (la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
     @State private var tilt = MotionTilt()
     /// Tirar para actualizar (indicador de titanio).
     @State private var refresh = TitaniumRefreshState()
@@ -337,9 +342,6 @@ struct HomeView: View {
     /// abanico se quita en el acto (nada se queda encima del bloqueo ni en la captura del selector de apps).
     private func withFrontReactions<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: isVisible) { _, visible in
-                if !visible { leaveFront() }
-            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { leaveFront() }
             }
@@ -359,11 +361,14 @@ struct HomeView: View {
     /// La inclinación solo se lee con Inicio a la vista de verdad; en cualquier otro caso los sensores se paran.
     private func withTilt<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: tiltRuns, initial: true) { _, runs in
-                if runs { tilt.start() } else { tilt.stop() }
-                #if DEBUG
-                HomeProbe.shared.tiltRunning = runs
-                #endif
+            // Inicio delante (`front.visible`) lo lee solo esta pieza: cambiar de pestaña no vuelve a evaluar Inicio.
+            .background {
+                HomeFrontWatch(front: front, others: tiltOthers, onLeave: { leaveFront() }) { runs in
+                    if runs { tilt.start() } else { tilt.stop() }
+                    #if DEBUG
+                    HomeProbe.shared.tiltRunning = runs
+                    #endif
+                }
             }
             .onDisappear { tilt.stop() }
     }
@@ -413,11 +418,12 @@ struct HomeView: View {
         return !typeSize.isAccessibilitySize
     }
 
-    /// Cuándo se leen los sensores de inclinación: Inicio delante (ni otra pestaña ni el bloqueo), la app activa, la
+    /// Cuándo se leen los sensores de inclinación, además de con Inicio delante (ni otra pestaña ni el bloqueo, eso lo
+    /// mira `HomeFrontWatch`): la app activa, la
     /// tarjeta en pantalla (la lista no la ha tapado al subir), sin búsqueda, hoja ni abanico encima, y con efectos
     /// ricos (ni Reducir movimiento ni Bajo consumo).
-    private var tiltRuns: Bool {
-        isVisible && scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
+    private var tiltOthers: Bool {
+        scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
     }
 
     // MARK: - Lista que sigue a la tarjeta

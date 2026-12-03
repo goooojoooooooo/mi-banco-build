@@ -95,17 +95,17 @@ struct MonthChart: View {
         let top = max(series.topCents + series.topCents / 8, 100)
         let ticks = series.axisTicks()
         return HStack(alignment: .top, spacing: ticks.isEmpty ? 0 : Self.labelGap) {
-            GeometryReader { geo in
-                let scale = ChartScale(size: geo.size, days: series.axisDays, top: top)
-                ZStack(alignment: .topLeading) {
-                    ForEach(ticks, id: \.self) { tick in
-                        GridLine(y: scale.y(tick))
-                            .stroke(Theme.separator, style: StrokeStyle(lineWidth: 0.5))
-                    }
-                    MonthLine(points: series.previous.map(scale.point))
-                        .stroke(Self.previousColor, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 4]))
-                    month(points: series.current.map(scale.point), floor: geo.size.height)
+            // Sin `GeometryReader` (regla 10b): cada forma pone su tamaño en `path(in:)` y el punto de hoy se coloca con
+            // `UnitPlacement`; los puntos van en unidades del dibujo (0…1), con la misma escala de antes.
+            let scale = ChartScale(days: series.axisDays, top: top)
+            ZStack(alignment: .topLeading) {
+                ForEach(ticks, id: \.self) { tick in
+                    GridLine(unitY: scale.y(tick))
+                        .stroke(Theme.separator, style: StrokeStyle(lineWidth: 0.5))
                 }
+                MonthLine(points: series.previous.map(scale.point))
+                    .stroke(Self.previousColor, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 4]))
+                month(points: series.current.map(scale.point))
             }
             if !ticks.isEmpty {
                 // La columna de etiquetas: tan ancha como la más ancha; cada una centrada en su línea.
@@ -116,7 +116,7 @@ struct MonthChart: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.label3)
                             .fixedSize()
-                            .alignmentGuide(.top) { d in d.height / 2 - ChartScale.y(tick, height: 124, top: top) }
+                            .alignmentGuide(.top) { d in d.height / 2 - 124 * scale.y(tick) }
                     }
                 }
                 .frame(height: 124, alignment: .topLeading)
@@ -126,11 +126,11 @@ struct MonthChart: View {
         .animation(draws(.easeOut(duration: motion.seconds(0.4))), value: on)
     }
 
-    /// La línea del mes, su área y el punto de hoy (puntos ya en coordenadas del dibujo; `floor`, su suelo).
-    @ViewBuilder private func month(points: [CGPoint], floor: CGFloat) -> some View {
+    /// La línea del mes, su área y el punto de hoy (puntos en unidades del dibujo, 0…1; el suelo es el borde de abajo).
+    @ViewBuilder private func month(points: [CGPoint]) -> some View {
         if points.count > 1, let end = points.last {
             ZStack {
-                MonthArea(points: points, floor: floor)
+                MonthArea(points: points)
                     .fill(LinearGradient(colors: [Theme.label.opacity(0.16), Theme.label.opacity(0)],
                                          startPoint: .top, endPoint: .bottom))
                     .opacity(on ? 1 : 0)
@@ -157,7 +157,7 @@ struct MonthChart: View {
                             CubicKeyframe(3.5, duration: motion.seconds(0.9))
                         }
                     }
-                    .position(end)
+                    .modifier(UnitPlacement(point: end))
                 // El punto de hoy: invisible hasta que llega la línea (1 s) y entonces salta de 0,2 a 1 con rebote. Va
                 // por fotogramas clave (como el anillo) y no con un muelle implícito: un muelle que se repite antes
                 // de haberse asentado se funde con el anterior y el punto se quedaba a la vista desde el principio.
@@ -181,7 +181,7 @@ struct MonthChart: View {
                                            spring: .bouncy(duration: motion.seconds(0.36), extraBounce: 0.2))
                         }
                     }
-                    .position(end)
+                    .modifier(UnitPlacement(point: end))
             }
         }
     }
@@ -203,30 +203,56 @@ extension DemoMode {
 }
 #endif
 
-/// La escala del gráfico: días (`0…days`) de izquierda a derecha y céntimos (`0…top`) de abajo arriba.
+/// La escala del gráfico en unidades del dibujo: días (`0…days`) de 0 a 1 de izquierda a derecha y céntimos
+/// (`0…top`) de 1 a 0 de abajo arriba. Cada forma la lleva a su tamaño en `path(in:)`.
 private struct ChartScale {
-    let size: CGSize
     let days: Int
     let top: Int
 
-    func x(_ day: Int) -> CGFloat { size.width * CGFloat(day) / CGFloat(max(days, 1)) }
-    func y(_ cents: Int) -> CGFloat { Self.y(cents, height: size.height, top: top) }
+    func x(_ day: Int) -> CGFloat { CGFloat(day) / CGFloat(max(days, 1)) }
+    func y(_ cents: Int) -> CGFloat { 1 - CGFloat(cents) / CGFloat(max(top, 1)) }
     func point(_ p: MonthSeriesPoint) -> CGPoint { CGPoint(x: x(p.day), y: y(p.cents)) }
-
-    static func y(_ cents: Int, height: CGFloat, top: Int) -> CGFloat {
-        height - height * CGFloat(cents) / CGFloat(max(top, 1))
-    }
 }
 
-/// Una línea de la rejilla, de lado a lado del dibujo.
+extension CGRect {
+    /// Un punto en unidades (0…1) de este rectángulo, en sus coordenadas.
+    fileprivate func at(_ unit: CGPoint) -> CGPoint { CGPoint(x: minX + unit.x * width, y: minY + unit.y * height) }
+}
+
+/// Una línea de la rejilla, de lado a lado del dibujo (`unitY`, 0 arriba y 1 abajo).
 private struct GridLine: Shape {
-    let y: CGFloat
+    let unitY: CGFloat
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
+        let y = rect.minY + unitY * rect.height
         path.move(to: CGPoint(x: rect.minX, y: y))
         path.addLine(to: CGPoint(x: rect.maxX, y: y))
         return path
+    }
+}
+
+/// Coloca lo que lleva con su centro en un punto en unidades (0…1) del sitio que se le da (como `.position`, sin
+/// `GeometryReader`); ocupa todo ese sitio.
+private struct UnitPlacement: ViewModifier {
+    let point: CGPoint
+
+    func body(content: Content) -> some View {
+        UnitPlacementLayout(point: point) { content }
+    }
+}
+
+private struct UnitPlacementLayout: Layout {
+    let point: CGPoint
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.at(point), anchor: .center, proposal: .unspecified)
+        }
     }
 }
 
@@ -242,30 +268,29 @@ private struct RingPulse {
     var opacity = 0.0
 }
 
-/// La línea del mes: une los puntos (ya en coordenadas de la vista) en orden.
+/// La línea del mes: une los puntos (en unidades del dibujo) en orden.
 private struct MonthLine: Shape {
     let points: [CGPoint]
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         guard let first = points.first else { return path }
-        path.move(to: first)
-        for point in points.dropFirst() { path.addLine(to: point) }
+        path.move(to: rect.at(first))
+        for point in points.dropFirst() { path.addLine(to: rect.at(point)) }
         return path
     }
 }
 
-/// El área bajo la línea del mes, hasta el suelo del gráfico.
+/// El área bajo la línea del mes, hasta el suelo del gráfico (el borde de abajo).
 private struct MonthArea: Shape {
     let points: [CGPoint]
-    let floor: CGFloat
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         guard let first = points.first, let last = points.last else { return path }
-        path.move(to: CGPoint(x: first.x, y: floor))
-        for point in points { path.addLine(to: point) }
-        path.addLine(to: CGPoint(x: last.x, y: floor))
+        path.move(to: CGPoint(x: rect.at(first).x, y: rect.maxY))
+        for point in points { path.addLine(to: rect.at(point)) }
+        path.addLine(to: CGPoint(x: rect.at(last).x, y: rect.maxY))
         path.closeSubpath()
         return path
     }

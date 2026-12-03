@@ -495,7 +495,8 @@ final class TironesPantallasTests: XCTestCase {
         // (344 ms, con compilación de un estado de render); el gráfico de antes ya no está en la app.
         for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]),
                               ("calentado sin el presupuesto", ["-MiBancoDemoWarmSplit", "gasto", "1"]), ("calentado", [])] {
-            launch(["-MiBancoDemoHangSampler"] + extra)
+            // Cada arranque con la caché de sombreadores vacía: lo compilado en el arranque anterior no se esconde.
+            launch(["-MiBancoDemoHangSampler", "-MiBancoDemoFreshShaders"] + extra)
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
             if extra.isEmpty {
                 XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
@@ -516,6 +517,40 @@ final class TironesPantallasTests: XCTestCase {
             app.terminate()
         }
         XCTAssertEqual(found["calentado"], false, "Ya calentado, al abrir Gasto se compila un estado de render: lo montado no se dibujó")
+    }
+
+    /// Regla 8 para el fundido de arriba del banco: la caché de sombreadores de Metal se borra al arrancar
+    /// (`-MiBancoDemoFreshShaders`, como recién instalada: si no, lo compilado por una prueba anterior lo esconde).
+    /// - Sin calentar (`-MiBancoDemoWarmSplit - 99`, el iPhone que nunca se queda quieto): el primer arrastre de la hoja
+    ///   paga el primer dibujo del fundido. Es el peor caso honrado: se escribe su hueco, sin tope.
+    /// - Calentado: lo montado en reposo ya pintó el fundido; al subir la hoja no se compila ningún estado de render.
+    func testSubirLaHojaCalentadaSinCompilar() throws {
+        var found: [String: Bool] = [:]
+        for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]), ("calentado", [])] {
+            launch(["-MiBancoDemoHangSampler", "-MiBancoDemoFreshShaders", "-MiBancoDemoCardMoment", "fan"] + extra)
+            XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+            if extra.isEmpty {
+                XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+            }
+            print("TIRONES2 subir la hoja \(name): cachés de sombreadores borradas \(warm()["sombreadores"] ?? "-")")
+            let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+            XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+            todo.tap()
+            let card = app.buttons["wallet-card-rev"]
+            XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+            let header = element("bank-header-balance")
+            XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "No se abrió la pantalla del banco")
+            XCTAssertTrue(app.buttons.matching(identifier: "movementRow").firstMatch.waitForExistence(timeout: 10))
+            let before = journeyCount()
+            measure("subir la hoja \(name), pilas") { drag(from: 0.72, to: 0.18) }
+            let hangs = (element("perf-hangs").value as? String) ?? ""
+            let stack = hangs.components(separatedBy: " || ").filter { $0.hasPrefix("\(before + 1):") }.joined(separator: " || ")
+            found[name] = stack.contains("render_pipeline")
+            print("TIRONES2 subir la hoja \(name): compilación de estado de render \(found[name] == true ? "SÍ" : "no")")
+            app.terminate()
+        }
+        XCTAssertEqual(found["calentado"], false, "Ya calentado, al subir la hoja se compila un estado de render")
     }
 
     /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero

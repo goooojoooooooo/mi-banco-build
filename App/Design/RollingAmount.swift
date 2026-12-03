@@ -665,30 +665,43 @@ struct RollingDigits: View {
 /// se dibuja escalado con `fitScale(in:)`, que lee esta misma caja (`fitSpace`). Las líneas de base se escalan igual,
 /// para que una fila alineada por la base siga alineada.
 private struct FitBox: Layout {
+    /// La medida natural del importe, una vez por cambio de lo que lleva dentro (regla 10c): antes se medía tres veces
+    /// en cada pasada de diseño (tamaño, colocación y alineación).
+    struct Cache {
+        var natural: ViewDimensions?
+    }
+
     static func scale(natural: CGFloat, offered: CGFloat?) -> CGFloat {
         guard let offered, offered.isFinite, natural > 0 else { return 1 }
         return max(0, min(1, offered / natural))
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let natural = child.sizeThatFits(.unspecified)
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(natural: subviews.first?.dimensions(in: .unspecified))
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard let natural = cache.natural else { return .zero }
         let s = Self.scale(natural: natural.width, offered: proposal.width)
         return CGSize(width: natural.width * s, height: natural.height * s)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let child = subviews.first else { return }
-        child.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(child.sizeThatFits(.unspecified)))
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard let child = subviews.first, let natural = cache.natural else { return }
+        child.place(at: bounds.origin, anchor: .topLeading,
+                    proposal: ProposedViewSize(width: natural.width, height: natural.height))
     }
 
     func explicitAlignment(
-        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
     ) -> CGFloat? {
-        guard let child = subviews.first else { return nil }
-        let natural = child.sizeThatFits(.unspecified)
+        guard let natural = cache.natural else { return nil }
         let s = natural.width > 0 ? bounds.width / natural.width : 1
-        return bounds.minY + child.dimensions(in: .unspecified)[guide] * s
+        return bounds.minY + natural[guide] * s
     }
 }
 

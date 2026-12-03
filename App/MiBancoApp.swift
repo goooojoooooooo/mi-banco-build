@@ -9,6 +9,7 @@ struct MiBancoApp: App {
         UNUserNotificationCenter.current().delegate = ForegroundPresenter.shared
         #if DEBUG
         LaunchProbe.shared.appInitAt = Date().timeIntervalSince1970
+        DemoShaderCache.clearIfAsked()
         if DemoMode.isActive, DemoMode.resetsLogoDownloadsDefault {
             UserDefaults.standard.removeObject(forKey: MerchantLogos.downloadsKey)
         }

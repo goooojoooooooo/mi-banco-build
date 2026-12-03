@@ -293,7 +293,7 @@ enum WarmBankPart: Sendable { case whole, header, sheet }
             "sumaMs=\(r(slices.map { $0.mountMs + ($0.unmountMs ?? 0) }.reduce(0, +)))", "moviendo=\(slicesWhileMoving)",
             "esperas=\(waits.values.reduce(0, +))",
             "porque=\(waits.isEmpty ? "-" : waits.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ","))",
-            "hz=\(hz)",
+            "hz=\(hz)", "sombreadores=\(DemoShaderCache.removed)",
             "antes=\(debugBefore)", "despues=\(debugAfter)",
         ].joined(separator: ";")
     }
@@ -306,6 +306,28 @@ enum WarmBankPart: Sendable { case whole, header, sheet }
 }
 
 #if DEBUG
+/// `-MiBancoDemoFreshShaders` (solo para medir el peor caso): al arrancar se borran las cachés de sombreadores de Metal
+/// de la app, como en la primera apertura tras instalar. La caché sobrevive entre arranques: sin esto, lo que un arranque
+/// anterior compiló ya no se compila y una prueba no ve el hueco. `removed`: cuántas carpetas se borraron.
+enum DemoShaderCache {
+    @MainActor static var removed = 0
+
+    @MainActor static func clearIfAsked() {
+        guard DemoMode.isActive, DemoMode.arguments.contains("-MiBancoDemoFreshShaders") else { return }
+        var roots = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+        roots.append(URL(fileURLWithPath: NSTemporaryDirectory()))
+        var found: [URL] = []
+        for root in roots {
+            guard let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in all where url.lastPathComponent.lowercased().contains("metal") {
+                found.append(url)
+                all.skipDescendants()
+            }
+        }
+        for url in found where (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+    }
+}
+
 extension DemoMode {
     /// `-MiBancoDemoWarmSplit <pieza|-> <n>` (Tirones 2, ronda 2): la construcción adelantada corre hasta esa pieza
     /// incluida («-»: ninguna) y espera a que empiece el toque número n: así la prueba toca con trozos aún pendientes

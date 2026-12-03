@@ -553,6 +553,32 @@ final class TironesPantallasTests: XCTestCase {
         XCTAssertEqual(found["calentado"], false, "Ya calentado, al subir la hoja se compila un estado de render")
     }
 
+    /// Referencia (sin tope): el mismo recorrido que `testPantallaDelBancoSinTirones` (abanico, banco, subir la hoja,
+    /// los tres medidos), con el muestreador de pilas: qué ocupa el hueco al subir la hoja.
+    func testSubirLaHojaComoElRecorridoConPilasComoReferencia() throws {
+        launch(["-MiBancoDemoHangSampler", "-MiBancoDemoCardMoment", "fan"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        measure("abanico, pilas") { todo.tap() }
+        let card = app.buttons["wallet-card-rev"]
+        XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+        measure("banco, pilas") {
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        }
+        let header = element("bank-header-balance")
+        XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "No se abrió la pantalla del banco")
+        XCTAssertTrue(app.buttons.matching(identifier: "movementRow").firstMatch.waitForExistence(timeout: 10))
+        let before = journeyCount()
+        measure("banco, subir la hoja, pilas") { drag(from: 0.72, to: 0.18) }
+        let hangs = (element("perf-hangs").value as? String) ?? ""
+        let stack = hangs.components(separatedBy: " || ").filter { $0.hasPrefix("\(before + 1):") }.joined(separator: " || ")
+        for (i, part) in stack.components(separatedBy: " %% ").enumerated() {
+            print("TIRONES2 pila subir la hoja, recorrido [\(i)]: \(part)")
+        }
+        print("TIRONES2 subir la hoja, recorrido: compilación de estado de render \(stack.contains("render_pipeline") ? "SÍ" : "no")")
+    }
+
     /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero
     /// temporal con el libro grande) por cada cambio del dueño (leer, decodificar, codificar y escribir: `almacenMs`), lo
     /// que queda ahora en el hilo principal (pedir la escritura aparte: `almacenPedirMs`) y lo que tarda la cola aparte.

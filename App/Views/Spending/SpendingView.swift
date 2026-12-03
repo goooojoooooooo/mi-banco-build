@@ -26,6 +26,8 @@ struct SpendingView: View {
     @Environment(\.tabEntrance) private var tabEntrance
     /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin las rutas de la demo.
     @Environment(\.warmMount) private var warmMount
+    /// Montada por adelantado, solo una mitad (regla 9: cada trozo, más pequeño). En la app, siempre entera.
+    @Environment(\.warmSpendingPart) private var warmPart
 
     var body: some View {
         let snapshot = model.snapshot
@@ -37,6 +39,8 @@ struct SpendingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let content, let page {
+                        let top = warmPart != .bottom, bottom = warmPart != .top
+                        if top {
                         MonthSelector(title: content.title, canGoBack: index > 0, canGoForward: index < months.count - 1) { step in
                             move(by: step, months: months, from: index)
                         }
@@ -47,9 +51,11 @@ struct SpendingView: View {
                             .padding(.horizontal, Theme.Space.gutter)
                             .padding(.top, 2)
                             .tabGroupEntrance(1)
+                        }
 
                         // Lo que cambia con el mes: se funde y se desliza hacia donde vas; las filas entran escalonadas.
                         VStack(alignment: .leading, spacing: 0) {
+                            if top {
                             SpendingSentences(comparison: content.comparison, forecast: content.forecast)
                                 .padding(.horizontal, Theme.Space.gutter)
                                 .padding(.top, 8)
@@ -62,7 +68,9 @@ struct SpendingView: View {
                                     .padding(.top, 14)
                                     .motionEntrance(2, listIndex: 0)
                             }
+                            }
 
+                            if bottom {
                             // El presupuesto del mes («412 de 700 €  59 %»), solo en el mes en curso.
                             if index == months.count - 1, let budget = snapshot.budgets.first(where: { $0.scope == .month }) {
                                 BudgetBar(status: budget, name: "Presupuesto del mes")
@@ -110,13 +118,16 @@ struct SpendingView: View {
                                     .motionEntrance(4 + i, listIndex: 1 + i)
                                 }
                             }
+                            }
                         }
                         .id(page)
                         .transition(blockTransition)
 
+                        if bottom {
                         SpendingLinkRows(links: snapshot.spendingLinks)
                             .padding(.top, Theme.Space.section)
                             .motionEntrance(5, listIndex: 3)
+                        }
                     }
                     #if DEBUG
                     // Solo en la demo con `-MiBancoDemoEntranceCount`: cuántas entradas (de pestaña o de mes) ha jugado

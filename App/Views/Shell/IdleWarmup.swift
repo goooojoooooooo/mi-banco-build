@@ -28,9 +28,12 @@ extension EnvironmentValues {
     @Entry var shellSettled = false
     /// Montada por adelantado, la pantalla de un banco: entera o solo una de sus dos partes (siempre entera de verdad).
     @Entry var warmBankPart = WarmBankPart.whole
+    /// Montado por adelantado, Gasto: entero o solo su mitad de arriba (mes, total, frases, gráfico) o la de abajo.
+    @Entry var warmSpendingPart = WarmSpendingPart.whole
 }
 
 enum WarmBankPart: Sendable { case whole, header, sheet }
+enum WarmSpendingPart: Sendable { case whole, top, bottom }
 
 @MainActor @Observable final class IdleWarmup {
     static let shared = IdleWarmup()
@@ -38,7 +41,7 @@ enum WarmBankPart: Sendable { case whole, header, sheet }
     /// Las piezas, en orden: primero el banco (el vuelo de la tarjeta es la primera queja), luego Gasto y lo que aparece
     /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
     enum Piece: String, CaseIterable, Hashable, Sendable {
-        case pilaUIKit, pila, titulo, navegacion, bancoPiezas, bancoCabecera, bancoHoja, bancoCuerpo, banco, grafico,
+        case pilaUIKit, pila, titulo, navegacion, bancoPiezas, bancoCabecera, bancoHoja, bancoPila, banco, grafico,
              gastoArriba, gastoAbajo, gasto, campo, presupuesto
     }
 
@@ -261,7 +264,7 @@ enum WarmBankPart: Sendable { case whole, header, sheet }
     private func sliceStarted(_ piece: Piece, at now: CFTimeInterval) {
         slicePiece = piece
         sliceAt = now
-        PerfProbe.shared.noteWarmSlice()
+        PerfProbe.shared.noteWarmSlice(piece.rawValue)
     }
 
     private func sliceMounted(at now: CFTimeInterval) {
@@ -639,35 +642,25 @@ private struct IdleWarmPiece: View {
         case .bancoHoja:
             BankLinkView(model: model, portfolio: portfolio, bank: bank)
                 .environment(\.warmBankPart, .sheet)
-        case .bancoCuerpo:
-            // La pantalla del banco sin su pila (así el trozo del banco entero se queda en el tope).
-            BankLinkView(model: model, portfolio: portfolio, bank: bank)
+        case .bancoPila:
+            // La pantalla del banco dentro de su pila, en dos trozos (regla 9): la cabecera aquí, la hoja en `banco`.
+            bankInStack(.header)
         case .banco:
-            NavigationStack {
-                // Dentro de la pila (que la aloja aparte, en UIKit) también: lo de fuera no llega aquí.
-                BankLinkView(model: model, portfolio: portfolio, bank: bank)
-                    .warmInert(true)
-                    .background(WarmStackHider())
-                    .navigationBarBackButtonHidden()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {} label: { Label("Inicio", systemImage: "chevron.left") }
-                                .accessibilityHidden(true)
-                        }
-                    }
-            }
-            .background(Theme.canvas.ignoresSafeArea())
+            bankInStack(.sheet)
         case .grafico:
             if let page {
                 MonthChart(series: page.series, title: page.title, previousTitle: page.previousTitle)
                     .padding(.horizontal, Theme.Space.gutter)
             }
         case .gastoArriba:
-            spendingTop
+            // Gasto en su pila, en dos trozos (regla 9): la mitad de arriba aquí, la de abajo en `gasto`.
+            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+                .environment(\.warmSpendingPart, .top)
         case .gastoAbajo:
             spendingBottom
         case .gasto:
             SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+                .environment(\.warmSpendingPart, .bottom)
         case .campo:
             AmountField(id: BudgetScope.month, text: .constant("100,00"), focused: $focus, placeholder: "Sin límite",
                         label: "Presupuesto del mes", identifier: "presupuestos.mes", saved: true, stacked: false,
@@ -720,14 +713,23 @@ private struct IdleWarmPiece: View {
         }
     }
 
-    @ViewBuilder private var spendingTop: some View {
-        if let page {
-            VStack(alignment: .leading, spacing: 0) {
-                MonthSelector(title: page.title, canGoBack: true, canGoForward: false) { _ in }
-                SpendingTotal(cents: page.month.totalCents, monthName: page.title)
-                SpendingSentences(comparison: page.comparison, forecast: page.forecast)
-            }
+    /// La pantalla del banco dentro de una pila, como la abre Inicio, con una sola de sus dos partes.
+    private func bankInStack(_ part: WarmBankPart) -> some View {
+        NavigationStack {
+            // Dentro de la pila (que la aloja aparte, en UIKit) también: lo de fuera no llega aquí.
+            BankLinkView(model: model, portfolio: portfolio, bank: bank)
+                .environment(\.warmBankPart, part)
+                .warmInert(true)
+                .background(WarmStackHider())
+                .navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {} label: { Label("Inicio", systemImage: "chevron.left") }
+                            .accessibilityHidden(true)
+                    }
+                }
         }
+        .background(Theme.canvas.ignoresSafeArea())
     }
 
     @ViewBuilder private var spendingBottom: some View {

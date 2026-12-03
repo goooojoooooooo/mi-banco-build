@@ -57,6 +57,7 @@ extension DemoMode {
     static let window: Double = 3
 
     @ObservationIgnored private var revealAt: CFTimeInterval?
+    @ObservationIgnored private var revealSlices: [String] = []
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastFrame: CFTimeInterval?
     @ObservationIgnored private var gaps: [Double] = []
@@ -157,6 +158,7 @@ extension DemoMode {
             "marcas=\(marks.isEmpty ? "-" : marks.joined(separator: ","))", "llegada=\(raceCheck?() ?? "-")",
             "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
             "montadoHoy=\(mountedToday.map { $0 ? "1" : "0" } ?? "-")",
+            "trozos=\(revealSlices.isEmpty ? "-" : revealSlices.joined(separator: ","))",
         ].joined(separator: ";")
     }
 
@@ -278,8 +280,13 @@ extension DemoMode {
     }
 
     /// Ronda 2: un trozo de la construcción adelantada empieza (dentro de un recorrido, se cuenta).
-    func noteWarmSlice() {
+    func noteWarmSlice(_ name: String) {
         if journeyStart != nil { journeyWarmSlices += 1 }
+        // En la ventana del desbloqueo: qué trozo empezó y cuándo (ms desde que se destapa), para ponerlo junto a los huecos.
+        if let revealAt, !published {
+            let at = (CACurrentMediaTime() - revealAt) * 1_000
+            if at <= Self.window * 1_000 { revealSlices.append("\(name)@\(Int(at.rounded()))") }
+        }
     }
 
     /// Ronda 2: se evalúa el cuerpo de Inicio (dentro de un recorrido, se cuenta). Devuelve algo para poder ir en un `body`.

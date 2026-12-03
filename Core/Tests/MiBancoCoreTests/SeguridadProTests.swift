@@ -80,7 +80,7 @@ private func tempDirectory() -> URL {
 
     /// Un libro guardado con la forma de siempre (sin campos nuevos) se sigue leyendo.
     @Test func libroDeAntesSeLeeIgual() throws {
-        let json = #"{"balances":{},"movements":[],"unread":[{"id":"5A7E0000-0000-4000-8000-000000000001","bank":"rev","text":"Aviso sin cifras","date":0}]}"#
+        let json = #"{"balances":[],"movements":[],"unread":[{"id":"5A7E0000-0000-4000-8000-000000000001","bank":"rev","text":"Aviso sin cifras","date":0}]}"#
         let read = try JSONDecoder().decode(LedgerState.self, from: Data(json.utf8))
         #expect(read.unread.first?.text == "Aviso sin cifras")
     }

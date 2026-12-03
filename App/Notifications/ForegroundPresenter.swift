@@ -7,14 +7,7 @@ final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate, @un
     static let shared = ForegroundPresenter()
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        await Self.presentationOptions()
-    }
-
-    /// C-4: con el bloqueo de la app delante, el aviso va a la lista y suena como siempre, pero sin banner: nada con
-    /// importes por encima del bloqueo. Sin bloqueo, como siempre.
-    @MainActor
-    static func presentationOptions() -> UNNotificationPresentationOptions {
-        LockPresence.shared.showsLock ? [.list, .sound] : [.banner, .list, .sound]
+        [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

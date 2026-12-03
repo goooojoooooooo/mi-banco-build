@@ -30,24 +30,11 @@ final class AppPreferences {
     nonisolated static let pricesEnabledKey = "investmentPrices"
     nonisolated static let pricesAskedKey = "investmentPricesAsked"
 
-    /// El ojo que elige el dueño (el de Inicio y el interruptor de Ajustes): lo único que se guarda y se comparte con los
-    /// avisos, la extensión y la Live Activity.
-    var ownerPrivateMode: Bool {
-        didSet {
-            Self.privateModeStore.set(ownerPrivateMode, forKey: Self.privateModeKey)
-            Self.shareEye(ownerPrivateMode)
-        }
-    }
-
-    /// C-6: la pantalla se está grabando, duplicando o compartiendo (`ScreenCaptureWatcher`). Nunca se guarda.
-    var screenCaptured = false
-
-    /// El ojo con el que se DIBUJA todo (la única decisión del ojo efectivo): cerrado si el dueño lo cerró o mientras se
-    /// graba la pantalla. Todos los importes, el bloqueo, los campos tapados y VoiceOver lo siguen. Escribirlo cambia el
-    /// del dueño; la grabación nunca toca lo guardado.
     var privateMode: Bool {
-        get { ownerPrivateMode || screenCaptured }
-        set { ownerPrivateMode = newValue }
+        didSet {
+            Self.privateModeStore.set(privateMode, forKey: Self.privateModeKey)
+            Self.shareEye(privateMode)
+        }
     }
 
     /// I-2: copia el ojo en la suite del grupo de apps (clave `privateMode`) para la extensión de avisos, y lo lleva a
@@ -117,7 +104,7 @@ final class AppPreferences {
     init() {
         let stored = UserDefaults.standard.string(forKey: Self.motionLevelKey).flatMap(MotionLevel.init(rawValue:))
         let storedEye = Self.storedPrivateMode
-        ownerPrivateMode = storedEye
+        privateMode = storedEye
         Self.shareEye(storedEye)
         #if DEBUG
         if DemoMode.isActive {

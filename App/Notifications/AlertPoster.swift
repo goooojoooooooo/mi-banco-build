@@ -10,14 +10,9 @@ enum AlertPoster {
         let center = UNUserNotificationCenter.current()
         center.delegate = ForegroundPresenter.shared
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-        // C-3: con las previsualizaciones ocultas, las categorías con cifras dicen solo «Nuevo movimiento».
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [],
-                                   hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: category) ?? "",
-                                   options: []),
-            UNNotificationCategory(identifier: InsightNotifier.category, actions: [], intentIdentifiers: [],
-                                   hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: InsightNotifier.category) ?? "",
-                                   options: []),
+            UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: InsightNotifier.category, actions: [], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: MorningBriefingNotifier.category, actions: [], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: BankReminders.category, actions: [], intentIdentifiers: [], options: []),
         ])

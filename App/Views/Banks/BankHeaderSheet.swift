@@ -149,13 +149,6 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         // Si la cabecera cambia de alto con la hoja parada (pasos → «conectado»), la hoja puede quedar entre medias sin
         // que el desplazamiento cambie de fase: se asienta también entonces (nota diferida 3).
         .onChange(of: scroll.dock) { _, dock in
-            #if DEBUG
-            // `-MiBancoDemoSheetAt <fracción>` (solo para comparar el aspecto): la hoja parada en ese punto del recorrido.
-            if let at = DemoMode.sheetAt {
-                position.scrollTo(y: at * dock)
-                return
-            }
-            #endif
             if scrollIdle { settle() }
         }
         .background { BankHeaderBackdrop() }
@@ -199,9 +192,6 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
     /// La hoja quedó parada entre abajo y acoplada: va a la más cercana con el muelle de la hoja del kit. Con Reducir
     /// movimiento no viaja: salta a su sitio y la cabecera, la barra y el título pequeño se funden (ver sus `fade`).
     private func settle() {
-        #if DEBUG
-        if DemoMode.sheetAt != nil { return }
-        #endif
         guard let target = BankHeaderMath.settleTarget(offset: scroll.offset, dock: scroll.dock) else { return }
         let move = {
             if target > 0 {
@@ -385,25 +375,15 @@ private struct BankHeaderFade: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-    }
-
-    @ViewBuilder private var content: some View {
-        #if DEBUG
-        if DemoMode.fadeCanvas {
-            canvas
-        } else {
-            bitmap
-        }
-        #else
         bitmap
-        #endif
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     /// Una imagen pintada una vez en la CPU (por ancho): al subir la hoja solo se dibuja una imagen, sin preparar ningún
     /// estado de render nuevo. Pintado en la GPU (un `Canvas` con una capa y un modo de mezcla), su primer dibujo, en el
-    /// primer fotograma del arrastre, costaba ~200 ms la primera vez (runs 47158296332, 47183686372: 250–267 ms).
+    /// primer fotograma del arrastre, costaba ~200 ms la primera vez (runs 47158296332, 47183686372: 250–267 ms; con la
+    /// imagen, 60 ms en 47195867880). Mismo aspecto que el `Canvas` de antes: 0 píxeles cambian en 0 / 0,5 / 0,9 del
+    /// recorrido, claro y oscuro (47195873547, diferencia mayor 3 de 255).
     @ViewBuilder private var bitmap: some View {
         if let image = BankHeaderFadeImage.image(width: width, inset: inset, scale: scale) {
             Image(uiImage: image)
@@ -412,23 +392,6 @@ private struct BankHeaderFade: View {
             Color.clear
         }
     }
-
-    #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoFadeCanvas`, para comparar el aspecto): el fundido de antes, pintado en la GPU.
-    private var canvas: some View {
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size)
-            context.drawLayer { layer in
-                layer.fill(Path(rect), with: .linearGradient(Gradient(colors: [.black, .clear]), startPoint: .zero,
-                                                             endPoint: CGPoint(x: 0, y: size.height)))
-                layer.blendMode = .sourceIn
-                layer.fill(Path(rect), with: .radialGradient(BankHeaderBackdrop.colors,
-                                                             center: CGPoint(x: size.width / 2, y: -inset),
-                                                             startRadius: 0, endRadius: BankHeaderBackdrop.endRadius))
-            }
-        }
-    }
-    #endif
 }
 
 /// El fundido como imagen: el degradado radial del fondo (centro arriba del todo de la pantalla, `inset` por encima de la
@@ -620,16 +583,3 @@ extension View {
     /// Dentro de la hoja de `BankHeaderSheet`: se apaga en el último 10 % del recorrido (el asa).
     func fadesNearDock() -> some View { modifier(FadesNearDock()) }
 }
-
-#if DEBUG
-extension DemoMode {
-    /// `-MiBancoDemoFadeCanvas`: el fundido de arriba del banco pintado en la GPU, como antes (para comparar el aspecto).
-    static var fadeCanvas: Bool { isActive && arguments.contains("-MiBancoDemoFadeCanvas") }
-    /// `-MiBancoDemoSheetAt <fracción>`: la hoja parada en esa fracción del recorrido (0 abajo, 1 acoplada).
-    static var sheetAt: CGFloat? {
-        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSheetAt"), i + 1 < arguments.count,
-              let v = Double(arguments[i + 1]) else { return nil }
-        return CGFloat(v)
-    }
-}
-#endif

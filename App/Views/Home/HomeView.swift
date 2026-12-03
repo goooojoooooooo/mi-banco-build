@@ -271,7 +271,9 @@ struct HomeView: View {
             // Línea C (lote final, carcasa): con el abanico abierto la barra de pestañas no queda encima de él.
             .toolbar(fan == nil ? .automatic : .hidden, for: .tabBar)
             #if DEBUG
-            .overlay(alignment: .topLeading) {
+            // Detrás (no encima): así van los primeros en el orden de accesibilidad y la consulta de la prueba que los lee
+            // (que corre en el hilo principal de la app, dentro de la ventana medida) se para en ellos sin recorrer Inicio.
+            .background(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()

@@ -170,6 +170,8 @@ struct LedgerSnapshot: Equatable, Sendable {
     var categories: [UUID: SpendingCategory] = [:]
     /// Claves de las suscripciones activas con que se calculó `categories` (Tirones 2: las usa `patchedForEdit`).
     var subscriptionKeys: Set<String> = []
+    /// Lo que no suma como gasto con que se calcularon las sumas (Tirones 2: lo usa `patchedForEdit` para los presupuestos).
+    var notSpending: Set<UUID> = []
     /// Ids de los traspasos entre tus cuentas (pares detectados y marcados a mano), calculados una sola vez.
     var ownTransfers: Set<UUID> = []
     /// Capturados sin confirmar por el banco tras el margen de cobertura (Plan 2, tarea 11).
@@ -202,6 +204,7 @@ struct LedgerSnapshot: Equatable, Sendable {
         let notSpending = spendingExclusions(in: state, now: now, ownTransfers: transfers)
         mutedMerchants = state.mutedMerchants
         ownTransfers = transfers
+        self.notSpending = notSpending
 
         let byDate = state.movements.sorted { $0.date > $1.date }
         searchIndex = byDate
@@ -321,8 +324,9 @@ struct LedgerSnapshot: Equatable, Sendable {
     /// entera se rehace aparte (`LedgerModel.publishEdit`). Solo lo que enseñan la hoja del movimiento, las filas y los
     /// interruptores: la categoría de los pagos tocados (y de los de su comercio, si cambió la del comercio), los traspasos
     /// entre tus cuentas, las filas de las listas de Inicio y de la búsqueda (nota, «No es mío», borrado), los comercios
-    /// silenciados, los ajustes de avisos y qué suscripciones se ocultan. Totales, Gasto y presupuestos llegan con la
-    /// instantánea entera, un instante después. Si no ha cambiado nada de eso, no toca nada.
+    /// silenciados, los ajustes de avisos, qué suscripciones se ocultan, los saldos (con la remunerada, el total y «Te
+    /// quedaban») y el estado de los presupuestos. Lo que depende de muchos pagos a la vez (las páginas de Gasto, la semana,
+    /// las sumas por comercio) llega con la instantánea entera, un instante después. Si no ha cambiado nada, no toca nada.
     func patchedForEdit(from old: LedgerState, to new: LedgerState, now: Date, calendar: Calendar = .current) -> LedgerSnapshot {
         var out = self
         if new.alertSettings != old.alertSettings { out.alertSettings = new.alertSettings }
@@ -343,40 +347,93 @@ struct LedgerSnapshot: Equatable, Sendable {
         let movementsChanged = new.movements != old.movements
         let unreadChanged = new.unread != old.unread
         let overridesChanged = new.categoryOverrides != old.categoryOverrides
-        guard movementsChanged || unreadChanged || overridesChanged else { return out }
-        let before = Dictionary(old.movements.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let changedMerchants = Set(new.categoryOverrides.keys).union(old.categoryOverrides.keys)
-            .filter { new.categoryOverrides[$0] != old.categoryOverrides[$0] }
-        var ownTransferTouched = false
-        for m in new.movements {
-            let previous = before[m.id]
-            let touched = previous != m
-                || (!changedMerchants.isEmpty && changedMerchants.contains(normalizeMerchant(m.merchant ?? "")))
-            guard touched else { continue }
-            // Una nota o una categoría no cambian los traspasos; cualquier otra cosa (marcarlo, «No es mío»…) puede.
-            var aside = previous
-            aside?.note = m.note
-            aside?.category = m.category
-            if aside != m { ownTransferTouched = true }
-            out.categories[m.id] = categoryOf(m, in: new, subscriptionKeys: subscriptionKeys)
+        // Algo más que una nota o una categoría (marcarlo como traspaso, «No es mío», borrarlo…): puede cambiar los
+        // traspasos, lo que no suma como gasto y los saldos.
+        var moneyTouched = new.movements.count != old.movements.count
+        if movementsChanged || overridesChanged {
+            let before = Dictionary(old.movements.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let changedMerchants = Set(new.categoryOverrides.keys).union(old.categoryOverrides.keys)
+                .filter { new.categoryOverrides[$0] != old.categoryOverrides[$0] }
+            for m in new.movements {
+                let previous = before[m.id]
+                let touched = previous != m
+                    || (!changedMerchants.isEmpty && changedMerchants.contains(normalizeMerchant(m.merchant ?? "")))
+                guard touched else { continue }
+                var aside = previous
+                aside?.note = m.note
+                aside?.category = m.category
+                if aside != m { moneyTouched = true }
+                out.categories[m.id] = categoryOf(m, in: new, subscriptionKeys: subscriptionKeys)
+            }
+            if moneyTouched {
+                out.ownTransfers = ownTransferIDs(in: new.movements)
+                out.notSpending = spendingExclusions(in: new, now: now, ownTransfers: out.ownTransfers)
+            }
         }
-        if new.movements.count != old.movements.count { ownTransferTouched = true }
-        if ownTransferTouched { out.ownTransfers = ownTransferIDs(in: new.movements) }
-        guard movementsChanged || unreadChanged else { return out }
-        // Las listas (recortadas a `maxRows`) y la búsqueda, con los movimientos de ahora.
-        let byDate = new.movements.sorted { $0.date > $1.date }
-        out.searchIndex = byDate
-        let items = (byDate.map { LedgerItem.movement($0) } + new.unread.map { LedgerItem.unread($0) })
-            .sorted { $0.date > $1.date }
-        out.hasItems = !items.isEmpty
-        for card in AccountCard.bankCards {
-            let mine = card.bank.map { bank in items.filter { $0.bank == bank } } ?? items
-            let grouped = Self.sections(for: Array(mine.prefix(Self.maxRows)), showsBank: card == .all, now: now,
-                                        calendar: calendar, ownTransfers: out.ownTransfers, unconfirmed: unconfirmed)
-            out.entries[card] = ListEntry.flatten(grouped, prefix: card.rawValue)
+        if movementsChanged || unreadChanged {
+            // Las listas (recortadas a `maxRows`) y la búsqueda, con los movimientos de ahora.
+            let byDate = new.movements.sorted { $0.date > $1.date }
+            out.searchIndex = byDate
+            let items = (byDate.map { LedgerItem.movement($0) } + new.unread.map { LedgerItem.unread($0) })
+                .sorted { $0.date > $1.date }
+            out.hasItems = !items.isEmpty
+            for card in AccountCard.bankCards {
+                let mine = card.bank.map { bank in items.filter { $0.bank == bank } } ?? items
+                let grouped = Self.sections(for: Array(mine.prefix(Self.maxRows)), showsBank: card == .all, now: now,
+                                            calendar: calendar, ownTransfers: out.ownTransfers, unconfirmed: unconfirmed)
+                out.entries[card] = ListEntry.flatten(grouped, prefix: card.rawValue)
+            }
+        }
+        // Un saldo puesto a mano, la remunerada o un pago que cuenta distinto: las cifras de la cabecera y de cada banco y
+        // «Te quedaban», como en `init`.
+        if new.balances != old.balances || new.savings != old.savings || moneyTouched {
+            let ledger = Ledger(state: new)
+            var balances: [BankID: BalanceInfo] = [:]
+            for bank in BankID.allCases {
+                if let b = ledger.balance(bank), let base = new.balances[bank] {
+                    balances[bank] = BalanceInfo(cents: b.cents, estimated: b.estimated, setAt: base.setAt,
+                                                 fromBank: base.fromBank, origin: base.origin)
+                }
+            }
+            out.balances = balances
+            out.savings = ledger.savingsBalance(now: now)
+            out.savingsToConfirm = ledger.savingsTransfersToConfirm(now: now)
+            out.total = Ledger.total(banks: ledger.banksTotal(), savings: out.savings)
+            var after: [UUID: Int] = [:]
+            for bank in BankID.allCases {
+                guard let current = balances[bank]?.cents, let reading = new.balances[bank] else { continue }
+                after.merge(Ledger.balancesAfter(bank: bank, current: current, reading: reading,
+                                                 movements: out.searchIndex)) { _, n in n }
+            }
+            out.balanceAfter = after
+        }
+        // Los presupuestos: un tope nuevo, o un pago que cambia de categoría o deja de sumar.
+        if new.budgets != old.budgets || movementsChanged || overridesChanged {
+            out.budgets = budgetStatuses(in: new, month: spendingMonths.last ?? now, now: now, calendar: calendar,
+                                         notSpending: out.notSpending, subscriptionKeys: subscriptionKeys)
         }
         return out
     }
+
+    #if DEBUG
+    /// Tirones 2 (punto 4, solo en la demo): qué de lo que adelanta `patchedForEdit` no coincide con la instantánea entera
+    /// del mismo cambio (vacío = todo igual). La sonda de recorridos lo publica (`parche=`).
+    func patchDifferences(from built: LedgerSnapshot) -> [String] {
+        var out: [String] = []
+        if categories != built.categories { out.append("categorias") }
+        if ownTransfers != built.ownTransfers { out.append("traspasos") }
+        if entries != built.entries { out.append("listas") }
+        if searchIndex != built.searchIndex { out.append("busqueda") }
+        if balances != built.balances { out.append("saldos") }
+        if total != built.total { out.append("total") }
+        if balanceAfter != built.balanceAfter { out.append("teQuedaban") }
+        if budgets != built.budgets { out.append("presupuestos") }
+        if mutedList != built.mutedList { out.append("silenciados") }
+        if alertSettings != built.alertSettings { out.append("avisos") }
+        if subscriptions.map(\.id) != built.subscriptions.map(\.id) { out.append("suscripciones") }
+        return out
+    }
+    #endif
 
     func isMuted(_ merchant: String?) -> Bool {
         guard let merchant else { return false }

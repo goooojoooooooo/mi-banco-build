@@ -11,6 +11,12 @@ import QuartzCore
 final class HangSampler: @unchecked Sendable {
     static let shared = HangSampler()
 
+    /// Diagnóstico temporal (`-MiBancoDiagSin grafico,filas,cabecera,hoja`): deja fuera esa pieza para ver de quién es un
+    /// hueco. Solo en la demo.
+    @MainActor static func omits(_ part: String) -> Bool {
+        DemoMode.isActive && (DemoMode.value(after: "-MiBancoDiagSin")?.split(separator: ",").contains { $0 == part } ?? false)
+    }
+
     @MainActor static var isEnabled: Bool { DemoMode.measuresJourneys && DemoMode.arguments.contains("-MiBancoDemoHangSampler") }
 
     private let lock = NSLock()
@@ -160,7 +166,20 @@ final class HangSampler: @unchecked Sendable {
                 $0.value != $1.value ? $0.value > $1.value : (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0)
             }.prefix(22).map { "\($0.value)×\($0.key)" }
             let leafTop = leaves.sorted { $0.value > $1.value }.prefix(5).map { "\($0.value)×\($0.key)" }
+            // Por biblioteca (en cuántas muestras aparece) y las funciones de la app que más salen (las de más adentro
+            // primero, a igual cuenta).
+            var images: [String: Int] = [:]
+            for sample in group {
+                let set = Set(sample.frames.map(name).map { String($0.split(separator: "·").first ?? "?") })
+                for image in set { images[image, default: 0] += 1 }
+            }
+            let imageTop = images.sorted { $0.value > $1.value }.prefix(14).map { "\($0.value)×\($0.key)" }
+            let app = inclusive.filter { $0.key.hasPrefix("MiBanco·") && !$0.key.contains("$main") && !$0.key.contains("entry_point") }
+            let appTop = app.sorted {
+                $0.value != $1.value ? $0.value > $1.value : (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0)
+            }.prefix(16).map { "\($0.value)×\($0.key)" }
             parts.append("hueco desde \(start) ms, \(group.count) muestras ## hojas: \(leafTop.joined(separator: " ; "))"
+                + " ## imágenes: \(imageTop.joined(separator: " ; ")) ## app: \(appTop.joined(separator: " ; "))"
                 + " ## pila: \(top.joined(separator: " ; "))")
         }
         return parts.joined(separator: " %% ")
@@ -191,5 +210,11 @@ final class HangSampler: @unchecked Sendable {
         let flat = text.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "|", with: "/")
         return flat.count > 110 ? String(flat.prefix(110)) + "…" : flat
     }
+}
+#endif
+#if !DEBUG
+/// Fuera de DEBUG no se deja fuera nada (el diagnóstico no existe).
+enum HangSampler {
+    static func omits(_ part: String) -> Bool { false }
 }
 #endif

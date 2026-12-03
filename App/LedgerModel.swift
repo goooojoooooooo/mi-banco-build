@@ -644,7 +644,7 @@ final class LedgerModel {
     // MARK: - Cambios (todos pasan por las mutaciones de Core y reconstruyen el snapshot)
 
     func setBalance(_ bank: BankID, cents: Int) throws {
-        try mutate(whole: true) { $0.setBalance(bank, cents: cents, now: Date()) }
+        try mutate { $0.setBalance(bank, cents: cents, now: Date()) }
     }
 
     /// Pone o corrige la cuenta remunerada: el saldo de ahora pasa a ser la base (Plan 12).
@@ -652,7 +652,7 @@ final class LedgerModel {
     /// `shownCents`: la cifra que enseñaba la hoja; se compara con esa (ronda 2: a caballo de la medianoche).
     func setSavings(cents: Int, annualRateBasisPoints: Int?, shownCents: Int? = nil) throws {
         var newBaseline = false
-        try mutate(whole: true) {
+        try mutate {
             newBaseline = $0.saveSavings(balanceCents: cents, annualRateBasisPoints: annualRateBasisPoints, now: clock,
                                          shownCents: shownCents)
         }
@@ -661,12 +661,12 @@ final class LedgerModel {
 
     /// Remunerada 2: respuesta a «¿Este traspaso de hoy ya estaba en el saldo que pusiste?».
     func answerSavingsTransfer(_ id: UUID, alreadyIncluded: Bool) throws {
-        try mutate(whole: true) { $0.answerSavingsTransfer(id: id, alreadyIncluded: alreadyIncluded) }
+        try mutate { $0.answerSavingsTransfer(id: id, alreadyIncluded: alreadyIncluded) }
     }
 
     /// Deja de seguir la cuenta remunerada.
     func removeSavings() throws {
-        try mutate(whole: true) { $0.removeSavings() }
+        try mutate { $0.removeSavings() }
     }
 
     /// Tras poner la base, una consulta a Revolut (si está conectado): lo que traiga ya estaba en el saldo que puso el dueño
@@ -783,7 +783,7 @@ final class LedgerModel {
     }
 
     func setMonthlyBudget(_ cents: Int?) throws {
-        try mutate(whole: true) { $0.setMonthlyBudget(cents) }
+        try mutate { $0.setMonthlyBudget(cents) }
     }
 
     func setSubscriptionDismissed(_ dismissed: Bool, id: String) throws {
@@ -791,7 +791,7 @@ final class LedgerModel {
     }
 
     func setBudget(_ cents: Int?, for category: SpendingCategory) throws {
-        try mutate(whole: true) { $0.setBudget(cents, for: category) }
+        try mutate { $0.setBudget(cents, for: category) }
     }
 
     func previewImport(_ data: Data, bank: BankID, now: Date? = nil) throws -> ImportPreview {
@@ -894,14 +894,12 @@ final class LedgerModel {
     /// Tirones 2 (punto 4): el cambio se publica con `publishEdit` (lo que se ve, en el acto; la instantánea entera,
     /// aparte). Lo que se guardó es lo que devuelve `store.update`: ya no se vuelve a leer y decodificar `ledger.json`
     /// en el hilo principal para saberlo (`reload()` hacía eso mismo).
-    /// `whole`: cambios cuyo efecto visible son totales (saldos, remunerada, presupuestos), que `patchedForEdit` no
-    /// adelanta: se publican con la instantánea entera hecha aquí, como antes, para que la cifra cambie en el acto.
-    private func mutate(whole: Bool = false, _ body: (inout Ledger) -> Void) throws {
+    private func mutate(_ body: (inout Ledger) -> Void) throws {
         #if DEBUG
         if DemoMode.isActive {
             var ledger = Ledger(state: state)
             body(&ledger)
-            if whole { publish(ledger.state) } else { publishEdit(ledger.state) }
+            publishEdit(ledger.state)
             return
         }
         #endif
@@ -911,7 +909,7 @@ final class LedgerModel {
         }
         if !startupLoadSucceeded { noteFirstSuccessfulLoad(saved) }
         if saved != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock) {
-            if whole { publish(saved) } else { publishEdit(saved) }
+            publishEdit(saved)
         } else {
             resolvePendingMoves()
         }
@@ -951,6 +949,7 @@ final class LedgerModel {
             }.value
             guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
             #if DEBUG
+            PerfProbe.shared.notePatch(self.snapshot.patchDifferences(from: built))
             let landStart = CACurrentMediaTime()
             #endif
             self.snapshot = built

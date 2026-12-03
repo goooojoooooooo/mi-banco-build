@@ -53,32 +53,42 @@ final class TironesDiagnosticoTests: XCTestCase {
         }
     }
 
-    func testGastoDosVeces() throws {
-        launch([])
+    private func gasto(_ label: String, _ extra: [String]) {
+        launch(extra)
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
         let gasto = app.tabBars.buttons["Gasto"]
         let inicio = app.tabBars.buttons["Inicio"]
         XCTAssertTrue(gasto.waitForExistence(timeout: 10))
-        measure("gasto 1") { gasto.tap() }
-        measure("inicio") { inicio.tap() }
-        measure("gasto 2") { gasto.tap() }
+        measure("gasto\(label) 1") { gasto.tap() }
+        measure("inicio\(label)") { inicio.tap() }
+        measure("gasto\(label) 2") { gasto.tap() }
+        app.terminate()
     }
 
-    func testBancoDosVeces() throws {
-        launch(["-MiBancoDemoCardMoment", "fan"])
+    func testGasto() throws {
+        gasto("", [])
+        gasto(" sin gráfico", ["-MiBancoDiagSin", "grafico"])
+        gasto(" sin filas", ["-MiBancoDiagSin", "filas"])
+    }
+
+    private func banco(_ label: String, _ extra: [String]) {
+        launch(["-MiBancoDemoCardMoment", "fan"] + extra)
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
-        for round in 1...2 {
-            let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
-            XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
-            measure("abanico \(round)") { todo.tap() }
-            let card = app.buttons["wallet-card-rev"]
-            XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
-            measure("banco \(round)") {
-                card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
-            }
-            let back = app.buttons["bank-over-home-back"]
-            XCTAssertTrue(back.waitForExistence(timeout: 20), "No se abrió la pantalla del banco")
-            measure("volver \(round)") { back.tap() }
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        measure("abanico\(label)") { todo.tap() }
+        let card = app.buttons["wallet-card-rev"]
+        XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+        measure("banco\(label)") {
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
         }
+        app.terminate()
+    }
+
+    func testBanco() throws {
+        banco("", [])
+        banco(" sin hoja", ["-MiBancoDiagSin", "hoja"])
+        banco(" sin cabecera", ["-MiBancoDiagSin", "cabecera"])
+        banco(" sin nada", ["-MiBancoDiagSin", "hoja,cabecera"])
     }
 }

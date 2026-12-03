@@ -54,7 +54,7 @@ struct SpendingView: View {
                                 .motionEntrance(2, listIndex: 0)
 
                             // El gráfico del mes: se dibuja solo al entrar y al cambiar de mes (nada que dibujar sin gasto).
-                            if !content.series.isEmpty {
+                            if !content.series.isEmpty, !HangSampler.omits("grafico") {
                                 MonthChart(series: content.series, title: content.title, previousTitle: content.previousTitle)
                                     .padding(.horizontal, Theme.Space.gutter)
                                     .padding(.top, 14)
@@ -99,7 +99,7 @@ struct SpendingView: View {
                                     .padding(.top, 8)
                                     .motionEntrance(4, listIndex: 1)
                                     .accessibilityIdentifier("gasto.vacio")
-                            } else {
+                            } else if !HangSampler.omits("filas") {
                                 ForEach(Array(content.rows.enumerated()), id: \.element.id) { i, row in
                                     NavigationLink(value: SpendingRoute.category(row.category, page)) {
                                         CategoryRow(row: row, index: i, markName: content.markName)

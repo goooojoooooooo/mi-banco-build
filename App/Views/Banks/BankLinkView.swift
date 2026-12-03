@@ -322,9 +322,17 @@ struct BankLinkView: View {
             let balance = model.snapshot.balances[bank]
             BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
                             hidden: preferences.privateMode, headerShown: headerShown) {
+                #if DEBUG
+                if !HangSampler.omits("cabecera") { header(lines: lines, balance: balance) }
+                #else
                 header(lines: lines, balance: balance)
+                #endif
             } sheet: {
+                #if DEBUG
+                if !HangSampler.omits("hoja") { sheetContent }
+                #else
                 sheetContent
+                #endif
             }
         }
         .navigationTitle(bank.displayName)

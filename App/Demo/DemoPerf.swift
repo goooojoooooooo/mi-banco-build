@@ -162,6 +162,8 @@ extension DemoMode {
     @ObservationIgnored private var journeyGapEnds: [Double] = []
     @ObservationIgnored private var journeyBuilds: [(mainMs: Double, totalMs: Double)] = []
     @ObservationIgnored private var journeyResults: [String] = []
+    /// Punto 4: lo que el arreglo en el acto de un cambio del dueño no acertó (nil = ningún cambio en el recorrido).
+    @ObservationIgnored private var journeyPatch: [String]?
     @ObservationIgnored private var touchWatcher: TouchWatcher?
     var watchesTouches: Bool { touchWatcher != nil }
 
@@ -188,6 +190,7 @@ extension DemoMode {
         journeyGaps = []
         journeyGapEnds = []
         journeyBuilds = []
+        journeyPatch = nil
         HangSampler.shared.begin()
         let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
@@ -230,12 +233,19 @@ extension DemoMode {
             "peorHuecoMs=\(r(worst))", "tirones=\(hitches)", "fotogramas=\(gaps.count)",
             "reconstrucciones=\(journeyBuilds.count)", "principalMaxMs=\(r(journeyBuilds.map(\.mainMs).max() ?? 0))",
             "totalMaxMs=\(r(journeyBuilds.map(\.totalMs).max() ?? 0))", "huecos=\(gapList.isEmpty ? "-" : gapList)",
+            "parche=\(journeyPatch.map { $0.isEmpty ? "igual" : $0.joined(separator: "+") } ?? "-")",
         ].joined(separator: ","))
         journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
         if HangSampler.isEnabled {
             hangResults.append("\(number): " + HangSampler.shared.end())
             hangs = (["n=\(hangResults.count)"] + hangResults).joined(separator: " || ")
         }
+    }
+
+    /// Punto 4: lo que difiere entre lo adelantado de un cambio del dueño y su instantánea entera, al llegar esta.
+    func notePatch(_ differences: [String]) {
+        guard journeyStart != nil else { return }
+        journeyPatch = (journeyPatch ?? []) + differences
     }
 
     /// Ve empezar cada toque de la ventana y no hace nada más: falla en el acto (nunca reconoce, nunca retrasa ni cancela

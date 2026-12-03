@@ -205,6 +205,31 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia hoja=\(sheet["peorHuecoMs"] ?? "-")")
         assertSmooth("categoría elegida", chosen, builds: 1)
         assertSmooth("marcado como traspaso", marked, builds: 1)
+        // Lo que se adelantó en el acto es lo mismo que trae la instantánea entera al llegar.
+        XCTAssertEqual(chosen["parche"], "igual", "«categoría elegida»: lo adelantado no coincide con la instantánea entera")
+        XCTAssertEqual(marked["parche"], "igual", "«marcado como traspaso»: lo adelantado no coincide con la instantánea entera")
+    }
+
+    /// Guardar un presupuesto (se guarda al pasar al campo siguiente): su estado cambia en el acto y la instantánea se
+    /// rehace UNA vez, no en el hilo principal.
+    func testPresupuestoSinTirones() throws {
+        launch([])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        app.tabBars.buttons["Gasto"].tap()
+        let link = element("gasto.presupuestos")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "Falta Presupuestos en Gasto")
+        for _ in 0..<5 where !link.isHittable { app.swipeUp() }
+        link.tap()
+        let field = app.textFields["presupuestos.cat.supermercado"]
+        let month = app.textFields["presupuestos.mes"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10) && month.exists, "No se ve Presupuestos")
+        field.tap()
+        field.typeText("100")
+        XCTAssertTrue(waitUntil(5) { month.isHittable }, "El presupuesto del mes no se puede tocar")
+        let saved = measure("presupuesto guardado") { month.tap() }
+        XCTAssertTrue(waitUntil(10) { ((field.value as? String) ?? "").contains("100,00") }, "El presupuesto no se guardó")
+        assertSmooth("presupuesto guardado", saved, builds: 1)
+        XCTAssertEqual(saved["parche"], "igual", "«presupuesto guardado»: lo adelantado no coincide con la instantánea entera")
     }
 
     // MARK: 5. Día nuevo y 6. desbloqueo con la escena inactiva (sonda de Inicio, como `TironesHomeTests`)

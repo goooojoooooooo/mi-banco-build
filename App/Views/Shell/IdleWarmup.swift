@@ -395,6 +395,30 @@ extension View {
     }
 }
 
+/// Dentro de una pila de navegación montada por adelantado: UIKit aloja la pila (su barra y su contenido) en su propio
+/// controlador, al que no llegan los modificadores de accesibilidad de SwiftUI de fuera. Esta vista vacía busca ese
+/// controlador al entrar en la ventana y lo oculta entero para la accesibilidad (`accessibilityElementsHidden`).
+struct WarmStackHider: UIViewRepresentable {
+    func makeUIView(context: Context) -> HiderView { HiderView() }
+    func updateUIView(_ uiView: HiderView, context: Context) {}
+
+    final class HiderView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            isAccessibilityElement = false
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let stack = current as? UINavigationController {
+                    stack.view.accessibilityElementsHidden = true
+                    return
+                }
+                responder = current.next
+            }
+        }
+    }
+}
+
 /// Una pieza de la construcción adelantada, con los datos de la instantánea de ahora y los mismos tipos que la pantalla
 /// de verdad (la pantalla del banco va como en `RootView.bankOverHomeLayer`; Gasto, como su pestaña).
 private struct IdleWarmPiece: View {
@@ -408,11 +432,12 @@ private struct IdleWarmPiece: View {
         switch piece {
         case .pila:
             // La primera pila de navegación del proceso, sola (con su barra, sin nada en ella).
-            NavigationStack { Color.clear.warmInert(true) }
+            NavigationStack { Color.clear.warmInert(true).background(WarmStackHider()) }
         case .navegacion:
             NavigationStack {
                 Color.clear
                     .warmInert(true)
+                    .background(WarmStackHider())
                     .navigationTitle(" ")
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
@@ -431,6 +456,7 @@ private struct IdleWarmPiece: View {
                 // Dentro de la pila (que la aloja aparte, en UIKit) también: lo de fuera no llega aquí.
                 BankLinkView(model: model, portfolio: portfolio, bank: bank)
                     .warmInert(true)
+                    .background(WarmStackHider())
                     .navigationBarBackButtonHidden()
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {

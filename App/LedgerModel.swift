@@ -212,7 +212,7 @@ final class LedgerModel {
         let start = CACurrentMediaTime()
         defer {
             let ms = (CACurrentMediaTime() - start) * 1_000
-            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms)
+            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms, kind: "principal")
             PerfProbe.signposter.endInterval("Instantánea", signpost)
         }
         #endif
@@ -271,7 +271,13 @@ final class LedgerModel {
         if let verdict, verdict.version == homeVersion {
             same = verdict.same
         } else {
+            #if DEBUG
+            let compareStart = CACurrentMediaTime()
+            #endif
             same = snapshotValue.sameForHome(as: homeSnapshotValue)
+            #if DEBUG
+            PerfProbe.shared.noteHomeCompare(ms: (CACurrentMediaTime() - compareStart) * 1_000)
+            #endif
         }
         if same {
             // Lo mismo para Inicio: sin avisar (y compartiendo memoria con la nueva, la próxima comparación es corta).
@@ -435,7 +441,8 @@ final class LedgerModel {
             resolvePendingMoves()
             #if DEBUG
             if let ms = result.buildMs {
-                PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms)
+                PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms,
+                                             kind: result.request.afterSync ? "lecturaConsulta" : "lectura")
             }
             #endif
         }
@@ -1158,7 +1165,7 @@ final class LedgerModel {
             let after = self.gate.editBuildLanded()
             #if DEBUG
             PerfProbe.shared.recordBuild(mainMs: patchMs + (CACurrentMediaTime() - landStart) * 1_000,
-                                         totalMs: (CACurrentMediaTime() - buildStart) * 1_000)
+                                         totalMs: (CACurrentMediaTime() - buildStart) * 1_000, kind: "cambio")
             #endif
             self.start(after)
         }

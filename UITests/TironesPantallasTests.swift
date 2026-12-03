@@ -413,6 +413,23 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia gasto sin gráfico=\(open["peorHuecoMs"] ?? "-")")
     }
 
+    /// Referencia (sin tope): abrir Gasto, ya calentado, con el muestreador de pilas del hilo principal
+    /// (`-MiBancoDemoHangSampler`): qué llamadas ocupan el hueco que queda.
+    func testGastoCalentadoConLasPilasComoReferencia() throws {
+        launch(["-MiBancoDemoHangSampler"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+        let tab = app.tabBars.buttons["Gasto"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        let before = journeyCount()
+        measure("gasto calentado, pilas") { tab.tap() }
+        let hangs = (element("perf-hangs").value as? String) ?? ""
+        let stack = hangs.components(separatedBy: " || ").first { $0.hasPrefix("\(before + 1):") } ?? "-"
+        for (i, part) in stack.components(separatedBy: " %% ").enumerated() {
+            print("TIRONES2 pila gasto calentado [\(i)]: \(part)")
+        }
+    }
+
     /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero
     /// temporal con el libro grande) por cada cambio del dueño (leer, decodificar, codificar y escribir: `almacenMs`), lo
     /// que queda ahora en el hilo principal (pedir la escritura aparte: `almacenPedirMs`) y lo que tarda la cola aparte.

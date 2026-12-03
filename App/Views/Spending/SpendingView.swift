@@ -140,6 +140,7 @@ struct SpendingView: View {
             .background(Theme.canvas.ignoresSafeArea())
             // Tirones 2, ronda 2: montada por adelantado, nada de dentro existe para la accesibilidad (ni su barra).
             .warmInert(warmMount)
+            .background { if warmMount { WarmStackHider() } }
             .navigationTitle(warmMount ? "" : "Gasto")
             .navigationDestination(for: SpendingRoute.self) { route in
                 Group {

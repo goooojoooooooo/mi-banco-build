@@ -62,7 +62,9 @@ extension DemoMode {
     @ObservationIgnored private var gaps: [Double] = []
     /// Dónde cae cada hueco: milisegundos desde el desbloqueo hasta el fotograma que lo cierra.
     @ObservationIgnored private var gapEnds: [Double] = []
-    @ObservationIgnored private var builds: [(at: CFTimeInterval, mainMs: Double, totalMs: Double)] = []
+    @ObservationIgnored private var builds: [(at: CFTimeInterval, mainMs: Double, totalMs: Double, kind: String)] = []
+    /// Ronda 2: comparaciones de Inicio hechas en el hilo principal (ms), dentro de la ventana.
+    @ObservationIgnored private var homeCompares: [Double] = []
     @ObservationIgnored private var launchBuilds = 0
     @ObservationIgnored private var launchMainMs = 0.0
     @ObservationIgnored private var published = false
@@ -83,16 +85,22 @@ extension DemoMode {
     nonisolated static let signposter = OSSignposter(subsystem: "com.mibanco.app", category: "Tirones")
 
     /// Una reconstrucción de la instantánea: cuánto tardó en total y cuánto de eso fue en el hilo principal.
-    func recordBuild(mainMs: Double, totalMs: Double) {
+    func recordBuild(mainMs: Double, totalMs: Double, kind: String = "-") {
         if journeyStart != nil { journeyBuilds.append((mainMs, totalMs)) }
         guard DemoMode.exposesPerfProbe else { return }
         let at = CACurrentMediaTime()
         if let revealAt, at >= revealAt {
-            builds.append((at, mainMs, totalMs))
+            builds.append((at, mainMs, totalMs, kind))
         } else if revealAt == nil {
             launchBuilds += 1
             launchMainMs += mainMs
         }
+    }
+
+    /// Ronda 2: una comparación de Inicio en el hilo principal (sin veredicto hecho aparte).
+    func noteHomeCompare(ms: Double) {
+        guard DemoMode.exposesPerfProbe, let revealAt, CACurrentMediaTime() >= revealAt else { return }
+        homeCompares.append(ms)
     }
 
     /// El desbloqueo (Inicio empieza a montarse): abre la ventana de medida y arranca el contador de fotogramas.
@@ -144,6 +152,8 @@ extension DemoMode {
             "totalMaxMs=\(r(totalMax))", "peorHuecoMs=\(r(worst))", "fotogramaMs=\(r(frame))", "tirones=\(hitches)",
             "fotogramas=\(gaps.count)", "huecos=\(gapList.isEmpty ? "-" : gapList)",
             "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)",
+            "tipos=\(builds.isEmpty ? "-" : builds.map(\.kind).joined(separator: ","))",
+            "compararMs=\(homeCompares.isEmpty ? "-" : homeCompares.map(r).joined(separator: ","))",
             "marcas=\(marks.isEmpty ? "-" : marks.joined(separator: ","))", "llegada=\(raceCheck?() ?? "-")",
             "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
             "montadoHoy=\(mountedToday.map { $0 ? "1" : "0" } ?? "-")",

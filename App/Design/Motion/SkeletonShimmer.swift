@@ -22,7 +22,7 @@ struct SkeletonRows: View {
                 if motion.richEffects {
                     // Parado con la app fuera de primer plano (menor m-1).
                     TimelineView(.animation(minimumInterval: nil, paused: scenePhase != .active)) { context in
-                        let _ = ScreenMotion.note(.animation)
+                        let _ = ScreenMotion.note(.animation, when: scenePhase == .active)
                         let period = 1.15 * max(0.05, motion.level.timeScale * motion.timeMultiplier)
                         let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
                         GeometryReader { geo in

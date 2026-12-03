@@ -82,7 +82,7 @@ struct MarkReveal: View {
                     .opacity(shown ? 1 : 0)
             } else {
                 TimelineView(.animation(paused: finished)) { context in
-                    let _ = ScreenMotion.note(.animation)
+                    let _ = ScreenMotion.note(.animation, when: !finished)
                     let ms = finished
                         ? MarkTimeline.totalMilliseconds
                         : context.date.timeIntervalSince(start) * 1000 / max(motion.seconds(1), 0.01)

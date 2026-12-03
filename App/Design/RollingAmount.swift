@@ -217,7 +217,7 @@ struct RollingDigits: View {
             let figures = glyphs(of: shownValue)
             ZStack {
                 TimelineView(.animation(paused: !rolling)) { context in
-                    let _ = ScreenMotion.note(.roll)
+                    let _ = ScreenMotion.note(.roll, when: rolling)
                     let t = rolling ? context.date.timeIntervalSince(planStart) : Double.infinity
                     let _ = censusFrame()
                     row(figures, at: t)

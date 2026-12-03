@@ -26,6 +26,8 @@ struct BankLinkView: View {
     @Environment(AppPreferences.self) private var preferences
     /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin efectos fuera de esta vista.
     @Environment(\.warmMount) private var warmMount
+    /// Montada por adelantado: qué parte (la cabecera, la hoja o las dos), para que ningún trozo sea largo.
+    @Environment(\.warmBankPart) private var warmBankPart
 
     @State private var importPreview: ImportPreview?
     @State private var importError: String?
@@ -324,9 +326,9 @@ struct BankLinkView: View {
             let balance = model.snapshot.balances[bank]
             BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
                             hidden: preferences.privateMode, headerShown: headerShown) {
-                header(lines: lines, balance: balance)
+                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
             } sheet: {
-                sheetContent
+                if warmBankPart != .header { sheetContent }
             }
         }
         .navigationTitle(bank.displayName)

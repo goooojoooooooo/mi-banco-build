@@ -68,6 +68,8 @@ struct HomeView: View {
     @State private var toastTask: Task<Void, Never>?
     /// La fila abierta por deslizamiento (solo una a la vez).
     @State private var openRow: UUID?
+    /// Lo que hacen las filas al tocarlas, siempre con lo de ahora (las filas no se rehacen si enseñan lo mismo).
+    @State private var rowActions = RowActions()
     /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
     @State private var fan: WalletFanRequest?
     /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
@@ -164,7 +166,8 @@ struct HomeView: View {
             }
             if searching {
                 SearchResults(index: snapshot.searchIndex, logoDomains: snapshot.logoDomains,
-                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom, onOpen: open)
+                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom,
+                              onOpen: { [rowActions] in rowActions.open($0) })
             } else if snapshot.total != nil || portfolio.hasPositions {
                 CardCarousel(snapshot: snapshot, links: model.homeLinks, cards: cards,
                              portfolioSummary: portfolio.summary,
@@ -392,9 +395,12 @@ struct HomeView: View {
         }
         // Solo la lista de Inicio lleva filas deslizables (ni el estado vacío ni la búsqueda).
         let rowBinding: Binding<UUID?>? = swipes ? $openRow : nil
-        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { id, flagged in flag(id, flagged) } : nil
+        let actions = rowActions
+        actions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
+                       flag: { id, flagged in flag(id, flagged) })
+        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { actions.flag($0, $1) } : nil
         return ListEntryView(entry: entry, logoDomain: domain, isFresh: fresh, zoom: zoom,
-                             onOpen: { id in self.open(id) }, onDeleteUnread: { id in deleteUnread(id) },
+                             onOpen: { actions.open($0) }, onDeleteUnread: { actions.deleteUnread($0) },
                              openRow: rowBinding, onFlag: onFlag)
     }
 
@@ -842,7 +848,7 @@ private struct SearchSwapFade: ViewModifier {
     func body(content: Content) -> some View {
         let fade = motion.seconds(0.22)
         content.keyframeAnimator(initialValue: 1.0, trigger: searching) { view, opacity in
-            let _ = ScreenMotion.note(.animation)
+            let _ = ScreenMotion.note(.animation, when: opacity != 1)
             view.opacity(opacity)
         } keyframes: { _ in
             KeyframeTrack {

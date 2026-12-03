@@ -316,8 +316,16 @@ final class TironesPantallasTests: XCTestCase {
         printWarm("en reposo")
         let w = warm()
         XCTAssertNotEqual(w["cortes"], "-", "No corrió ningún trozo: \(w)")
-        XCTAssertEqual(w["cortes"]?.split(separator: ",").count, 9, "No corrieron los nueve trozos: \(w)")
+        XCTAssertEqual(w["cortes"]?.split(separator: ",").count, 15, "No corrieron los quince trozos: \(w)")
         XCTAssertTrue((0...100).contains(Int(w["peorCorteMs"] ?? "") ?? -1), "Un trozo pasó de 100 ms: \(w)")
+        // Regla 7 (B): Inicio quieto tras su entrada, sin tocar nada. Ningún trozo empieza con algo moviéndose, y los
+        // trozos no esperan más de 2 s de fotogramas una vez acabada la entrada: lo único que puede frenarlos entonces es
+        // lo que la entrada deja en marcha (cifras que acaban de rodar) más los 0,5 s de calma. Si algo de Inicio se
+        // animara siempre en reposo, «esperas» crecería sin fin y esto fallaría (y «porque» dice qué fue).
+        XCTAssertEqual(w["moviendo"], "0", "Un trozo empezó con algo moviéndose: \(w)")
+        let hz = Int(w["hz"] ?? "") ?? 0
+        XCTAssertGreaterThan(hz, 0, "Falta la frecuencia del enlace: \(w)")
+        XCTAssertLessThanOrEqual(Int(w["esperas"] ?? "") ?? Int.max, 2 * hz, "Los trozos esperaron demasiado en reposo: \(w)")
         XCTAssertNotEqual(w["antes"], "-", "Falta lo de antes: \(w)")
         XCTAssertEqual(w["antes"], w["despues"], "La construcción adelantada cambió algo del libro o de fuera: \(w)")
     }
@@ -360,7 +368,7 @@ final class TironesPantallasTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
         let p = measure("inicio, deslizar calentando") { app.swipeUp() }
         printWarm("tras deslizar")
-        XCTAssertEqual(p["calentar"], "9", "Al deslizar no estaban los nueve trozos pendientes: \(p)")
+        XCTAssertEqual(p["calentar"], "15", "Al deslizar no estaban los quince trozos pendientes: \(p)")
         assertSmooth("inicio, deslizar calentando", p)
     }
 
@@ -382,11 +390,11 @@ final class TironesPantallasTests: XCTestCase {
         let header = element("bank-header-balance")
         XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "No se abrió la pantalla del banco")
         printWarm("tras el banco")
-        XCTAssertEqual(open["calentar"], "4", "Al tocar la tarjeta no estaban pendientes los cuatro de Gasto: \(open)")
+        XCTAssertEqual(open["calentar"], "6", "Al tocar la tarjeta no estaban pendientes los seis de Gasto y el presupuesto: \(open)")
         assertSmooth("banco calentando", open)
     }
 
-    /// No se movió (c): cambiar a Gasto con el último trozo pendiente (el del presupuesto) sin tirones.
+    /// No se movió (c): cambiar a Gasto con los últimos trozos pendientes (los del presupuesto) sin tirones.
     func testGastoMientrasSeCalientaSinTirones() throws {
         launch(["-MiBancoDemoWarmSplit", "gasto", "1"])
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
@@ -396,7 +404,7 @@ final class TironesPantallasTests: XCTestCase {
         let open = measure("gasto calentando") { tab.tap() }
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "La pestaña Gasto no se abrió")
         printWarm("tras Gasto")
-        XCTAssertEqual(open["calentar"], "1", "Al cambiar a Gasto no estaba pendiente el trozo del presupuesto: \(open)")
+        XCTAssertEqual(open["calentar"], "2", "Al cambiar a Gasto no estaban pendientes los dos trozos del presupuesto: \(open)")
         assertSmooth("gasto calentando", open)
     }
 
@@ -409,7 +417,7 @@ final class TironesPantallasTests: XCTestCase {
         XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
         let start = Date()
         let p = measure("inclinación calentando") { todo.tap() }
-        XCTAssertEqual(p["calentar"], "9", "Al empezar el barrido no estaban los nueve trozos pendientes: \(p)")
+        XCTAssertEqual(p["calentar"], "15", "Al empezar el barrido no estaban los quince trozos pendientes: \(p)")
         XCTAssertEqual(p["cortes"], "0", "Corrió un trozo con la tarjeta inclinándose: \(p)")
         // El barrido sigue hasta los 6 s: hasta entonces, ningún trozo (si el toque vuelve ya pasado, no hay nada que mirar
         // aquí: lo dice la ventana de medida y «moviendo»).
@@ -431,7 +439,7 @@ final class TironesPantallasTests: XCTestCase {
         let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
         XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
         let p = measure("llegada calentando") { todo.tap() }
-        XCTAssertEqual(p["calentar"], "9", "Al llegar el pago no estaban los nueve trozos pendientes: \(p)")
+        XCTAssertEqual(p["calentar"], "15", "Al llegar el pago no estaban los quince trozos pendientes: \(p)")
         XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "Tras la llegada no se calentó: \(warm())")
         printWarm("tras la llegada")
         XCTAssertEqual(warm()["moviendo"], "0", "Un trozo empezó con algo moviéndose: \(warm())")

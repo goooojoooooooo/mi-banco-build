@@ -105,7 +105,7 @@ private struct HeroBeat: ViewModifier {
         let spring = Spring(response: spec.response, dampingRatio: spec.dampingFraction)
         let back = spec.response * 2.2
         content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
-            let _ = ScreenMotion.note(.animation)
+            let _ = ScreenMotion.note(.animation, when: scale != 1)
             view.scaleEffect(scale, anchor: .leading)
         } keyframes: { _ in
             KeyframeTrack {
@@ -131,7 +131,7 @@ private struct ArrivalHalo: View {
             .padding(.vertical, -10)
             .padding(.trailing, 70)
             .keyframeAnimator(initialValue: 0.0, trigger: trigger) { view, opacity in
-                let _ = ScreenMotion.note(.animation)
+                let _ = ScreenMotion.note(.animation, when: opacity != 0)
                 view.opacity(opacity)
             } keyframes: { _ in
                 KeyframeTrack {
@@ -191,7 +191,7 @@ private struct ArrivalBadge: View {
                 .privacySensitive()
         }
         .keyframeAnimator(initialValue: Values(), trigger: run) { view, value in
-            let _ = ScreenMotion.note(.animation)
+            let _ = ScreenMotion.note(.animation, when: value.opacity > 0)
             view
                 .scaleEffect(value.scale, anchor: .trailing)
                 .offset(y: value.y)

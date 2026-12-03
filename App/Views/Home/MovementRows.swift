@@ -5,6 +5,22 @@ import MiBancoCore
 /// Tirones 2, ronda 2: una fila es igual si enseña lo mismo (los cierres son los mismos actos de siempre). Así, cuando
 /// Inicio se vuelve a evaluar sin que cambie su lista (al pasar a otra pestaña), sus filas no se rehacen: eso era la
 /// mayor parte del hueco al abrir Gasto (pilas del hilo principal: `MovementRowView.body`, `SwipeActionsRow.init`).
+/// Lo que hacen las filas de Inicio al tocarlas. Las filas no se rehacen si enseñan lo mismo (`Equatable`, que no mira
+/// los cierres): por eso no guardan el cierre de cuando se hicieron (que miraría un `RootView` viejo, por ejemplo aún
+/// con el bloqueo puesto, y no abriría nada), sino esta caja, que Inicio pone al día cada vez que se evalúa.
+@MainActor final class RowActions {
+    private(set) var open: (UUID) -> Void = { _ in }
+    private(set) var deleteUnread: (UUID) -> Void = { _ in }
+    private(set) var flag: (UUID, Bool) -> Void = { _, _ in }
+
+    func update(open: @escaping (UUID) -> Void, deleteUnread: @escaping (UUID) -> Void,
+                flag: @escaping (UUID, Bool) -> Void) {
+        self.open = open
+        self.deleteUnread = deleteUnread
+        self.flag = flag
+    }
+}
+
 extension ListEntryView: Equatable {
     nonisolated static func == (a: ListEntryView, b: ListEntryView) -> Bool {
         // SwiftUI compara las vistas en el hilo principal.
@@ -278,7 +294,7 @@ private struct IncomeArrivalCheck: ViewModifier {
         HStack(spacing: 6) {
             content
                 .keyframeAnimator(initialValue: CGFloat(0), trigger: slide) { view, x in
-                    let _ = ScreenMotion.note(.animation)
+                    let _ = ScreenMotion.note(.animation, when: x != 0)
                     view.offset(x: x)
                 } keyframes: { _ in
                     KeyframeTrack {
@@ -394,7 +410,7 @@ private struct RowSweep: View {
                     .init(color: .white.opacity(0), location: 0.7)],
             startPoint: UnitPoint(x: 0, y: 0.4), endPoint: UnitPoint(x: 1, y: 0.6))
             .keyframeAnimator(initialValue: Values(), trigger: trigger) { view, value in
-                let _ = ScreenMotion.note(.animation)
+                let _ = ScreenMotion.note(.animation, when: value.opacity > 0)
                 view
                     .offset(x: value.x * 440)
                     .opacity(value.opacity)

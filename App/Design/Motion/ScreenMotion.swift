@@ -15,8 +15,12 @@ enum ScreenMotion {
     private static let rolls = Atomic<Int>(0)
     private static let animations = Atomic<Int>(0)
 
-    /// Algo de este tipo se ha movido (una lectura de la inclinación, un fotograma).
-    static func note(_ kind: Kind) {
+    /// Algo de este tipo se ha movido (una lectura de la inclinación, un fotograma). Desde un cierre de dibujo, solo con
+    /// `when` cierto: el cierre de una `TimelineView` en pausa o de un `keyframeAnimator` quieto también se llama cada vez
+    /// que se evalúa la vista, y eso no es un fotograma de una animación en marcha. Cada sitio dice cuándo lo es: su
+    /// `TimelineView` no está en pausa, o su valor no es el de reposo (el de antes de empezar y el de al acabar).
+    static func note(_ kind: Kind, when moving: Bool = true) {
+        guard moving else { return }
         // `Atomic` no se copia: cada rama usa el suyo directamente.
         switch kind {
         case .tilt: _ = tilts.add(1, ordering: .relaxed)

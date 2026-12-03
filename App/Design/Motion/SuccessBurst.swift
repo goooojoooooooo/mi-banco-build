@@ -16,7 +16,7 @@ struct SuccessBurst: View {
         if motion.richEffects {
             // Una sola TimelineView, en pausa mientras no hay destello.
             TimelineView(.animation(paused: startedAt == nil)) { context in
-                let _ = ScreenMotion.note(.animation)
+                let _ = ScreenMotion.note(.animation, when: startedAt != nil)
                 let elapsed = startedAt.map { context.date.timeIntervalSince($0) } ?? 0
                 burst(elapsed / (0.64 * motion.timeMultiplier))
             }

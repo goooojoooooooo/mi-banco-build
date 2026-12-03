@@ -4,7 +4,8 @@ import XCTest
 ///
 /// Regla 2: el gráfico del mes de Gasto, dibujado a mano, se ve como el de Swift Charts. Se abre Gasto
 /// dos veces por caso (con `-MiBancoDemoChartReference`, el de antes; sin él, el de ahora) y se compara:
-/// - dónde quedan el área del dibujo y cada etiqueta (`perf-grafico`): a 1 pt como mucho;
+/// - dónde quedan las etiquetas de importe (en la imagen: cada línea de texto clara de la columna de la derecha): a 1 pt
+///   como mucho;
 /// - lo que dice VoiceOver (un solo elemento, la misma etiqueta y el mismo valor);
 /// - la imagen del gráfico ya quieto (cuántos píxeles cambian; las dos imágenes van adjuntas).
 /// Con el texto por defecto y el más grande, y con el sistema en claro y en oscuro (la app va siempre en oscuro).
@@ -24,7 +25,6 @@ final class TironesMismoAspectoTests: XCTestCase {
     }
 
     private struct Capture {
-        var frames: [String: [Double]]
         var label: String
         var value: String
         var image: UIImage
@@ -68,30 +68,51 @@ final class TironesMismoAspectoTests: XCTestCase {
             defer { last = now.pngRepresentation; image = now.image }
             return now.pngRepresentation == last
         }, "El gráfico no se quedó quieto")
-        let probe = element("perf-grafico")
-        XCTAssertTrue(waitUntil(10) { ((probe.value as? String) ?? "").contains("plot=") }, "Falta la sonda del gráfico")
-        var frames: [String: [Double]] = [:]
-        for pair in ((probe.value as? String) ?? "").split(separator: ";") {
-            let kv = pair.split(separator: "=", maxSplits: 1)
-            guard kv.count == 2 else { continue }
-            frames[String(kv[0])] = kv[1].split(separator: ",").compactMap { Double($0) }
-        }
-        let result = Capture(frames: frames, label: chart.label, value: (chart.value as? String) ?? "", image: image)
+        let result = Capture(label: chart.label, value: (chart.value as? String) ?? "", image: image)
         app.terminate()
         return result
+    }
+
+    /// Las etiquetas de importe en la imagen del gráfico: cada banda de filas con texto claro (más de 90 de 255) en el
+    /// 40 % de la derecha y por encima de la leyenda; su caja en puntos (x0, x1, y0, y1).
+    private func labelBoxes(_ image: UIImage) -> [[Double]] {
+        guard let cg = image.cgImage else { return [] }
+        let w = cg.width, h = cg.height
+        let data = rgba(cg)
+        func bright(_ x: Int, _ y: Int) -> Bool {
+            let i = (y * w + x) * 4
+            return max(data[i], data[i + 1], data[i + 2]) > 90
+        }
+        let x0 = Int(Double(w) * 0.6)
+        var bands: [(Int, Int)] = []
+        for y in 0..<Int(Double(h) * 0.75) where (x0..<w).contains(where: { bright($0, y) }) {
+            if let last = bands.last, y - last.1 <= 2 { bands[bands.count - 1].1 = y } else { bands.append((y, y)) }
+        }
+        let s = Double(image.scale)
+        return bands.map { band in
+            var lo = w, hi = 0
+            for y in band.0...band.1 {
+                for x in x0..<w where bright(x, y) {
+                    lo = min(lo, x)
+                    hi = max(hi, x)
+                }
+            }
+            return [Double(lo) / s, Double(hi) / s, Double(band.0) / s, Double(band.1) / s]
+        }
+    }
+
+    private func rgba(_ image: CGImage) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return data
     }
 
     /// Píxeles que cambian (algún canal más de 24 de 255) entre dos imágenes del mismo tamaño.
     private func changedPixels(_ a: UIImage, _ b: UIImage) -> (changed: Int, total: Int, worst: Int)? {
         guard let ca = a.cgImage, let cb = b.cgImage, ca.width == cb.width, ca.height == cb.height else { return nil }
-        func rgba(_ image: CGImage) -> [UInt8] {
-            var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
-            let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8,
-                                    bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            return data
-        }
         let pa = rgba(ca), pb = rgba(cb)
         var changed = 0, worst = 0
         for i in stride(from: 0, to: pa.count, by: 4) {
@@ -114,13 +135,14 @@ final class TironesMismoAspectoTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        print("TIRONES2 gráfico \(name) antes: \(before.frames.sorted { $0.key < $1.key })")
-        print("TIRONES2 gráfico \(name) ahora: \(after.frames.sorted { $0.key < $1.key })")
-        XCTAssertEqual(Set(before.frames.keys), Set(after.frames.keys), "«\(name)»: no salen las mismas piezas")
-        for (key, old) in before.frames {
-            guard let new = after.frames[key], new.count == 4, old.count == 4 else { continue }
-            let worst = zip(old, new).map { abs($0 - $1) }.max() ?? 0
-            XCTAssertLessThanOrEqual(worst, 1, "«\(name)»: «\(key)» se movió \(worst) pt: antes \(old), ahora \(new)")
+        let old = labelBoxes(before.image), new = labelBoxes(after.image)
+        print("TIRONES2 gráfico \(name) etiquetas antes: \(old)")
+        print("TIRONES2 gráfico \(name) etiquetas ahora: \(new)")
+        XCTAssertFalse(old.isEmpty, "«\(name)»: no se encontraron las etiquetas")
+        XCTAssertEqual(old.count, new.count, "«\(name)»: no salen las mismas etiquetas")
+        for (a, b) in zip(old, new) {
+            let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 0
+            XCTAssertLessThanOrEqual(worst, 1, "«\(name)»: una etiqueta se movió \(worst) pt: antes \(a), ahora \(b)")
         }
         XCTAssertEqual(before.label, after.label, "«\(name)»: VoiceOver no dice lo mismo")
         XCTAssertEqual(before.value, after.value, "«\(name)»: el valor para VoiceOver cambió")

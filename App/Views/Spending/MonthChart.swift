@@ -122,7 +122,6 @@ struct MonthChart: View {
                         .stroke(Self.previousColor, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3, 4]))
                     month(points: series.current.map(scale.point), floor: geo.size.height)
                 }
-                .chartProbe("plot")
             }
             if !ticks.isEmpty {
                 // La columna de etiquetas: tan ancha como la más ancha; cada una centrada en su línea.
@@ -133,14 +132,12 @@ struct MonthChart: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.label3)
                             .fixedSize()
-                            .chartProbe("etiqueta\(tick)")
                             .alignmentGuide(.top) { d in d.height / 2 - ChartScale.y(tick, height: 124, top: top) }
                     }
                 }
                 .frame(height: 124, alignment: .topLeading)
             }
         }
-        .coordinateSpace(.named(ChartScale.space))
         .opacity(on ? 1 : 0)
         .animation(draws(.easeOut(duration: motion.seconds(0.4))), value: on)
     }
@@ -170,7 +167,6 @@ struct MonthChart: View {
                         Text(hidden ? "•••" : formatEURWhole(cents))
                             .font(.caption2)
                             .foregroundStyle(Theme.label3)
-                            .chartProbe("etiqueta\(cents)")
                     }
                 }
             }
@@ -185,12 +181,9 @@ struct MonthChart: View {
                             .map { CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y) }
                     }
                     month(points: points, floor: frame.maxY)
-                    Color.clear.frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
-                        .chartProbe("plot")
                 }
             }
         }
-        .coordinateSpace(.named(ChartScale.space))
         .opacity(on ? 1 : 0)
         .animation(draws(.easeOut(duration: motion.seconds(0.4))), value: on)
     }
@@ -214,7 +207,7 @@ struct MonthChart: View {
                     .stroke(Theme.label, lineWidth: 1.2)
                     .frame(width: 8, height: 8)
                     .keyframeAnimator(initialValue: RingPulse(), trigger: motion.richEffects ? draw : 0) { content, value in
-                        let _ = ScreenMotion.note(.animation)
+                        let _ = ScreenMotion.note(.animation, when: value.opacity > 0)
                         content.scaleEffect(value.scale).opacity(value.opacity)
                     } keyframes: { _ in
                         KeyframeTrack(\.opacity) {
@@ -236,7 +229,7 @@ struct MonthChart: View {
                     .fill(Theme.label)
                     .frame(width: 6.4, height: 6.4)
                     .keyframeAnimator(initialValue: DotPop(), trigger: draw) { content, value in
-                        let _ = ScreenMotion.note(.animation)
+                        let _ = ScreenMotion.note(.animation, when: value.scale != 1 || value.opacity != 1)
                         content.scaleEffect(value.scale).opacity(value.opacity)
                     } keyframes: { _ in
                         KeyframeTrack(\.opacity) {
@@ -274,51 +267,10 @@ extension DemoMode {
     static var chartReference: Bool { isActive && arguments.contains("-MiBancoDemoChartReference") }
 }
 
-/// Solo DEBUG: dónde quedan el área del dibujo y cada etiqueta, en el espacio del gráfico (`perf-grafico`), para comparar
-/// el gráfico a mano con el de Swift Charts.
-@MainActor @Observable final class ChartProbe {
-    static let shared = ChartProbe()
-    var frames: [String: CGRect] = [:]
-
-    var summary: String {
-        func r(_ v: CGFloat) -> String { String(format: "%.1f", v) }
-        return frames.sorted { $0.key < $1.key }
-            .map { "\($0.key)=\(r($0.value.minX)),\(r($0.value.minY)),\(r($0.value.width)),\(r($0.value.height))" }
-            .joined(separator: ";")
-    }
-}
-
-/// Solo DEBUG y solo con `-MiBancoDemoPerfJourneys`: lo que midió `ChartProbe`.
-struct PerfChartElement: View {
-    var body: some View {
-        if DemoMode.measuresJourneys {
-            Color.clear
-                .frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityIdentifier("perf-grafico")
-                .accessibilityValue(ChartProbe.shared.summary)
-                .allowsHitTesting(false)
-        }
-    }
-}
 #endif
-
-extension View {
-    /// Solo DEBUG: apunta en `ChartProbe` dónde queda esta pieza del gráfico; en Release no hace nada.
-    @ViewBuilder fileprivate func chartProbe(_ key: String) -> some View {
-        #if DEBUG
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChartScale.space)) } action: { frame in
-            ChartProbe.shared.frames[key] = frame
-        }
-        #else
-        self
-        #endif
-    }
-}
 
 /// La escala del gráfico: días (`0…days`) de izquierda a derecha y céntimos (`0…top`) de abajo arriba.
 private struct ChartScale {
-    static let space = "grafico"
     let size: CGSize
     let days: Int
     let top: Int

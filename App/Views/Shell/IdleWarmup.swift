@@ -26,7 +26,11 @@ extension EnvironmentValues {
     @Entry var warmMount = false
     /// La carcasa está quieta: sin bloqueo, sin su fundido, sin arranque ni marca que vuela, sin tapa, escena activa.
     @Entry var shellSettled = false
+    /// Montada por adelantado, la pantalla de un banco: entera o solo una de sus dos partes (siempre entera de verdad).
+    @Entry var warmBankPart = WarmBankPart.whole
 }
+
+enum WarmBankPart: Sendable { case whole, header, sheet }
 
 @MainActor @Observable final class IdleWarmup {
     static let shared = IdleWarmup()
@@ -34,7 +38,8 @@ extension EnvironmentValues {
     /// Las piezas, en orden: primero el banco (el vuelo de la tarjeta es la primera queja), luego Gasto y lo que aparece
     /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
     enum Piece: String, CaseIterable, Hashable, Sendable {
-        case pila, navegacion, bancoPiezas, bancoCuerpo, banco, grafico, gastoPiezas, gasto, presupuesto
+        case pilaUIKit, pila, titulo, navegacion, bancoPiezas, bancoCabecera, bancoHoja, bancoCuerpo, banco, grafico,
+             gastoArriba, gastoAbajo, gasto, campo, presupuesto
     }
 
     /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
@@ -174,7 +179,12 @@ extension EnvironmentValues {
             sinceTilt: motionAt[.tilt].map { now - $0 },
             sinceRoll: motionAt[.roll].map { now - $0 },
             sinceAnimation: motionAt[.animation].map { now - $0 })
-        guard IdleWarmPolicy.canRun(inputs) else { return false }
+        guard IdleWarmPolicy.canRun(inputs) else {
+            #if DEBUG
+            noteWait(inputs)
+            #endif
+            return false
+        }
         #if DEBUG
         if splitHolds { return false }
         #endif
@@ -230,6 +240,24 @@ extension EnvironmentValues {
         return split.after.map { sequence.done.contains($0) } ?? true
     }
 
+    /// Fotogramas en los que un trozo esperaba (sin contar los libres entre trozos), ya terminada la entrada de Inicio y
+    /// con la carcasa quieta, por lo que lo frenó; y fotogramas por segundo del enlace.
+    @ObservationIgnored private var waits: [String: Int] = [:]
+    @ObservationIgnored private var hz = 0
+
+    private func noteWait(_ i: IdleWarmInputs) {
+        guard i.shellSettled, i.homeEntranceOver else { return }
+        let q = IdleWarmPolicy.quietAfterTouch
+        let reason: String
+        if i.fingersDown > 0 || (i.sinceLastTouch ?? q) < q { reason = "toque" }
+        else if i.cardFlying || i.sheetOpen || i.transitionLeft > 0 { reason = "transicion" }
+        else if (i.sinceTilt ?? q) < q { reason = "inclinacion" }
+        else if (i.sinceRoll ?? q) < q { reason = "cifras" }
+        else if (i.sinceAnimation ?? q) < q { reason = "animacion" }
+        else { reason = "otro" }
+        waits[reason, default: 0] += 1
+    }
+
     private func sliceStarted(_ piece: Piece, at now: CFTimeInterval) {
         slicePiece = piece
         sliceAt = now
@@ -244,6 +272,7 @@ extension EnvironmentValues {
     }
 
     private func recordFrame(_ now: CFTimeInterval) {
+        if hz == 0, let link { hz = Int((1 / max(link.duration, 0.001)).rounded()) }
         // El fotograma siguiente a quitar una pieza: lo que costó quitarla.
         guard let start = unmountAt, sliceAt == nil, sequence.mounted == nil else { return }
         if !slices.isEmpty, slices[slices.count - 1].unmountMs == nil {
@@ -262,6 +291,9 @@ extension EnvironmentValues {
             "hecho=\(sequence.isFinished ? 1 : 0)", "sujeto=\(held ? 1 : 0)", "pendientes=\(pendingCount)",
             "cortes=\(list.isEmpty ? "-" : list.joined(separator: ","))", "peorCorteMs=\(r(worst))",
             "sumaMs=\(r(slices.map { $0.mountMs + ($0.unmountMs ?? 0) }.reduce(0, +)))", "moviendo=\(slicesWhileMoving)",
+            "esperas=\(waits.values.reduce(0, +))",
+            "porque=\(waits.isEmpty ? "-" : waits.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ","))",
+            "hz=\(hz)",
             "antes=\(debugBefore)", "despues=\(debugAfter)",
         ].joined(separator: ";")
     }
@@ -393,7 +425,6 @@ struct IdleWarmupHost: View {
             }
             #if DEBUG
             PerfWarmElement()
-            PerfChartElement()
             #endif
         }
         .allowsHitTesting(false)
@@ -505,6 +536,18 @@ final class WarmAccessibilityVoid: UIView {
     override func accessibilityElementCount() -> Int { 0 }
 }
 
+/// La primera pila de navegación de UIKit del proceso (su controlador y su barra), sin nada de SwiftUI dentro.
+private struct WarmUIKitStack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let stack = UINavigationController(rootViewController: UIViewController())
+        stack.view.accessibilityElementsHidden = true
+        stack.view.isUserInteractionEnabled = false
+        return stack
+    }
+
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
+}
+
 /// Dentro de una pila de navegación montada por adelantado: UIKit aloja la pila (su barra y su contenido) en su propio
 /// controlador, al que no llegan los modificadores de accesibilidad de SwiftUI de fuera. Esta vista vacía busca ese
 /// controlador al entrar en la ventana y lo oculta entero para la accesibilidad (`accessibilityElementsHidden`).
@@ -540,9 +583,19 @@ private struct IdleWarmPiece: View {
 
     var body: some View {
         switch piece {
+        case .pilaUIKit:
+            // Lo de UIKit de una pila de navegación (el controlador y su barra), antes que la de SwiftUI.
+            WarmUIKitStack()
         case .pila:
             // La primera pila de navegación del proceso, sola (con su barra, sin nada en ella).
             NavigationStack { Color.clear.warmInert(true).background(WarmStackHider()) }
+        case .titulo:
+            NavigationStack {
+                Color.clear
+                    .warmInert(true)
+                    .background(WarmStackHider())
+                    .navigationTitle(" ")
+            }
         case .navegacion:
             NavigationStack {
                 Color.clear
@@ -558,6 +611,12 @@ private struct IdleWarmPiece: View {
             }
         case .bancoPiezas:
             bankPieces
+        case .bancoCabecera:
+            BankLinkView(model: model, portfolio: portfolio, bank: bank)
+                .environment(\.warmBankPart, .header)
+        case .bancoHoja:
+            BankLinkView(model: model, portfolio: portfolio, bank: bank)
+                .environment(\.warmBankPart, .sheet)
         case .bancoCuerpo:
             // La pantalla del banco sin su pila (así el trozo del banco entero se queda en el tope).
             BankLinkView(model: model, portfolio: portfolio, bank: bank)
@@ -581,10 +640,17 @@ private struct IdleWarmPiece: View {
                 MonthChart(series: page.series, title: page.title, previousTitle: page.previousTitle)
                     .padding(.horizontal, Theme.Space.gutter)
             }
-        case .gastoPiezas:
-            spendingPieces
+        case .gastoArriba:
+            spendingTop
+        case .gastoAbajo:
+            spendingBottom
         case .gasto:
             SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+        case .campo:
+            AmountField(id: BudgetScope.month, text: .constant("100,00"), focused: $focus, placeholder: "Sin límite",
+                        label: "Presupuesto del mes", identifier: "presupuestos.mes", saved: true, stacked: false,
+                        onSubmit: {})
+                .padding(.horizontal, 16)
         case .presupuesto:
             VStack(spacing: 12) {
                 AmountField(id: BudgetScope.month, text: .constant("100,00"), focused: $focus, placeholder: "Sin límite",
@@ -632,12 +698,19 @@ private struct IdleWarmPiece: View {
         }
     }
 
-    @ViewBuilder private var spendingPieces: some View {
+    @ViewBuilder private var spendingTop: some View {
         if let page {
             VStack(alignment: .leading, spacing: 0) {
                 MonthSelector(title: page.title, canGoBack: true, canGoForward: false) { _ in }
                 SpendingTotal(cents: page.month.totalCents, monthName: page.title)
                 SpendingSentences(comparison: page.comparison, forecast: page.forecast)
+            }
+        }
+    }
+
+    @ViewBuilder private var spendingBottom: some View {
+        if let page {
+            VStack(alignment: .leading, spacing: 0) {
                 BudgetBar(status: budget, name: "Presupuesto del mes")
                 ForEach(Array(page.rows.prefix(8).enumerated()), id: \.element.id) { i, row in
                     CategoryRow(row: row, index: i, markName: page.markName)

@@ -215,7 +215,7 @@ struct RollStartVeil: ViewModifier {
         let wait = veils ? motion.seconds(0.15) : 0.001
         let show = motion.seconds(0.05)
         content.keyframeAnimator(initialValue: 1.0, trigger: entrance.token) { view, opacity in
-            let _ = ScreenMotion.note(.animation)
+            let _ = ScreenMotion.note(.animation, when: opacity != 1)
             view.opacity(opacity)
         } keyframes: { _ in
             KeyframeTrack {

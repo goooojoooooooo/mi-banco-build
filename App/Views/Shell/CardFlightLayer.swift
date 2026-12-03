@@ -15,9 +15,11 @@ import MiBancoCore
 ///      `labelDestination`), siguiéndolo mientras la cabecera hace su propia entrada; el logo crece de 26 a 28 pt;
 ///    - se eleva 20 pt a mitad de camino, se inclina 9° hacia atrás y gira apenas 6° × (0,6 + 0,4·D);
 ///    - su saldo pequeño se apaga entre el 55 % y el 85 %: nunca a la vez que el saldo grande de la cabecera;
-/// 3. en cuanto llega (a menos de 1 pt, lo que dibuja de verdad; `FlightClock`), sin tiempo muerto: `landed = true` y
-///    fundido cruzado con `motion.fade`, la cabecera entra mientras la copia se va, con los dos rótulos en el mismo sitio.
-///    Mientras se funde ya no pasa de largo (el rebote del muelle se queda en la llegada): ningún rótulo fantasma.
+/// 3. en cuanto llega en un fotograma dibujado (su rótulo a menos de 0,8 pt de su sitio, o el muelle ya en la llegada:
+///    la regla de Core `FlightLanding`, que apunta `FlightClock`), sin tiempo muerto: `landed = true` y fundido cruzado
+///    con `motion.fade`, la cabecera entra mientras la copia se va, con los dos rótulos en el mismo sitio. La copia
+///    nunca se dibuja pasada la llegada (el rebote del muelle no se dibuja: `FlightLanding.drawn`) y, al fundirse,
+///    queda clavada en ella: ningún rótulo fantasma ni paso atrás.
 /// La cara de la tarjeta se ve en TODO el vuelo. Si la cabecera no apunta su sitio a tiempo, la copia se funde donde
 /// está y la cabecera aparece igual. Con Reducir movimiento no hay vuelo: la pantalla del banco entra con un fundido.
 /// Se cancela al bloquear, al salir de primer plano o si se abre la hoja única (`cancel`). El saldo de la copia sigue
@@ -33,6 +35,10 @@ struct CardFlightLayer: View {
     @State private var route: FlightRoute?
     @State private var progress: CGFloat = 0
     @State private var fading = false
+    /// Cierre, ronda 3: desde el primer fotograma del fundido la copia se dibuja exactamente al final de su ruta. Cambia
+    /// sin animación (el fundido solo anima la opacidad): si fuera con el fundido, la copia se deslizaría todo el
+    /// fundido desde donde la pilló el posado (el rebote del muelle) hasta su sitio, y se verían dos rótulos.
+    @State private var pinned = false
     @State private var run = 0
     /// Lo que la copia ha DIBUJADO de su avance: el vuelo se posa cuando llega de verdad.
     @State private var clock = FlightClock()
@@ -54,7 +60,8 @@ struct CardFlightLayer: View {
                           cardWidth: current.source.width)
                     .frame(width: current.source.width, height: current.source.height)
                     .modifier(CardFlightEffect(progress: progress, travel: route.travel, distance: route.distance,
-                                               fading: fading))
+                                               fading: fading, pinned: pinned))
+                    .demoLandingSlide(fading: fading)
                     .position(x: current.source.midX, y: current.source.midY)
                     .opacity(fading ? 0 : 1)
                     .accessibilityHidden(true)
@@ -109,6 +116,7 @@ struct CardFlightLayer: View {
         route = nil
         progress = 0
         fading = false
+        pinned = false
         clock.reset()
         run += 1
     }
@@ -130,6 +138,9 @@ struct CardFlightLayer: View {
             withAnimation(motion.fade) { fading = true }
             try? await Task.sleep(for: .seconds(motion.fadeDuration))
             land(onHeader: false)
+            #if DEBUG
+            PantallasProbe.shared.finishLanding()
+            #endif
             clear()
             return
         }
@@ -138,8 +149,8 @@ struct CardFlightLayer: View {
         withAnimation(.spring(response: spec.response, dampingFraction: spec.dampingFraction)) { progress = 1 }
         // Mientras vuela, sigue a la cabecera (hace su propia entrada y sube unos puntos): la ruta no se anima, el avance
         // del muelle la multiplica, así que cada ajuste es de una fracción de punto por fotograma. Se posa en cuanto lo
-        // DIBUJADO está a menos de 1 pt de la llegada (`FlightClock`); el plazo de 1,5 × la respuesta solo es un respaldo
-        // por si la copia dejara de dibujarse.
+        // DIBUJADO ha llegado (`FlightClock.arrived`, decidido en el propio fotograma); el plazo
+        // de 1,5 × la respuesta solo es un respaldo por si la copia dejara de dibujarse.
         let backstop = Date().addingTimeInterval(spec.response * 1.5)
         while Date() < backstop {
             try? await Task.sleep(for: .milliseconds(8))
@@ -152,17 +163,44 @@ struct CardFlightLayer: View {
                 continue
             }
             #endif
-            if clock.remaining(over: route?.length ?? 0) < 1 { break }
+            // Cierre, ronda 3 (arreglos, I-2): se posa en cuanto la copia ha llegado en algún fotograma DIBUJADO
+            // (`FlightClock.arrived`, con la regla de Core `FlightLanding`: su rótulo a menos de `landingTolerance` de su
+            // sitio, o ya cruzada la llegada). El bucle solo lo lee. Antes miraba cada 8 ms si el fotograma de ese
+            // momento caía en la banda de ±0,8 pt: si no veía ninguno (con «Expresivo» cruza 1–3 pt por fotograma), la
+            // copia hacía el rebote entero y se posaba de vuelta, ~0,3 s tarde (corrida 46873078048).
+            if clock.arrived { break }
         }
+        #if DEBUG
+        PantallasProbe.shared.noteLandingRoute(progress: clock.presented, length: route?.length ?? 0)
+        #endif
+        // Cierre, ronda 3: la copia se clava al final de su ruta en este mismo instante, sin animación.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { pinned = true }
         // Fundido cruzado con los dos rótulos en el mismo sitio: la cabecera entra mientras la copia se va.
         withAnimation(motion.fade) {
             fading = true
             land(onHeader: true)
         }
-        try? await Task.sleep(for: .seconds(motion.fadeDuration))
+        // Cierre, ronda 3: mientras se funde, la ruta sigue al rótulo de la cabecera en cada fotograma (la cabecera aún
+        // asienta unas décimas): los dos rótulos coinciden en todo el fundido.
+        let fadeEnd = Date().addingTimeInterval(motion.fadeDuration)
+        while Date() < fadeEnd {
+            try? await Task.sleep(for: .milliseconds(8))
+            if Task.isCancelled { break }
+            if let now = routeToHeader(for: request), now != route { route = now }
+        }
+        #if DEBUG
+        PantallasProbe.shared.finishLanding()
+        #endif
         guard !Task.isCancelled else { return }
         clear()
     }
+
+    /// Cierre, ronda 3: a qué distancia (pt) del sitio del rótulo de la cabecera puede estar DIBUJADO el de la copia para
+    /// posarse. Al posarse la copia se clava en su sitio: el salto es siempre menor que esto y hacia delante (la copia
+    /// nunca se dibuja pasada la llegada, `FlightLanding.drawn`).
+    static let landingTolerance: CGFloat = 0.8
 
     /// `onHeader`: la copia voló hasta el sitio de la cabecera; si no, se fundió donde estaba (respaldo sin destino).
     private func land(onHeader: Bool) {
@@ -175,9 +213,10 @@ struct CardFlightLayer: View {
         } else {
             LaunchProbe.shared.cardFadesWithoutDestination += 1
         }
-        PantallasProbe.shared.flightsFinished += 1
-        // Al empezar el fundido: qué banco, cuánto separa el rótulo DIBUJADO de la copia del de la cabecera, cuánto se
-        // ve el saldo pequeño en el último fotograma dibujado, si la tarjeta queda centrada y cuánto estuvo quieta.
+        // Al empezar el fundido: qué banco, cuánto se ve el saldo pequeño en el último fotograma dibujado, si la tarjeta
+        // queda centrada y cuánto estuvo quieta. Cuánto separa el rótulo de la copia del de la cabecera se mide en el
+        // primer fotograma del fundido cruzado (`CopyLabelProbe`), que es cuando se ven los dos; `vuelosAcabados` sube
+        // al acabar el fundido (`finishLanding`).
         if onHeader {
             PantallasProbe.shared.recordLanding(bank: current?.bank, labelDestination: flight.labelDestination)
         }
@@ -189,6 +228,7 @@ struct CardFlightLayer: View {
         current = nil
         route = nil
         fading = false
+        pinned = false
     }
 
     private func cancel() {
@@ -204,17 +244,26 @@ struct CardFlightLayer: View {
 /// no redibuja nada; el vuelo lo lee para posarse cuando la copia llega de verdad.
 @MainActor final class FlightClock {
     private(set) var presented: CGFloat = 0
+    /// Cierre, ronda 3 (arreglos, I-2): si la copia ya ha llegado en algún fotograma dibujado (`FlightLanding`, Core).
+    private var landing: FlightLanding
 
-    func note(_ k: CGFloat) -> Bool {
+    init() {
+        landing = FlightLanding(tolerance: Double(CardFlightLayer.landingTolerance))
+    }
+
+    var arrived: Bool { landing.arrived }
+
+    /// Lo apunta la copia en cada fotograma que dibuja: su avance `k` y a cuánto (pt) está su rótulo de su sitio.
+    func note(_ k: CGFloat, gap: CGFloat) -> Bool {
         presented = k
+        landing.note(progress: Double(k), gap: Double(gap))
         return true
     }
 
-    func reset() { presented = 0 }
-
-    /// Lo que le falta (pt) para llegar en una ruta de `length` pt. Cuenta solo lo que falta: el rebote del muelle pasa
-    /// de largo menos del 1 % (unos 1,5 pt) y vuelve; esperar a que se calme dejaba la tarjeta quieta casi 0,7 s.
-    func remaining(over length: CGFloat) -> CGFloat { max(0, 1 - presented) * max(length, 0) }
+    func reset() {
+        presented = 0
+        landing.reset()
+    }
 }
 
 /// A dónde va la copia: cuánto se desplaza la tarjeta, cuánto se ensancha y dónde acaba su rótulo dentro de ella.
@@ -231,6 +280,17 @@ struct FlightRoute: Equatable {
     /// Lo lejos que va (0…1) y el recorrido (pt).
     var distance: CGFloat
     var length: CGFloat
+
+    /// Cierre, ronda 3: lo lejos (pt) que está el rótulo DIBUJADO de su sitio final con el avance dibujado `k` (0…1, el
+    /// de `FlightLanding.drawn`: aquí no se vuelve a recortar): el recorrido de la tarjeta, el del rótulo dentro de
+    /// ella, su pequeño ajuste al despegar y el arco (`CardFlightEffect` sube la tarjeta `20 × arc`). Es lo que mide la
+    /// regla del aterrizaje.
+    func labelGap(at k: CGFloat) -> CGFloat {
+        let rest = 1 - k
+        let dx = (travel.x + labelTo.x - labelFrom.x) * rest + 2 * rest
+        let dy = travel.y * rest + rest + 20 * sin(.pi * k)
+        return hypot(dx, dy)
+    }
 
     /// Dónde está el rótulo dentro de la tarjeta tocada (lo midió el abanico; si no, el sitio de la maqueta).
     static func labelOffset(in request: CardFlight.Request) -> CGPoint {
@@ -305,6 +365,16 @@ private struct CardFlyer: View {
         return Double(max(0, min(1, (0.85 - k) / 0.30)))
     }
 
+    /// Solo DEBUG (`-MiBancoDemoLandingLabelShifted`, cierre, ronda 2): un rótulo doble de verdad (la copia se posa 4 pt
+    /// por debajo del de la cabecera), para ver en rojo su prueba. En Release, siempre 0.
+    static var demoLabelShift: CGFloat {
+        #if DEBUG
+        DemoMode.landingLabelShifted ? 4 : 0
+        #else
+        0
+        #endif
+    }
+
     /// El rótulo: siempre a la vista (`-MiBancoDemoOldFlightFace`, solo DEBUG: el defecto de antes, apagado al 34 %).
     static func labelOpacity(at k: CGFloat) -> Double {
         #if DEBUG
@@ -314,14 +384,15 @@ private struct CardFlyer: View {
     }
 
     var body: some View {
-        let k = min(max(progress, 0), 1)
+        // El avance con que se dibuja este fotograma, ya recortado a 0…1 (`FlightLanding.drawn`, en `CardFlightEffect`).
+        let k = progress
         let label = Self.labelOpacity(at: progress)
         let balance = Self.balanceOpacity(at: progress)
-        let _ = clock.note(progress)
+        let _ = clock.note(progress, gap: route.length > 0 ? route.labelGap(at: progress) : .infinity)
         let _ = probe(label, balance: balance)
         let scale = 1 + (route.widthScale - 1) * k
         let labelAt = CGPoint(x: route.labelFrom.x + (route.labelTo.x - route.labelFrom.x) * k,
-                              y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k)
+                              y: route.labelFrom.y + (route.labelTo.y - route.labelFrom.y) * k + Self.demoLabelShift * k)
         ZStack(alignment: .topLeading) {
             CardSurface(material: card.material, moves: false)
                 // Las esquinas se recortan contra la escala horizontal: escaladas, siguen siendo redondas.
@@ -359,7 +430,7 @@ private struct CardFlyer: View {
             }
             .frame(width: route.labelWidth, alignment: .leading)
             .fixedSize(horizontal: route.labelWidth == nil, vertical: true)
-            .modifier(CopyLabelProbe())
+            .modifier(CopyLabelProbe(fading: fading, progress: k))
             .offset(x: labelAt.x, y: labelAt.y)
             .opacity(label)
         }
@@ -369,11 +440,12 @@ private struct CardFlyer: View {
     private func probe(_ labelOpacity: Double, balance: Double) -> Bool {
         #if DEBUG
         if DemoMode.isActive {
-            // Mientras la copia espera quieta a la cabecera (ruta sin recorrido) no ha «llegado» a ningún sitio: si no,
-            // la sonda contaría como tiempo muerto todo el vuelo.
-            let left = route.length > 0 ? clock.remaining(over: route.length) : .infinity
+            // Cierre, ronda 4 (M-A): la llegada de la sonda es la del aterrizaje, la que `clock.note` acaba de decidir
+            // en este mismo fotograma con la regla de Core (`FlightLanding`); la sonda no tiene otra. Mientras la copia
+            // espera quieta a la cabecera (ruta sin recorrido) su hueco es infinito y no ha llegado: si no, la sonda
+            // contaría como tiempo muerto todo el vuelo.
             PantallasProbe.shared.recordFlightFrame(labelOpacity: labelOpacity, balanceOpacity: balance,
-                                                    remaining: left, fading: fading)
+                                                    arrived: clock.arrived, fading: fading)
         }
         #endif
         return true
@@ -381,7 +453,7 @@ private struct CardFlyer: View {
 }
 
 extension EnvironmentValues {
-    /// Lo avanzado del vuelo para la copia que vuela (puede pasar un poco de 1 con el rebote del muelle).
+    /// El avance con que se DIBUJA la copia que vuela (0…1, `FlightLanding.drawn`: nunca pasa de la llegada).
     @Entry var cardFlightProgress: CGFloat = 0
     /// La copia se está fundiendo al aterrizar.
     @Entry var cardFlightFading = false
@@ -395,6 +467,8 @@ private struct CardFlightEffect: ViewModifier, Animatable {
     let travel: CGPoint
     let distance: CGFloat
     let fading: Bool
+    /// Cierre, ronda 3: clavada al final de su ruta (desde el primer fotograma del fundido).
+    let pinned: Bool
 
     nonisolated var animatableData: CGFloat {
         get { progress }
@@ -402,9 +476,12 @@ private struct CardFlightEffect: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        // Al fundirse ya no pasa de largo: el rebote del muelle se queda en la llegada (ningún rótulo fantasma).
-        let k = min(max(progress, 0), fading ? 1 : 1.15)
-        let arc = sin(.pi * min(k, 1))
+        // Cierre, ronda 4 (I-A): el avance dibujado lo da Core (`FlightLanding.drawn`). Mientras vuela nunca pasa de la
+        // llegada (el rebote del muelle no se dibuja); clavada (ronda 3), exactamente en ella, pase lo que pase con el
+        // muelle y sin animar el cambio. Así clavarse nunca es un paso atrás. Con este mismo valor mide la copia su
+        // hueco (`CardFlyer` lo lee del entorno y lo apunta en `FlightClock.note`).
+        let k = CGFloat(FlightLanding.drawn(progress: Double(progress), pinned: pinned))
+        let arc = sin(.pi * k)
         let spin = 6 * (0.6 + 0.4 * distance) * arc
         content
             .environment(\.cardFlightProgress, k)
@@ -412,17 +489,68 @@ private struct CardFlightEffect: ViewModifier, Animatable {
             .rotation3DEffect(.degrees(9 * arc), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotationEffect(.degrees(spin))
             .offset(x: travel.x * k, y: travel.y * k - 20 * arc)
+            // Cierre, ronda 3: clavarse no se anima nunca (aunque llegue en la misma actualización que el fundido).
+            .animation(nil, value: pinned)
     }
 }
+
+extension View {
+    /// Solo DEBUG (`-MiBancoDemoLandingCopySlides`): mete el defecto del deslizamiento. Sin la bandera, y en Release, no
+    /// cambia nada.
+    @ViewBuilder func demoLandingSlide(fading: Bool) -> some View {
+        #if DEBUG
+        if DemoMode.landingCopySlides {
+            modifier(DemoLandingSlide(phase: fading ? 1 : 0))
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+#if DEBUG
+/// Solo DEBUG (`-MiBancoDemoLandingCopySlides`, cierre, ronda 3, arreglos): la copia vuela `distance` pt más abajo de su
+/// sitio y, dentro del fundido, se desliza hasta él (avanza con el fundido, `phase` de 0 a 1). Es un deslizamiento con
+/// los dos rótulos a la vista. Ronda 4 (M-B): 4 pt, inconfundible. Con 1 pt la sonda, que en el simulador de CI ve
+/// pocos fotogramas del fundido, medía 0,9 y 0,6 pt contra el tope de 0,5. Su prueba solo evalúa el deslizamiento: el
+/// mayor desfase (1,5) y el salto (1,0), que 4 pt también rompen, no entran en lo que demuestra.
+private struct DemoLandingSlide: ViewModifier, Animatable {
+    var phase: CGFloat
+
+    /// Cuánto se desliza la copia (pt).
+    static let distance: CGFloat = 4
+
+    nonisolated var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(y: Self.distance * (1 - min(max(phase, 0), 1)))
+    }
+}
+#endif
 
 /// Solo DEBUG (demo): apunta dónde está dibujado el rótulo (logo y nombre) de la copia, para medir al posarse cuánto
 /// se separa del de la cabecera. En Release no hace nada.
 private struct CopyLabelProbe: ViewModifier {
+    /// La copia se está fundiendo con la cabecera (fundido cruzado al posarse).
+    let fading: Bool
+    /// El avance del vuelo con que se dibuja este fotograma (para la traza de la ronda 3).
+    let progress: CGFloat
+
     func body(content: Content) -> some View {
         #if DEBUG
         if DemoMode.isActive {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 PantallasProbe.shared.copyLabelFrame = $0
+                // Cierre, ronda 2: el primer sitio del rótulo con el fundido ya empezado es el que se ve sobre la
+                // cabecera (antes se medía el último fotograma sin fundir, que aún podía ir en el rebote del muelle).
+                if fading { PantallasProbe.shared.noteLandedLabel($0) }
+                // Cierre, ronda 3: la traza de los dos rótulos al posarse.
+                PantallasProbe.shared.traceCopyLabel($0, progress: progress, fading: fading)
             }
         } else {
             content

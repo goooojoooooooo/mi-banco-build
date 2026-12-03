@@ -78,6 +78,12 @@ struct RootView: View {
     @State private var bankOverHome: BankID?
     /// Ronda 2 (M-10): el velo de la barra de pestañas la tapa ahora (la pestaña no se puede cambiar).
     @State private var tabBarCovered = false
+    /// Cierre: cuántas pestañas tocadas con el velo delante se han rechazado. La barra de cristal cambia de pestaña al
+    /// tocarla, ANTES de preguntar al `Binding`; rechazar el cambio no la devuelve. Esto la devuelve: cambiarlo vuelve a
+    /// evaluar `RootView` (lo lee `tabsOrWelcome`) y el `TabView` vuelve a leer `tab`. Antes lo hacía de rebote cualquier
+    /// otra evaluación de `RootView` (fin del arranque, el libro publicado a mitad de la entrada); desde tirones ya no hay
+    /// ninguna mientras el velo tapa la barra (`RootView: Equatable`, la puerta del libro).
+    @State private var refusedTabTaps = 0
     @State private var tabEntrance = TabEntrance()
     @State private var detailAmountFrames = DetailAmountFrames()
     /// T1: la pestaña de antes del último cambio, cuántos cambios ha habido y hacia dónde fue el último.
@@ -316,13 +322,20 @@ struct RootView: View {
 
     /// La bienvenida (primera vez) o las pestañas. Aparte de `body` para que el compilador pueda con él.
     @ViewBuilder private func tabsOrWelcome(activeRevealToken: Int, warnings: [String]) -> some View {
+        // Cierre: una pestaña rechazada con el velo delante vuelve a evaluar esto y el `TabView` vuelve a `tab`.
+        let _ = refusedTabTaps
         ZStack {
             if model.needsOnboarding {
                 OnboardingView(model: model, onFinish: completeOnboarding)
                     .transition(.opacity)
             } else if !tabsHiddenForDemo {
-                // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña.
-                TabView(selection: Binding(get: { tab }, set: { new in if !tabBarCovered { tab = new } })) {
+                // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra
+                // vuelve a la de verdad: `refuseTab`). Cierre, ronda 2: tampoco con el bloqueo delante (M-1), y una
+                // llamada con la misma pestaña no es un toque que rechazar (M-2).
+                TabView(selection: Binding(get: { tab }, set: { new in
+                    guard new != tab else { return }
+                    if tabBarCovered || isLocked { refuseTab() } else { tab = new }
+                })) {
                     Tab("Inicio", systemImage: "house", value: AppTab.home) {
                         HomeView(model: model, portfolio: portfolio, accountBook: accountBook,
                                  isVisible: tab == .home && !isLocked,
@@ -376,6 +389,10 @@ struct RootView: View {
                 .overlay(alignment: .bottom) {
                     TabBarCurtain(token: activeRevealToken, covered: $tabBarCovered)
                 }
+                #if DEBUG
+                // Cierre, ronda 2 (`-MiBancoDemoHoldTabBarCurtain`): el botón con que la prueba suelta el velo retenido.
+                .overlay(alignment: .top) { DemoCurtainRelease() }
+                #endif
                 // C8 / 9.5: el banco abierto desde el abanico va ENCIMA de Inicio (la pestaña marcada no cambia) y la
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
@@ -383,6 +400,15 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    /// Cierre: la barra tocada con el velo delante vuelve a la pestaña de verdad (ver `refusedTabTaps`).
+    private func refuseTab() {
+        #if DEBUG
+        LaunchProbe.shared.refusedTabs += 1
+        if DemoMode.tabBarKeepsRefusedTab { return }
+        #endif
+        refusedTabTaps &+= 1
     }
 
     /// Solo demo (ronda 1): vuelven los defectos de I-1 / I-6 para ver sus pruebas en rojo. En Release, siempre `false`.
@@ -1134,6 +1160,13 @@ private struct TabBarCurtain: View {
                 guard run > 0 else { return }
                 try? await Task.sleep(for: .seconds(motion.reduce ? motion.fadeDuration : motion.seconds(Self.lead)))
                 guard !Task.isCancelled else { return }
+                #if DEBUG
+                // Cierre, ronda 2: con `-MiBancoDemoHoldTabBarCurtain` el velo sigue tapando hasta que la prueba lo suelta.
+                while DemoMode.holdsTabBarCurtain, !LaunchProbe.shared.curtainReleased {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
+                }
+                #endif
                 withAnimation(motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(Self.reveal))) {
                     covered = false
                 }
@@ -1155,6 +1188,22 @@ private struct TabBarCurtain: View {
 }
 
 #if DEBUG
+/// Cierre, ronda 2 (`-MiBancoDemoHoldTabBarCurtain`): un botón invisible de 44 pt, arriba en el centro, con el que la
+/// prueba suelta el velo retenido de la barra de pestañas. Sin la bandera, o ya suelto, no existe.
+private struct DemoCurtainRelease: View {
+    var body: some View {
+        if DemoMode.holdsTabBarCurtain, !LaunchProbe.shared.curtainReleased {
+            Button { LaunchProbe.shared.curtainReleased = true } label: {
+                Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Soltar el velo")
+            .accessibilityIdentifier("demo-soltar-velo")
+            .padding(.top, 120)
+        }
+    }
+}
+
 /// Solo demo de grabación: (1) cambia sola a Gasto (`-MiBancoDemoTabSwitch`) para grabar la entrada de la pestaña desde
 /// antes del cambio; (2) m-4 (lote final): la hoja del movimiento se cierra sola a los `s` segundos de abrirse
 /// (`-MiBancoDemoAutoCloseDetail`), para grabar el cierre desde ANTES (un toque de la prueba espera a que la app quede

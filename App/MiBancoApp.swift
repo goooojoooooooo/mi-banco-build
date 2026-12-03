@@ -44,8 +44,15 @@ extension RootView: Equatable {
     }
 }
 
+/// Tirones 2, ronda 2: el libro de la app, uno por proceso. SwiftUI vuelve a crear `AppShellView` cuando reevalúa la
+/// escena (p. ej. al montarse la primera pila de navegación) y el valor inicial de un `@State` se evalúa entonces otra
+/// vez aunque se tire: `LedgerModel()` leía el libro y rehacía la instantánea en el hilo principal (~110 ms).
+@MainActor private enum AppLedger {
+    static let model = LedgerModel()
+}
+
 private struct AppShellView: View {
-    @State private var model = LedgerModel()
+    @State private var model = AppLedger.model
     @State private var portfolio = PortfolioModel()
     @State private var accountBook = AccountBookModel()
     @State private var briefing = BriefingModel()

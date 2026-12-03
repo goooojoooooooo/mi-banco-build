@@ -2,6 +2,17 @@ import SwiftUI
 import MiBancoCore
 
 /// Una pieza de la lista (cabecera de día, movimiento o aviso sin leer). Siempre una sola vista por elemento.
+/// Tirones 2, ronda 2: una fila es igual si enseña lo mismo (los cierres son los mismos actos de siempre). Así, cuando
+/// Inicio se vuelve a evaluar sin que cambie su lista (al pasar a otra pestaña), sus filas no se rehacen: eso era la
+/// mayor parte del hueco al abrir Gasto (pilas del hilo principal: `MovementRowView.body`, `SwipeActionsRow.init`).
+extension ListEntryView: Equatable {
+    static func == (a: ListEntryView, b: ListEntryView) -> Bool {
+        a.entry == b.entry && a.logoDomain == b.logoDomain && a.isFresh == b.isFresh && a.zoom == b.zoom
+            && (a.openRow == nil) == (b.openRow == nil) && a.openRow?.wrappedValue == b.openRow?.wrappedValue
+            && (a.onFlag == nil) == (b.onFlag == nil)
+    }
+}
+
 struct ListEntryView: View {
     let entry: ListEntry
     /// Dominio del directorio del movimiento (del snapshot).

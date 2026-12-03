@@ -52,6 +52,7 @@ struct LaunchStage<Content: View>: View {
 
     var body: some View {
         TimelineView(.animation(paused: finished || start == nil)) { context in
+            let _ = ScreenMotion.note(.animation)
             content(frame(at: context.date))
         }
     }

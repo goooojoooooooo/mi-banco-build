@@ -278,6 +278,7 @@ private struct IncomeArrivalCheck: ViewModifier {
         HStack(spacing: 6) {
             content
                 .keyframeAnimator(initialValue: CGFloat(0), trigger: slide) { view, x in
+                    let _ = ScreenMotion.note(.animation)
                     view.offset(x: x)
                 } keyframes: { _ in
                     KeyframeTrack {
@@ -393,6 +394,7 @@ private struct RowSweep: View {
                     .init(color: .white.opacity(0), location: 0.7)],
             startPoint: UnitPoint(x: 0, y: 0.4), endPoint: UnitPoint(x: 1, y: 0.6))
             .keyframeAnimator(initialValue: Values(), trigger: trigger) { view, value in
+                let _ = ScreenMotion.note(.animation)
                 view
                     .offset(x: value.x * 440)
                     .opacity(value.opacity)

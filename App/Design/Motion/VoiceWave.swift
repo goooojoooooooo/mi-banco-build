@@ -13,6 +13,7 @@ struct VoiceWave: View {
 
     var body: some View {
         TimelineView(.animation(paused: !speaking || motion.reduce)) { context in
+            let _ = ScreenMotion.note(.animation)
             let t = context.date.timeIntervalSinceReferenceDate / max(motion.timeMultiplier, 0.01)
             HStack(spacing: 4) {
                 ForEach(0..<Self.barCount, id: \.self) { i in

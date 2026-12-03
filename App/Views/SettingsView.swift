@@ -820,6 +820,7 @@ struct SavedCheck: View {
         DrawnCheck(lineWidth: 2, color: Theme.label)
             .frame(width: 16, height: 16)
             .keyframeAnimator(initialValue: 1.0, trigger: motion.reduce ? 0 : landed) { content, scale in
+                let _ = ScreenMotion.note(.animation)
                 content.scaleEffect(scale)
             } keyframes: { _ in
                 KeyframeTrack {

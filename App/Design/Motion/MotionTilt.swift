@@ -60,8 +60,11 @@ import SwiftUI
         let ty = max(-1, min(1, targetY))
         let nx = x + (tx - x) * 0.22
         let ny = y + (ty - y) * 0.22
-        if abs(nx - x) > 0.004 { x = nx }
-        if abs(ny - y) > 0.004 { y = ny }
+        let movesX = abs(nx - x) > 0.004, movesY = abs(ny - y) > 0.004
+        if movesX { x = nx }
+        if movesY { y = ny }
+        // La tarjeta se mueve: la construcción en reposo espera (`ScreenMotion`).
+        if movesX || movesY { ScreenMotion.note(.tilt) }
     }
 
     #if DEBUG
@@ -76,11 +79,13 @@ import SwiftUI
                 guard t < seconds, let self else { break }
                 self.x = sin(t * 2 * .pi / 3)
                 self.y = 0.6 * sin(t * 2 * .pi / 4.5)
+                ScreenMotion.note(.tilt)
                 try? await Task.sleep(for: .milliseconds(33))
             }
             guard !Task.isCancelled, let self else { return }
             self.x = 0
             self.y = 0
+            ScreenMotion.note(.tilt)
         }
     }
     #endif

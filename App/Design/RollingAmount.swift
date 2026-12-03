@@ -217,6 +217,7 @@ struct RollingDigits: View {
             let figures = glyphs(of: shownValue)
             ZStack {
                 TimelineView(.animation(paused: !rolling)) { context in
+                    let _ = ScreenMotion.note(.roll)
                     let t = rolling ? context.date.timeIntervalSince(planStart) : Double.infinity
                     let _ = censusFrame()
                     row(figures, at: t)
@@ -632,6 +633,7 @@ struct RollingDigits: View {
         let dots = dotCount
         transition = Task { @MainActor in
             for step in 1...6 {
+                ScreenMotion.note(.roll)
                 scrambleStep = step
                 try? await Task.sleep(for: .seconds(0.040 * slow))
                 if Task.isCancelled { return }
@@ -640,6 +642,7 @@ struct RollingDigits: View {
             case .showDots:
                 rolling = false
                 for count in 1...dots {
+                    ScreenMotion.note(.roll)
                     withAnimation(motion.animation(.snap)) { popped = count }
                     try? await Task.sleep(for: .seconds(0.016 * slow))
                     if Task.isCancelled { return }

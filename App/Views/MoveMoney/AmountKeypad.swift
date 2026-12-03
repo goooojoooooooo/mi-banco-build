@@ -118,6 +118,7 @@ private struct KeyBeat: ViewModifier {
     func body(content: Content) -> some View {
         let up = active && !motion.reduce ? 1.04 : 1.0
         content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
+            let _ = ScreenMotion.note(.animation)
             view.scaleEffect(scale)
         } keyframes: { _ in
             KeyframeTrack {

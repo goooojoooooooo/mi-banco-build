@@ -842,6 +842,7 @@ private struct SearchSwapFade: ViewModifier {
     func body(content: Content) -> some View {
         let fade = motion.seconds(0.22)
         content.keyframeAnimator(initialValue: 1.0, trigger: searching) { view, opacity in
+            let _ = ScreenMotion.note(.animation)
             view.opacity(opacity)
         } keyframes: { _ in
             KeyframeTrack {

@@ -59,6 +59,7 @@ struct FillBar: View {
             Rectangle()
                 .fill(Theme.warning)
                 .keyframeAnimator(initialValue: 0.0, trigger: motion.richEffects ? pulse : 0) { content, v in
+                    let _ = ScreenMotion.note(.animation)
                     content.opacity(v)
                 } keyframes: { _ in
                     KeyframeTrack {

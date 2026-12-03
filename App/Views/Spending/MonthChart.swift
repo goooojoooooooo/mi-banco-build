@@ -146,6 +146,7 @@ struct MonthChart: View {
                         .stroke(Theme.label, lineWidth: 1.2)
                         .frame(width: 8, height: 8)
                         .keyframeAnimator(initialValue: RingPulse(), trigger: motion.richEffects ? draw : 0) { content, value in
+                            let _ = ScreenMotion.note(.animation)
                             content.scaleEffect(value.scale).opacity(value.opacity)
                         } keyframes: { _ in
                             KeyframeTrack(\.opacity) {
@@ -167,6 +168,7 @@ struct MonthChart: View {
                         .fill(Theme.label)
                         .frame(width: 6.4, height: 6.4)
                         .keyframeAnimator(initialValue: DotPop(), trigger: draw) { content, value in
+                            let _ = ScreenMotion.note(.animation)
                             content.scaleEffect(value.scale).opacity(value.opacity)
                         } keyframes: { _ in
                             KeyframeTrack(\.opacity) {

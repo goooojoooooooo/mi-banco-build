@@ -12,8 +12,10 @@ import UIKit.UIGestureRecognizerSubclass
 //
 // - Cada trozo monta UNA pieza en su propio fotograma y la quita en el siguiente: nada se queda montado.
 // - Solo con la carcasa quieta (sin bloqueo ni su fundido, sin arranque, sin tapa), la entrada de Inicio terminada, sin
-//   dedos en la pantalla, sin lista moviéndose y sin transición propia en curso (vuelo de tarjeta, hoja, entrada de
-//   pestaña). Un toque aplaza los trozos que faltan; siguen cuando vuelve la calma (`IdleWarmPolicy`, Core).
+//   dedos en la pantalla, sin lista moviéndose, sin transición propia en curso (vuelo de tarjeta, hoja, entrada de
+//   pestaña) y con NADA moviéndose en la pantalla desde hace 0,5 s: ni la inclinación de la tarjeta, ni una cifra que
+//   rueda, ni otra animación (`ScreenMotion`). Si el iPhone nunca está quieto, los trozos no corren: se paga al tocar.
+//   Un toque aplaza los trozos que faltan; siguen cuando vuelve la calma (`IdleWarmPolicy`, Core).
 // - Lo montado es INERTE e invisible: va DEBAJO de las pestañas y tapado por un fondo opaco, no recibe toques, no existe
 //   para la accesibilidad (ni para VoiceOver ni para las pruebas: ningún identificador duplicado) y no tiene efectos:
 //   sin vuelo de tarjeta, sin marcos que apuntar, sin hoja que abrir, sin barras que avisen, sin logos que pedir
@@ -46,6 +48,9 @@ extension EnvironmentValues {
     @ObservationIgnored private var watcher: IdleWarmTouchWatcher?
     @ObservationIgnored private var armed = false
     @ObservationIgnored private var scrollCheckSkip = 0
+    /// Lo que contaba `ScreenMotion` en el fotograma anterior y cuándo cambió por última vez cada contador.
+    @ObservationIgnored private var motionSeen: [ScreenMotion.Kind: Int] = [:]
+    @ObservationIgnored private var motionAt: [ScreenMotion.Kind: CFTimeInterval] = [:]
 
     // Lo que cuenta el anfitrión (`IdleWarmupHost`), leído en cada fotograma.
     @ObservationIgnored var shellSettled = false
@@ -102,6 +107,10 @@ extension EnvironmentValues {
             return
         }
         #endif
+        // Lo que se movió en la pantalla. En el fotograma que monta o quita una pieza (y el libre de después) lo que
+        // cuenta es lo de la propia pieza: se toma como base sin apuntarlo.
+        let movedNow = noteScreenMotion(now, ownFrame: sequence.mounted != nil || justUnmounted)
+        justUnmounted = false
         let can = sequence.mounted == nil && canRun(now)
         switch sequence.frame(canRun: can) {
         case .mount(let piece):
@@ -109,9 +118,13 @@ extension EnvironmentValues {
             containerUp = true
             #if DEBUG
             sliceStarted(piece, at: now)
+            if movedNow { slicesWhileMoving += 1 }
+            #else
+            _ = movedNow
             #endif
         case .unmount:
             mounted = []
+            justUnmounted = true
             #if DEBUG
             sliceMounted(at: now)
             #endif
@@ -125,6 +138,22 @@ extension EnvironmentValues {
             publishDebug()
             #endif
         }
+    }
+
+    @ObservationIgnored private var justUnmounted = false
+
+    /// Apunta cuándo se movió algo por última vez; devuelve si algo se movió desde el fotograma anterior.
+    @discardableResult private func noteScreenMotion(_ now: CFTimeInterval, ownFrame: Bool) -> Bool {
+        var moved = false
+        for kind in [ScreenMotion.Kind.tilt, .roll, .animation] {
+            let count = ScreenMotion.count(kind)
+            if let seen = motionSeen[kind], seen != count {
+                moved = true
+                if !ownFrame { motionAt[kind] = now }
+            }
+            motionSeen[kind] = count
+        }
+        return moved
     }
 
     private func stop() {
@@ -174,9 +203,12 @@ extension EnvironmentValues {
     // MARK: Solo DEBUG: lo que mide la prueba (`perf-warm`)
 
     #if DEBUG
-    /// «hecho=…;sujeto=…;pendientes=…;cortes=pieza:montarMs/quitarMs,…;peorCorteMs=…;antes=…;despues=…».
+    /// «hecho=…;sujeto=…;pendientes=…;cortes=pieza:montarMs/quitarMs,…;peorCorteMs=…;sumaMs=…;moviendo=…;antes=…;
+    /// despues=…».
     private(set) var debugSummary = "hecho=0"
     @ObservationIgnored private var held = false
+    /// Trozos que empezaron en un fotograma en el que algo de la pantalla se acababa de mover (regla 7: siempre 0).
+    @ObservationIgnored private var slicesWhileMoving = 0
     @ObservationIgnored private var sliceAt: CFTimeInterval?
     @ObservationIgnored private var unmountAt: CFTimeInterval?
     @ObservationIgnored private var slicePiece: Piece?
@@ -226,6 +258,7 @@ extension EnvironmentValues {
         debugSummary = [
             "hecho=\(sequence.isFinished ? 1 : 0)", "sujeto=\(held ? 1 : 0)", "pendientes=\(pendingCount)",
             "cortes=\(list.isEmpty ? "-" : list.joined(separator: ","))", "peorCorteMs=\(r(worst))",
+            "sumaMs=\(r(slices.map { $0.mountMs + ($0.unmountMs ?? 0) }.reduce(0, +)))", "moviendo=\(slicesWhileMoving)",
             "antes=\(debugBefore)", "despues=\(debugAfter)",
         ].joined(separator: ";")
     }

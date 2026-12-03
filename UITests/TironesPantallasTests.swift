@@ -400,6 +400,70 @@ final class TironesPantallasTests: XCTestCase {
         assertSmooth("gasto calentando", open)
     }
 
+    /// Regla 7: con la tarjeta inclinándose (el barrido de la demo, 6 s: en el simulador no hay sensores) y todos los
+    /// trozos pendientes, ninguno corre mientras dura el barrido; corren después, en reposo. Sin tirones en el barrido.
+    func testInclinacionConTrozosPendientesNoCorta() throws {
+        launch(["-MiBancoDemoCardMoment", "tilt", "-MiBancoDemoWarmSplit", "-", "1"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        let start = Date()
+        let p = measure("inclinación calentando") { todo.tap() }
+        XCTAssertEqual(p["calentar"], "9", "Al empezar el barrido no estaban los nueve trozos pendientes: \(p)")
+        XCTAssertEqual(p["cortes"], "0", "Corrió un trozo con la tarjeta inclinándose: \(p)")
+        // El barrido sigue hasta los 6 s: hasta entonces, ningún trozo (si el toque vuelve ya pasado, no hay nada que mirar
+        // aquí: lo dice la ventana de medida y «moviendo»).
+        while Date().timeIntervalSince(start) < 5 {
+            XCTAssertEqual(warm()["cortes"] ?? "-", "-", "Corrió un trozo con la tarjeta inclinándose: \(warm())")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "Tras el barrido no se calentó: \(warm())")
+        printWarm("tras la inclinación")
+        XCTAssertEqual(warm()["moviendo"], "0", "Un trozo empezó con algo moviéndose: \(warm())")
+        assertSmooth("inclinación calentando", p)
+    }
+
+    /// Regla 7: una llegada escalonada (el saldo rueda y la fila nueva entra) con todos los trozos pendientes: ningún
+    /// trozo empieza con algo moviéndose, y la llegada va sin tirones.
+    func testLlegadaConTrozosPendientesNoCorta() throws {
+        launch(["-MiBancoDemoCardMoment", "arrival", "-MiBancoDemoWarmSplit", "-", "1"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+        let p = measure("llegada calentando") { todo.tap() }
+        XCTAssertEqual(p["calentar"], "9", "Al llegar el pago no estaban los nueve trozos pendientes: \(p)")
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "Tras la llegada no se calentó: \(warm())")
+        printWarm("tras la llegada")
+        XCTAssertEqual(warm()["moviendo"], "0", "Un trozo empezó con algo moviéndose: \(warm())")
+        XCTAssertTrue((0...Self.worstGapCap).contains(int(p, "peorHuecoMs")),
+                      "«llegada calentando»: peor hueco entre fotogramas (tope \(Self.worstGapCap) ms): \(p)")
+    }
+
+    /// Regla 2: cambiar de mes tres veces en Gasto (cada cambio monta el bloque del mes de nuevo, `.id(page)`, con su
+    /// gráfico): cada cambio sin tirones.
+    func testCambiarDeMesTresVecesSinTirones() throws {
+        launch([])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+        app.tabBars.buttons["Gasto"].tap()
+        let month = element("gasto.mes")
+        let previous = app.buttons["gasto.mesAnterior"]
+        XCTAssertTrue(month.waitForExistence(timeout: 10) && previous.waitForExistence(timeout: 10), "Gasto no se abrió")
+        XCTAssertTrue(element("gasto.grafico").waitForExistence(timeout: 10), "Gasto no tiene gráfico")
+        var results: [(String, [String: String])] = []
+        for i in 1...3 {
+            let before = month.label
+            XCTAssertTrue(waitUntil(5) { previous.isEnabled && previous.isHittable }, "No se puede ir al mes anterior")
+            let p = measure("cambiar de mes \(i)") { previous.tap() }
+            XCTAssertTrue(waitUntil(5) { month.label != before }, "El mes no cambió")
+            results.append(("cambiar de mes \(i)", p))
+        }
+        for (name, p) in results {
+            XCTAssertTrue((0...Self.worstGapCap).contains(int(p, "peorHuecoMs")),
+                          "«\(name)»: peor hueco entre fotogramas (tope \(Self.worstGapCap) ms): \(p)")
+        }
+    }
+
     /// Referencia (sin tope): abrir Gasto sin el gráfico del mes (`-MiBancoDemoNoChart`), para saber cuánto del primer
     /// dibujo de Gasto es del gráfico (Swift Charts).
     func testGastoSinElGraficoComoReferencia() throws {

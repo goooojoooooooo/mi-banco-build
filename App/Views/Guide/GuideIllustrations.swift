@@ -29,6 +29,7 @@ private struct PulseRing: ViewModifier {
                     ring
                 } else {
                     ring.keyframeAnimator(initialValue: Beat(), trigger: taps) { view, beat in
+                        let _ = ScreenMotion.note(.animation)
                         view.opacity(beat.opacity).scaleEffect(beat.scale)
                     } keyframes: { _ in
                         let half = motion.seconds(0.8)

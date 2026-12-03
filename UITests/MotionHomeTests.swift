@@ -1291,8 +1291,19 @@ final class MotionHomeTests: XCTestCase {
         // 45994692103).
         let centre = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         let bar = app.tabBars.firstMatch
+        // Nyx fase 2, ronda 3 (47199920342): lo que mide la tinta tiene que verse sin fundir. Encima de la barra está la
+        // franja de Nyx, y encima de la franja, los 90 pt del degradado de Inicio (`TabBarFade.height`); la cápsula
+        // «No es mío» quedó dentro de ese degradado, medio apagada, y su tinta midió 72 px frente a 74,4 px. La fila
+        // tiene que quedar entera por encima del degradado.
+        let homeFade: CGFloat = 90
+        func stripTop() -> CGFloat? {
+            let probe = app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").firstMatch
+            let n = ((probe.exists ? probe.value as? String : nil) ?? "").split(separator: ";").compactMap { Double($0) }
+            return n.count == 6 ? CGFloat(n[1]) : nil
+        }
         func rowClearsTheBar() -> Bool {
-            let limit = bar.exists ? bar.frame.minY : app.windows.firstMatch.frame.maxY - 120
+            let barTop = bar.exists ? bar.frame.minY : app.windows.firstMatch.frame.maxY - 120
+            let limit = min(barTop, stripTop() ?? barTop) - homeFade
             return row.isHittable && row.frame.maxY <= limit - 8
         }
         for _ in 0..<12 where !rowClearsTheBar() {

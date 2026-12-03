@@ -71,6 +71,23 @@ final class TironesDiagnosticoTests: XCTestCase {
         gasto(" sin filas", ["-MiBancoDiagSin", "filas"])
     }
 
+    func testPresupuesto() throws {
+        launch([])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+        app.tabBars.buttons["Gasto"].tap()
+        let link = element("gasto.presupuestos")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "Falta Presupuestos en Gasto")
+        for _ in 0..<5 where !link.isHittable { app.swipeUp() }
+        link.tap()
+        let field = app.textFields["presupuestos.cat.supermercado"]
+        let month = app.textFields["presupuestos.mes"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10) && month.exists, "No se ve Presupuestos")
+        measure("presupuesto, tocar el campo") { field.tap() }
+        field.typeText("100")
+        measure("presupuesto guardado") { month.tap() }
+        measure("presupuesto, volver al campo") { field.tap() }
+    }
+
     private func banco(_ label: String, _ extra: [String]) {
         launch(["-MiBancoDemoCardMoment", "fan"] + extra)
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")

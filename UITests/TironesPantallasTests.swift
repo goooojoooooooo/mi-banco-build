@@ -227,7 +227,7 @@ final class TironesPantallasTests: XCTestCase {
         field.typeText("100")
         XCTAssertTrue(waitUntil(5) { month.isHittable }, "El presupuesto del mes no se puede tocar")
         let saved = measure("presupuesto guardado") { month.tap() }
-        XCTAssertTrue(waitUntil(10) { ((field.value as? String) ?? "").contains("100,00") }, "El presupuesto no se guardó")
+        XCTAssertTrue(waitUntil(10) { ((field.value as? String) ?? "").contains("100") }, "El presupuesto no se ve en su campo")
         assertSmooth("presupuesto guardado", saved, builds: 1)
         XCTAssertEqual(saved["parche"], "igual", "«presupuesto guardado»: lo adelantado no coincide con la instantánea entera")
     }

@@ -80,6 +80,13 @@ final class LedgerModel {
     private(set) var pendingMoves: [PendingMove] = []
     private(set) var pendingMoveStates: [UUID: MoveState] = [:]
     private let store: FileStore
+    /// Tirones 2, ronda 2 (punto 5): todo lo que se lee y escribe del libro va por una sola cola en serie; los cambios del
+    /// dueño más frecuentes se escriben en ella aparte (`mutateAside`), sin parar el hilo principal.
+    private let writer: LedgerWriteQueue
+    /// Qué escritura aparte se publica al acabar (solo la del último cambio pedido).
+    @ObservationIgnored private var landing = StoreWriteLanding()
+    /// Escrituras aparte que fallaron (se vuelve a lo guardado). Lo leen las pantallas para decir «No se pudo guardar».
+    private(set) var asideSaveFailures = 0
     @ObservationIgnored private var observer: Task<Void, Never>?
     @ObservationIgnored private var syncObserver: Task<Void, Never>?
     /// Publicación aplazada de una llegada; cualquier publicación posterior la deja sin efecto.
@@ -131,6 +138,7 @@ final class LedgerModel {
 
     init() {
         store = SharedStore.make()
+        writer = LedgerWriteQueue(store: store)
         #if DEBUG
         if DemoMode.isActive {
             let demoState = DemoMode.state()
@@ -257,6 +265,24 @@ final class LedgerModel {
         _ = try? timed.update { ledger in body(&ledger) }
         PerfProbe.shared.noteStore(ms: (CACurrentMediaTime() - start) * 1_000)
     }
+
+    /// Lo mismo con la escritura aparte (`mutateAside`): en el hilo principal solo queda pedirla (`almacenPedirMs`); lo que
+    /// tarda la cola, aparte (`almacenAparteMs`). El libro de antes se pone en la cola, también aparte y sin medir.
+    private func timeRealStoreAside(before: LedgerState, _ body: @escaping @Sendable (inout Ledger) -> Void) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("medida-almacen-aparte", isDirectory: true)
+        let timed = Self.timedWriter ?? LedgerWriteQueue(store: FileStore(directory: directory))
+        Self.timedWriter = timed
+        let started = StoreTimingBox()
+        timed.enqueue({ ledger in ledger = Ledger(state: before) }) { _ in started.mark() }
+        let start = CACurrentMediaTime()
+        timed.enqueue(body) { _ in
+            let asideMs = started.msSinceMark()
+            Task { @MainActor in PerfProbe.shared.noteStoreAside(ms: asideMs) }
+        }
+        PerfProbe.shared.noteStoreAsk(ms: (CACurrentMediaTime() - start) * 1_000)
+    }
+
+    private static var timedWriter: LedgerWriteQueue?
 
     /// Tirones 2, ronda 2: lo que la construcción adelantada no puede tocar (la generación del libro, los avisos sin
     /// leer y los movimientos). Lo compara la prueba antes y después.
@@ -392,8 +418,8 @@ final class LedgerModel {
             return { nil }
         }
         #endif
-        let store = self.store
-        return { try? store.load() }
+        let writer = self.writer
+        return { try? writer.load() }
     }
 
     /// La primera lectura buena tras un arranque que no pudo leer el libro (U56).
@@ -457,7 +483,7 @@ final class LedgerModel {
             return demoIncoming
         }
         #endif
-        return try? store.load()
+        return try? writer.load()
     }
 
     /// Publica en el hilo principal lo que acaba de leerse del almacén (un cambio del dueño, una relectura síncrona). Deja
@@ -788,7 +814,7 @@ final class LedgerModel {
     /// ¿La última consulta buena de Revolut es posterior a la base de la remunerada? Lee el libro guardado, donde escribe
     /// BankSync: si una consulta que ya iba acabó después de poner la base, vale esa y no hace falta otra.
     private func revolutSyncCoversSavingsBase() -> Bool {
-        guard let saved = try? store.load(), let base = saved.savings?.baselineAt,
+        guard let saved = try? writer.load(), let base = saved.savings?.baselineAt,
               let syncedAt = saved.links[.rev]?.lastSuccessAt else { return false }
         return syncedAt >= base
     }
@@ -823,12 +849,12 @@ final class LedgerModel {
 
     /// Categoría de un pago; con `applyToMerchant` se recuerda para todo el comercio. nil devuelve la que decide la app.
     func setCategory(_ category: SpendingCategory?, for id: UUID, applyToMerchant: Bool) throws {
-        try mutate { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
+        try mutateAside { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
     }
 
     /// «Volver a la categoría automática» (ver `Ledger.resetCategoryToAutomatic`).
     func resetCategory(for id: UUID) throws {
-        try mutate { $0.resetCategoryToAutomatic(for: id) }
+        try mutateAside { $0.resetCategoryToAutomatic(for: id) }
     }
 
     /// true si la categoría del pago la eligió el dueño (en el pago o para su comercio).
@@ -843,11 +869,11 @@ final class LedgerModel {
 
     /// true = traspaso entre tus cuentas; false = no lo es (aunque lo parezca); nil = que lo decida la app.
     func setOwnTransfer(_ value: Bool?, for id: UUID) throws {
-        try mutate { $0.setOwnTransfer(value, for: id) }
+        try mutateAside { $0.setOwnTransfer(value, for: id) }
     }
 
     func setMonthlyBudget(_ cents: Int?) throws {
-        try mutate { $0.setMonthlyBudget(cents) }
+        try mutateAside { $0.setMonthlyBudget(cents) }
     }
 
     func setSubscriptionDismissed(_ dismissed: Bool, id: String) throws {
@@ -855,7 +881,7 @@ final class LedgerModel {
     }
 
     func setBudget(_ cents: Int?, for category: SpendingCategory) throws {
-        try mutate { $0.setBudget(cents, for: category) }
+        try mutateAside { $0.setBudget(cents, for: category) }
     }
 
     func previewImport(_ data: Data, bank: BankID, now: Date? = nil) throws -> ImportPreview {
@@ -897,7 +923,7 @@ final class LedgerModel {
             return report
         }
         #endif
-        let report = try store.update { ledger -> ReconcileReport in
+        let report = try writer.update { ledger -> ReconcileReport in
             ledger.importStatement(preview.statement, now: now, calendar: cal)
         }
         reload()
@@ -917,11 +943,12 @@ final class LedgerModel {
             return
         }
         #endif
+        writer.drain()
         try store.restoreKeepingCopy(file.ledger, copyName: Self.safetyCopyName)
         // Se publica lo que quedó en disco aunque coincida con lo anterior: así se rehacen siempre el snapshot y los
         // recordatorios (`reschedule`) con los datos restaurados.
         let reloaded: LedgerState
-        do { reloaded = try store.load() } catch { throw RestoreError.reloadFailed }
+        do { reloaded = try writer.load() } catch { throw RestoreError.reloadFailed }
         publish(reloaded)
         restoreCount += 1
     }
@@ -969,7 +996,7 @@ final class LedgerModel {
             return
         }
         #endif
-        let saved = try store.update { ledger -> LedgerState in
+        let saved = try writer.update { ledger -> LedgerState in
             body(&ledger)
             return ledger.state
         }
@@ -978,6 +1005,53 @@ final class LedgerModel {
             publishEdit(saved)
         } else {
             resolvePendingMoves()
+        }
+    }
+
+    /// Tirones 2, ronda 2 (punto 5): los cambios del dueño de las pantallas (categoría, traspaso, presupuestos) se ven en
+    /// el acto, como siempre (`publishEdit`, en el mismo fotograma), y se ESCRIBEN aparte: la cola en serie lee
+    /// `ledger.json`, aplica el MISMO cambio una sola vez sobre lo que haya guardado (si la extensión de avisos escribió
+    /// entre medias, lo guardado lleva las dos cosas) y lo escribe. Al acabar la escritura del último cambio pedido, si lo
+    /// guardado no es lo que se ve (escribió la extensión), se relee por la puerta (`ReloadGate`): nunca se publica nada
+    /// más viejo que lo que se ve. Si la escritura falla, se vuelve a lo guardado y sube `asideSaveFailures`.
+    /// Antes, `store.update` (leer, decodificar, codificar y escribir el libro entero) iba en el hilo principal.
+    private func mutateAside(_ body: @escaping @Sendable (inout Ledger) -> Void) throws {
+        #if DEBUG
+        if DemoMode.isActive {
+            let before = state
+            var ledger = Ledger(state: state)
+            body(&ledger)
+            publishEdit(ledger.state)
+            if DemoMode.timesStore {
+                // Antes (en el hilo principal) y ahora (aparte), con el mismo cambio, cada uno en su fichero.
+                timeRealStore(before: before, body)
+                timeRealStoreAside(before: before, body)
+            }
+            return
+        }
+        #endif
+        // Sin una lectura buena del libro (U56) no hay nada en memoria sobre lo que adelantar: como siempre.
+        guard startupLoadSucceeded else { return try mutate(body) }
+        var ledger = Ledger(state: state)
+        body(&ledger)
+        publishEdit(ledger.state)
+        let ticket = landing.submit()
+        writer.enqueue(body) { result in
+            Task { @MainActor [weak self] in self?.asideWriteFinished(ticket, result) }
+        }
+    }
+
+    /// Terminó una escritura aparte. Solo cuenta la del último cambio pedido (las anteriores van dentro de esa).
+    private func asideWriteFinished(_ ticket: Int, _ result: Result<LedgerState, Error>) {
+        switch result {
+        case .success(let saved):
+            guard landing.finish(ticket) else { return }
+            if saved != state { requestReload(ReloadRequest(scene: true)) }
+        case .failure:
+            asideSaveFailures += 1
+            // Lo que se ve lleva un cambio que no se guardó: se vuelve a lo guardado.
+            guard landing.finish(ticket) || !landing.hasPending else { return }
+            requestReload(ReloadRequest(scene: true))
         }
     }
 
@@ -1039,6 +1113,26 @@ final class LedgerModel {
         start(step)
     }
 }
+
+#if DEBUG
+/// Cuándo empezó la escritura medida (en la cola de la medida).
+private final class StoreTimingBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at: CFTimeInterval?
+
+    func mark() {
+        lock.lock()
+        at = CACurrentMediaTime()
+        lock.unlock()
+    }
+
+    func msSinceMark() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return at.map { (CACurrentMediaTime() - $0) * 1_000 } ?? -1
+    }
+}
+#endif
 
 /// El resultado de una relectura hecha fuera del hilo principal.
 private struct BackgroundReload: Sendable {

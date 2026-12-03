@@ -335,7 +335,7 @@ final class TironesPantallasTests: XCTestCase {
             XCTAssertEqual(app.descendants(matching: .any).matching(identifier: id).count, 0,
                            "«\(id)» se ve desde Inicio con las piezas montadas")
         }
-        XCTAssertEqual(app.navigationBars["Gasto"].count, 0, "La barra de Gasto se ve desde Inicio")
+        XCTAssertEqual(app.navigationBars.matching(identifier: "Gasto").count, 0, "La barra de Gasto se ve desde Inicio")
         let audit = app.descendants(matching: .any).matching(identifier: "drawn-text-audit").firstMatch
         XCTAssertTrue(audit.exists, "Falta la sonda de lo dibujado")
         XCTAssertEqual(pairs(audit.label)["conCifras"], "0", "Con el ojo cerrado se dibujó una cifra: \(audit.label)")
@@ -400,8 +400,9 @@ final class TironesPantallasTests: XCTestCase {
         assertSmooth("gasto calentando", open)
     }
 
-    /// Referencia (punto 5, sin tope): lo que tarda en el hilo principal el almacén de verdad (`FileStore` en un fichero
-    /// temporal con el libro grande) por cada cambio del dueño: leer, decodificar, codificar y escribir.
+    /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero
+    /// temporal con el libro grande) por cada cambio del dueño (leer, decodificar, codificar y escribir: `almacenMs`), lo
+    /// que queda ahora en el hilo principal (pedir la escritura aparte: `almacenPedirMs`) y lo que tarda la cola aparte.
     func testAlmacenDeVerdadPorCambioComoReferencia() throws {
         launch(["-MiBancoDemoStoreTiming"])
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
@@ -415,7 +416,9 @@ final class TironesPantallasTests: XCTestCase {
         let tile = app.buttons["category-tile-\(raw)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "No se desplegó la rejilla")
         let chosen = measure("almacén, categoría elegida") { tile.tap() }
-        print("TIRONES2 almacén de verdad por cambio: almacenMs=\(chosen["almacenMs"] ?? "-")")
-        XCTAssertNotEqual(chosen["almacenMs"] ?? "-", "-", "No se midió el almacén")
+        print("TIRONES2 almacén de verdad por cambio: en el hilo principal antes=\(chosen["almacenMs"] ?? "-") ms, "
+              + "ahora=\(chosen["almacenPedirMs"] ?? "-") ms; aparte=\(chosen["almacenAparteMs"] ?? "-") ms")
+        XCTAssertNotEqual(chosen["almacenMs"] ?? "-", "-", "No se midió el almacén en el hilo principal")
+        XCTAssertNotEqual(chosen["almacenPedirMs"] ?? "-", "-", "No se midió la escritura aparte")
     }
 }

@@ -176,6 +176,9 @@ extension DemoMode {
     @ObservationIgnored private var journeyHomeBodies = 0
     /// Ronda 2 (`-MiBancoDemoStoreTiming`): lo que tardó en el hilo principal el almacén de verdad por cada cambio.
     @ObservationIgnored private var journeyStoreMs: [Double] = []
+    /// Ronda 2 (punto 5): lo que queda en el hilo principal con la escritura aparte (pedirla) y lo que tarda la cola.
+    @ObservationIgnored private var journeyStoreAskMs: [Double] = []
+    @ObservationIgnored private var journeyStoreAsideMs: [Double] = []
     @ObservationIgnored private var touchWatcher: TouchWatcher?
     var watchesTouches: Bool { touchWatcher != nil }
 
@@ -207,6 +210,8 @@ extension DemoMode {
         journeyWarmSlices = 0
         journeyHomeBodies = 0
         journeyStoreMs = []
+        journeyStoreAskMs = []
+        journeyStoreAsideMs = []
         HangSampler.shared.begin()
         let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
@@ -252,6 +257,8 @@ extension DemoMode {
             "parche=\(journeyPatch.map { $0.isEmpty ? "igual" : $0.joined(separator: "+") } ?? "-")",
             "calentar=\(journeyWarmPending)", "cortes=\(journeyWarmSlices)", "inicio=\(journeyHomeBodies)",
             "almacenMs=\(journeyStoreMs.isEmpty ? "-" : journeyStoreMs.map(r).joined(separator: "/"))",
+            "almacenPedirMs=\(journeyStoreAskMs.isEmpty ? "-" : journeyStoreAskMs.map(r).joined(separator: "/"))",
+            "almacenAparteMs=\(journeyStoreAsideMs.isEmpty ? "-" : journeyStoreAsideMs.map(r).joined(separator: "/"))",
         ].joined(separator: ","))
         journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
         if HangSampler.isEnabled {
@@ -274,6 +281,16 @@ extension DemoMode {
     /// Ronda 2 (`-MiBancoDemoStoreTiming`): lo que tardó el almacén de verdad en el hilo principal con un cambio.
     func noteStore(ms: Double) {
         if journeyStart != nil { journeyStoreMs.append(ms) }
+    }
+
+    /// Ronda 2 (punto 5): lo que queda en el hilo principal al pedir la escritura aparte.
+    func noteStoreAsk(ms: Double) {
+        if journeyStart != nil { journeyStoreAskMs.append(ms) }
+    }
+
+    /// Ronda 2 (punto 5): lo que tardó la escritura aparte, en su cola (llega al acabar; cuenta si el recorrido sigue).
+    func noteStoreAside(ms: Double) {
+        if journeyStart != nil { journeyStoreAsideMs.append(ms) }
     }
 
     /// Punto 4: lo que difiere entre lo adelantado de un cambio del dueño y su instantánea entera, al llegar esta.

@@ -52,6 +52,10 @@ extension DemoMode {
     /// (ronda 2, m-E: la hoja lo explica en vez de quedarse callada).
     static var nyxMicNoActive: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicNoActive") }
 
+    /// `-MiBancoDemoNyxMicUserInactive` (con `-MiBancoDemoNyxMicFakePrompt`): tras aceptar, la escena vuelve a activa y,
+    /// dentro de la gracia, el dueño abre el Centro de control: inactiva que NO va seguida de activa (ronda 3, N-2).
+    static var nyxMicUserInactive: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicUserInactive") }
+
     /// `-MiBancoDemoHeadphones`: simula salida de audio privada (auriculares conectados) para lectura automática.
     static var nyxHeadphonesConnected: Bool { isActive && arguments.contains("-MiBancoDemoHeadphones") }
 

@@ -443,6 +443,17 @@ final class DemoSpeechBackend: NyxSpeechBackend {
             Self.fakeGranted = granted
             Self.fakeDenied = !granted
             if DemoMode.nyxMicNoActive { return granted }
+            if DemoMode.nyxMicUserInactive {
+                // Ronda 3 (N-2): vuelve a activa, Nyx escucha, y medio segundo después (dentro de la gracia) el dueño abre
+                // el Centro de control y se queda ahí: inactiva sin activa detrás.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    NyxDemoScene.shared.simulate(.active)
+                    try? await Task.sleep(for: .milliseconds(500))
+                    NyxDemoScene.shared.simulate(.inactive)
+                }
+                return granted
+            }
             if DemoMode.nyxMicLateInactive {
                 // Ronda 2 (R-1): la respuesta llega, la escena vuelve a activa enseguida y DESPUÉS parpadea a inactiva
                 // (SpringBoard desmonta el aviso), como en el simulador de CI.

@@ -23,8 +23,10 @@ public struct LiveActivityCaptureStash<State: Equatable & Sendable>: Sendable {
 
     public init() {}
 
-    /// Al empezar la grabación: el estado con cifras que tenía la actividad antes de taparla.
+    /// Al empezar la grabación: el estado con cifras que tenía la actividad antes de taparla. Si ya hay entrada (un
+    /// movimiento mostrado entre la lectura de antes y el tapado), manda esa, que es más nueva.
     public mutating func captureStarted(id: String, open: State, masked: State) {
+        guard entries[id] == nil else { return }
         entries[id] = Entry(open: open, masked: masked)
     }
 
@@ -36,10 +38,15 @@ public struct LiveActivityCaptureStash<State: Equatable & Sendable>: Sendable {
     /// Una actualización durante la grabación: `apply` hace en el estado con cifras lo mismo que habría hecho con el ojo
     /// abierto; `masked` es el estado con máscaras que queda (puede ser idéntico al de antes).
     public mutating func updated(id: String, masked: State, apply: (State) -> State) {
+        guard var entry = entries[id] else { return }
+        entry.open = entry.open.map(apply)
+        entry.masked = masked
+        entries[id] = entry
     }
 
     /// El dueño cerró el ojo durante la grabación: cerrar el ojo borra las cifras (SEC-06), también las de aquí.
     public mutating func ownerClosedEye() {
+        for id in entries.keys { entries[id]?.open = nil }
     }
 
     /// Al acabar la grabación, para una actividad que sigue en pantalla con `current`. Quita su entrada.

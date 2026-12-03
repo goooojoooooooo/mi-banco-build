@@ -35,6 +35,8 @@ final class AppPreferences {
     var ownerPrivateMode: Bool {
         didSet {
             Self.privateModeStore.set(ownerPrivateMode, forKey: Self.privateModeKey)
+            // Ronda 2 (I-3): cerrar el ojo también olvida las cifras que la Live Activity recordaba durante una grabación.
+            if ownerPrivateMode { LiveActivityController.ownerClosedEye() }
             Self.shareEye(ownerPrivateMode)
         }
     }

@@ -933,7 +933,8 @@ final class LedgerModel {
         #endif
         let now = clock
         state = next
-        snapshot = snapshot.patchedForEdit(from: previous, to: next, now: now)
+        let patch = snapshot.patchedForEdit(from: previous, to: next, now: now)
+        snapshot = patch.snapshot
         #if DEBUG
         let patchMs = (CACurrentMediaTime() - patchStart) * 1_000
         #endif
@@ -944,13 +945,21 @@ final class LedgerModel {
             #if DEBUG
             let buildStart = CACurrentMediaTime()
             #endif
-            let built = await Task.detached(priority: .userInitiated) {
-                LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+            let (built, differences) = await Task.detached(priority: .userInitiated) { () -> (LedgerSnapshot, [String]) in
+                let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+                // Demo: lo adelantado frente a la instantánea entera, aquí aparte (no ocupa el hilo principal).
+                #if DEBUG
+                return (built, patch.snapshot.patchDifferences(from: built, claims: patch.claims))
+                #else
+                return (built, [])
+                #endif
             }.value
             guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
             #if DEBUG
-            PerfProbe.shared.notePatch(self.snapshot.patchDifferences(from: built))
+            PerfProbe.shared.notePatch(differences)
             let landStart = CACurrentMediaTime()
+            #else
+            _ = differences
             #endif
             self.snapshot = built
             self.editBuild = nil

@@ -321,14 +321,20 @@ struct LedgerSnapshot: Equatable, Sendable {
     func list(for card: AccountCard) -> [ListEntry] { entries[card] ?? [] }
 
     /// Tirones 2 (punto 4): lo que se VE de un cambio del dueño, en el acto y en el hilo principal, mientras la instantánea
-    /// entera se rehace aparte (`LedgerModel.publishEdit`). Solo lo que enseñan la hoja del movimiento, las filas y los
+    /// entera se rehace aparte (`LedgerModel.publishEdit`). Lo que enseñan la hoja del movimiento, las filas y los
     /// interruptores: la categoría de los pagos tocados (y de los de su comercio, si cambió la del comercio), los traspasos
     /// entre tus cuentas, las filas de las listas de Inicio y de la búsqueda (nota, «No es mío», borrado), los comercios
     /// silenciados, los ajustes de avisos, qué suscripciones se ocultan, los saldos (con la remunerada, el total y «Te
-    /// quedaban») y el estado de los presupuestos. Lo que depende de muchos pagos a la vez (las páginas de Gasto, la semana,
-    /// las sumas por comercio) llega con la instantánea entera, un instante después. Si no ha cambiado nada, no toca nada.
-    func patchedForEdit(from old: LedgerState, to new: LedgerState, now: Date, calendar: Calendar = .current) -> LedgerSnapshot {
+    /// quedaban») y el estado de los presupuestos cuando cambia un tope o una categoría. Lo que depende de muchos pagos a la
+    /// vez (las páginas de Gasto, la semana, las sumas por comercio, y los presupuestos cuando un pago deja de sumar) llega
+    /// con la instantánea entera, un instante después. Todo con el trabajo justo: solo los pagos tocados, los traspasos de
+    /// su mismo importe (un traspaso solo se empareja con otro del mismo importe) y las listas donde salen.
+    /// `claims`: lo que esta versión adelantada da por bueno (la demo lo compara con la instantánea entera al llegar).
+    func patchedForEdit(from old: LedgerState, to new: LedgerState, now: Date,
+                        calendar: Calendar = .current) -> (snapshot: LedgerSnapshot, claims: Set<String>) {
         var out = self
+        var claims: Set<String> = ["saldos", "total", "teQuedaban", "traspasos", "listas", "busqueda", "categorias",
+                                   "avisos", "silenciados", "suscripciones"]
         if new.alertSettings != old.alertSettings { out.alertSettings = new.alertSettings }
         if new.mutedMerchants != old.mutedMerchants {
             out.mutedMerchants = new.mutedMerchants
@@ -343,47 +349,93 @@ struct LedgerSnapshot: Equatable, Sendable {
             out.subscriptions = all.filter { !new.dismissedSubscriptions.contains($0.id) }
             out.hiddenSubscriptions = all.filter { new.dismissedSubscriptions.contains($0.id) }
         }
-        // Los pagos que han cambiado (o desaparecido) y los de los comercios cuya categoría recordada ha cambiado.
         let movementsChanged = new.movements != old.movements
         let unreadChanged = new.unread != old.unread
         let overridesChanged = new.categoryOverrides != old.categoryOverrides
-        // Algo más que una nota o una categoría (marcarlo como traspaso, «No es mío», borrarlo…): puede cambiar los
-        // traspasos, lo que no suma como gasto y los saldos.
-        var moneyTouched = new.movements.count != old.movements.count
-        if movementsChanged || overridesChanged {
-            let before = Dictionary(old.movements.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let changedMerchants = Set(new.categoryOverrides.keys).union(old.categoryOverrides.keys)
-                .filter { new.categoryOverrides[$0] != old.categoryOverrides[$0] }
-            for m in new.movements {
-                let previous = before[m.id]
-                let touched = previous != m
-                    || (!changedMerchants.isEmpty && changedMerchants.contains(normalizeMerchant(m.merchant ?? "")))
-                guard touched else { continue }
-                var aside = previous
-                aside?.note = m.note
-                aside?.category = m.category
-                if aside != m { moneyTouched = true }
-                out.categories[m.id] = categoryOf(m, in: new, subscriptionKeys: subscriptionKeys)
-            }
-            if moneyTouched {
-                out.ownTransfers = ownTransferIDs(in: new.movements)
-                out.notSpending = spendingExclusions(in: new, now: now, ownTransfers: out.ownTransfers)
+
+        // Los pagos tocados: los que cambian (o se van, o llegan) y los de los comercios cuya categoría recordada cambia.
+        var touched: [(old: Movement?, new: Movement?)] = []
+        let sameShape = old.movements.count == new.movements.count
+            && zip(old.movements, new.movements).allSatisfy { $0.id == $1.id }
+        if movementsChanged {
+            if sameShape {
+                for (a, b) in zip(old.movements, new.movements) where a != b { touched.append((a, b)) }
+            } else {
+                let before = Dictionary(old.movements.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                let after = Set(new.movements.map(\.id))
+                for m in new.movements where before[m.id] != m { touched.append((before[m.id], m)) }
+                for m in old.movements where !after.contains(m.id) { touched.append((m, nil)) }
             }
         }
+        if overridesChanged {
+            let merchants = Set(new.categoryOverrides.keys).union(old.categoryOverrides.keys)
+                .filter { new.categoryOverrides[$0] != old.categoryOverrides[$0] }
+            let already = Set(touched.compactMap { $0.new?.id })
+            for m in new.movements where !already.contains(m.id) && merchants.contains(normalizeMerchant(m.merchant ?? "")) {
+                touched.append((m, m))
+            }
+        }
+        // ¿Cambia algo más que la nota, la categoría, el traspaso o «No es mío»? Entonces pueden cambiar los saldos y las
+        // fechas (el orden de las listas).
+        func moneyFields(_ m: Movement?) -> Movement? {
+            guard var m else { return nil }
+            m.note = nil
+            m.category = nil
+            m.ownTransfer = nil
+            m.flaggedNotMine = false
+            return m
+        }
+        let reshaped = !sameShape || touched.contains { $0.old?.date != $0.new?.date }
+        let moneyTouched = !sameShape || touched.contains { moneyFields($0.old) != moneyFields($0.new) }
+        // ¿Puede cambiar quién es traspaso? Todo salvo la nota y la categoría.
+        let transfersTouched = !sameShape || touched.contains { pair in
+            var x = pair.old, y = pair.new
+            x?.note = nil
+            x?.category = nil
+            y?.note = nil
+            y?.category = nil
+            return x != y
+        }
+        for pair in touched {
+            guard let m = pair.new else { out.categories[pair.old!.id] = nil; continue }
+            out.categories[m.id] = categoryOf(m, in: new, subscriptionKeys: subscriptionKeys)
+        }
+
+        // Traspasos: un pago solo se empareja con un ingreso del MISMO importe; se rehacen solo esos importes.
+        if transfersTouched {
+            let amounts = Set(touched.flatMap { [$0.old, $0.new].compactMap { $0.map { abs($0.amountCents) } } })
+            let stale = Set(old.movements.lazy.filter { amounts.contains(abs($0.amountCents)) }.map(\.id))
+            let bucket = new.movements.filter { amounts.contains(abs($0.amountCents)) }
+            out.ownTransfers = ownTransfers.subtracting(stale).union(ownTransferIDs(in: bucket))
+        }
+
+        // Las listas (recortadas a `maxRows`) y la búsqueda.
         if movementsChanged || unreadChanged {
-            // Las listas (recortadas a `maxRows`) y la búsqueda, con los movimientos de ahora.
-            let byDate = new.movements.sorted { $0.date > $1.date }
-            out.searchIndex = byDate
-            let items = (byDate.map { LedgerItem.movement($0) } + new.unread.map { LedgerItem.unread($0) })
-                .sorted { $0.date > $1.date }
-            out.hasItems = !items.isEmpty
+            if reshaped {
+                out.searchIndex = new.movements.sorted { $0.date > $1.date }
+            } else {
+                for pair in touched {
+                    guard let m = pair.new, let i = out.searchIndex.firstIndex(where: { $0.id == m.id }) else { continue }
+                    out.searchIndex[i] = m
+                }
+            }
+            out.hasItems = !new.movements.isEmpty || !new.unread.isEmpty
+            // Qué filas pueden verse distinto: las tocadas y las que entran o salen de los traspasos.
+            let affected = Set(touched.compactMap { $0.new?.id ?? $0.old?.id })
+                .union(out.ownTransfers.symmetricDifference(ownTransfers))
             for card in AccountCard.bankCards {
-                let mine = card.bank.map { bank in items.filter { $0.bank == bank } } ?? items
-                let grouped = Self.sections(for: Array(mine.prefix(Self.maxRows)), showsBank: card == .all, now: now,
-                                            calendar: calendar, ownTransfers: out.ownTransfers, unconfirmed: unconfirmed)
+                let shown = (entries[card] ?? []).contains { entry in
+                    if case .row(let row, _) = entry.kind { return affected.contains(row.id) }
+                    return false
+                }
+                guard reshaped || unreadChanged || shown else { continue }
+                let grouped = Self.sections(for: Self.topItems(for: card.bank, byDate: out.searchIndex, unread: new.unread),
+                                            showsBank: card == .all, now: now, calendar: calendar,
+                                            ownTransfers: out.ownTransfers, unconfirmed: unconfirmed)
                 out.entries[card] = ListEntry.flatten(grouped, prefix: card.rawValue)
             }
         }
+
         // Un saldo puesto a mano, la remunerada o un pago que cuenta distinto: las cifras de la cabecera y de cada banco y
         // «Te quedaban», como en `init`.
         if new.balances != old.balances || new.savings != old.savings || moneyTouched {
@@ -407,30 +459,56 @@ struct LedgerSnapshot: Equatable, Sendable {
             }
             out.balanceAfter = after
         }
-        // Los presupuestos: un tope nuevo, o un pago que cambia de categoría o deja de sumar.
-        if new.budgets != old.budgets || movementsChanged || overridesChanged {
+        // Los presupuestos: un tope nuevo o un pago que cambia de categoría (lo que no suma como gasto es el mismo). Si un
+        // pago deja de sumar (traspaso, «No es mío», borrado), llegan con la instantánea entera.
+        if new.budgets != old.budgets || ((movementsChanged || overridesChanged) && !transfersTouched) {
             out.budgets = budgetStatuses(in: new, month: spendingMonths.last ?? now, now: now, calendar: calendar,
-                                         notSpending: out.notSpending, subscriptionKeys: subscriptionKeys)
+                                         notSpending: notSpending, subscriptionKeys: subscriptionKeys)
+            claims.insert("presupuestos")
+        }
+        return (out, claims)
+    }
+
+    /// Las primeras `maxRows` entradas de una lista (pagos ya ordenados por fecha y avisos sin leer), en el mismo orden que
+    /// `init` (a igual fecha, el pago antes que el aviso), sin ordenar el libro entero otra vez.
+    private static func topItems(for bank: BankID?, byDate: [Movement], unread: [UnreadNotice]) -> [LedgerItem] {
+        let notices = unread.filter { bank == nil || $0.bank == bank }.sorted { $0.date > $1.date }
+        var out: [LedgerItem] = []
+        var next = 0
+        for m in byDate where bank == nil || m.bank == bank {
+            while next < notices.count, notices[next].date > m.date, out.count < maxRows {
+                out.append(.unread(notices[next]))
+                next += 1
+            }
+            guard out.count < maxRows else { break }
+            out.append(.movement(m))
+            guard out.count < maxRows else { break }
+        }
+        while out.count < maxRows, next < notices.count {
+            out.append(.unread(notices[next]))
+            next += 1
         }
         return out
     }
 
     #if DEBUG
-    /// Tirones 2 (punto 4, solo en la demo): qué de lo que adelanta `patchedForEdit` no coincide con la instantánea entera
-    /// del mismo cambio (vacío = todo igual). La sonda de recorridos lo publica (`parche=`).
-    func patchDifferences(from built: LedgerSnapshot) -> [String] {
+    /// Tirones 2 (punto 4, solo en la demo): qué de lo que `patchedForEdit` da por bueno (`claims`) no coincide con la
+    /// instantánea entera del mismo cambio (vacío = todo igual). La sonda de recorridos lo publica (`parche=`).
+    func patchDifferences(from built: LedgerSnapshot, claims: Set<String>) -> [String] {
         var out: [String] = []
-        if categories != built.categories { out.append("categorias") }
-        if ownTransfers != built.ownTransfers { out.append("traspasos") }
-        if entries != built.entries { out.append("listas") }
-        if searchIndex != built.searchIndex { out.append("busqueda") }
-        if balances != built.balances { out.append("saldos") }
-        if total != built.total { out.append("total") }
-        if balanceAfter != built.balanceAfter { out.append("teQuedaban") }
-        if budgets != built.budgets { out.append("presupuestos") }
-        if mutedList != built.mutedList { out.append("silenciados") }
-        if alertSettings != built.alertSettings { out.append("avisos") }
-        if subscriptions.map(\.id) != built.subscriptions.map(\.id) { out.append("suscripciones") }
+        func check(_ name: String, _ same: Bool) { if claims.contains(name) && !same { out.append(name) } }
+        check("categorias", categories == built.categories)
+        check("traspasos", ownTransfers == built.ownTransfers)
+        check("listas", entries == built.entries && hasItems == built.hasItems)
+        check("busqueda", searchIndex == built.searchIndex)
+        check("saldos", balances == built.balances && savings == built.savings && savingsToConfirm == built.savingsToConfirm)
+        check("total", total == built.total)
+        check("teQuedaban", balanceAfter == built.balanceAfter)
+        check("presupuestos", budgets == built.budgets)
+        check("silenciados", mutedList == built.mutedList && mutedMerchants == built.mutedMerchants)
+        check("avisos", alertSettings == built.alertSettings)
+        check("suscripciones", subscriptions.map(\.id) == built.subscriptions.map(\.id)
+            && hiddenSubscriptions.map(\.id) == built.hiddenSubscriptions.map(\.id))
         return out
     }
     #endif

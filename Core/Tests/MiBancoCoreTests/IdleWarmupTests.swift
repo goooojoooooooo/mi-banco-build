@@ -39,6 +39,18 @@ import Testing
         #expect(IdleWarmPolicy.canRun(touched))
     }
 
+    /// Regla 10: tras la entrada de Inicio (arranque o desbloqueo) se le deja en paz `restAfterHomeEntrance`.
+    @Test func trasLaEntradaDeInicioSeLeDejaEnPaz() {
+        var justEntered = quiet
+        justEntered.sinceHomeEntrance = 0.4
+        #expect(!IdleWarmPolicy.canRun(justEntered), "nunca justo tras la entrada de Inicio")
+        justEntered.sinceHomeEntrance = IdleWarmPolicy.restAfterHomeEntrance - 0.01
+        #expect(!IdleWarmPolicy.canRun(justEntered))
+        justEntered.sinceHomeEntrance = IdleWarmPolicy.restAfterHomeEntrance
+        #expect(IdleWarmPolicy.canRun(justEntered))
+        #expect(IdleWarmPolicy.restAfterHomeEntrance >= 1.5, "la entrada acaba hacia 1–1,5 s y se miden 3 s")
+    }
+
     @Test func nadaSeMueveEnLaPantalla() {
         var tilt = quiet
         tilt.sinceTilt = 0.03

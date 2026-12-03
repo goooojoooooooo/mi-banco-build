@@ -14,6 +14,8 @@ public struct IdleWarmInputs: Equatable, Sendable {
     public var shellSettled: Bool
     /// Inicio ya se montó (al menos una vez) y su entrada por capas terminó.
     public var homeEntranceOver: Bool
+    /// Segundos desde que terminó la última entrada de Inicio (al arrancar o al desbloquear); `nil` si no se sabe.
+    public var sinceHomeEntrance: Double?
     /// Dedos en la pantalla ahora.
     public var fingersDown: Int
     /// Segundos desde que se levantó el último dedo (`nil` si no ha habido ningún toque).
@@ -39,9 +41,10 @@ public struct IdleWarmInputs: Equatable, Sendable {
     public init(shellSettled: Bool = false, homeEntranceOver: Bool = false, fingersDown: Int = 0,
                 sinceLastTouch: Double? = nil, scrolling: Bool = false, cardFlying: Bool = false,
                 sheetOpen: Bool = false, transitionLeft: Double = 0, sinceTilt: Double? = nil,
-                sinceRoll: Double? = nil, sinceAnimation: Double? = nil) {
+                sinceRoll: Double? = nil, sinceAnimation: Double? = nil, sinceHomeEntrance: Double? = nil) {
         self.shellSettled = shellSettled
         self.homeEntranceOver = homeEntranceOver
+        self.sinceHomeEntrance = sinceHomeEntrance
         self.fingersDown = fingersDown
         self.sinceLastTouch = sinceLastTouch
         self.scrolling = scrolling
@@ -58,6 +61,10 @@ public enum IdleWarmPolicy {
     /// Tras levantar el dedo, lo que tarda en asentarse lo que lanzó el toque (el abanico que se abre, el teclado que
     /// sube): hasta entonces no se corre ningún trozo.
     public static let quietAfterTouch = 0.5
+    /// Tras la entrada de Inicio (al arrancar o al desbloquear), lo que se deja Inicio en paz antes del primer trozo: son
+    /// los segundos en que más se mira y se toca (un trozo que empezó antes de que llegue el dedo no se puede parar), y
+    /// los que miden las pruebas de Inicio tras el bloqueo (3 s desde que se destapa; la entrada acaba hacia 1–1,5 s).
+    public static let restAfterHomeEntrance = 2.0
 
     /// ¿Puede correr un trozo ahora? Solo con la carcasa quieta y la entrada de Inicio terminada, sin dedos en la
     /// pantalla ni lista en movimiento, sin vuelo, hoja ni transición propia en curso, y pasado `quietAfterTouch` desde
@@ -70,6 +77,7 @@ public enum IdleWarmPolicy {
         for since in [i.sinceLastTouch, i.sinceTilt, i.sinceRoll, i.sinceAnimation] {
             if let since, since < quietAfterTouch { return false }
         }
+        if let since = i.sinceHomeEntrance, since < restAfterHomeEntrance { return false }
         return true
     }
 }

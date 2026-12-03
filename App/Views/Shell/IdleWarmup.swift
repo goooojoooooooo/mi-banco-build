@@ -149,6 +149,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     }
 
     @ObservationIgnored private var justUnmounted = false
+    @ObservationIgnored private var entranceOverAt: CFTimeInterval?
 
     /// Apunta cuándo se movió algo por última vez; devuelve si algo se movió desde el fotograma anterior.
     @discardableResult private func noteScreenMotion(_ now: CFTimeInterval, ownFrame: Bool) -> Bool {
@@ -171,9 +172,12 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
 
     /// Lo de `IdleWarmPolicy`, con lo de ahora. Lo caro (recorrer las listas de la ventana) solo si todo lo demás deja.
     private func canRun(_ now: CFTimeInterval) -> Bool {
+        let entranceOver = homeEntranceOver()
+        // Cuándo terminó la entrada de Inicio que se ve (vuelve a empezar al desbloquear).
+        if !entranceOver || !shellSettled { entranceOverAt = nil } else if entranceOverAt == nil { entranceOverAt = now }
         var inputs = IdleWarmInputs(
             shellSettled: shellSettled,
-            homeEntranceOver: homeEntranceOver(),
+            homeEntranceOver: entranceOver,
             fingersDown: watcher?.fingers ?? 0,
             sinceLastTouch: watcher?.lastLift.map { CACurrentMediaTime() - $0 },
             cardFlying: cardFlying(),
@@ -181,7 +185,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
             transitionLeft: max(0, transitionUntil - CACurrentMediaTime()),
             sinceTilt: motionAt[.tilt].map { now - $0 },
             sinceRoll: motionAt[.roll].map { now - $0 },
-            sinceAnimation: motionAt[.animation].map { now - $0 })
+            sinceAnimation: motionAt[.animation].map { now - $0 },
+            sinceHomeEntrance: entranceOverAt.map { now - $0 })
         guard IdleWarmPolicy.canRun(inputs) else {
             #if DEBUG
             noteWait(inputs)
@@ -249,7 +254,9 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     @ObservationIgnored private var hz = 0
 
     private func noteWait(_ i: IdleWarmInputs) {
-        guard i.shellSettled, i.homeEntranceOver else { return }
+        // Lo que se deja Inicio en paz tras su entrada no es una espera por algo que se mueve: no se cuenta.
+        guard i.shellSettled, i.homeEntranceOver,
+              (i.sinceHomeEntrance ?? .infinity) >= IdleWarmPolicy.restAfterHomeEntrance else { return }
         let q = IdleWarmPolicy.quietAfterTouch
         let reason: String
         if i.fingersDown > 0 || (i.sinceLastTouch ?? q) < q { reason = "toque" }

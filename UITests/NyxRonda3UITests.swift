@@ -202,6 +202,10 @@ final class NyxRonda3UITests: XCTestCase {
             defer { last = now }
             return done.exists && now == last && !now.isEmpty
         }, "La respuesta no se quedó quieta")
+        // 47129437057: la respuesta se quedaba debajo de «Vale» y su «Escuchar» cerraba la hoja. Entera encima.
+        let card = element("assistant-answer-card")
+        XCTAssertTrue(waitUntil(4) { card.exists && card.frame.maxY <= done.frame.minY },
+                      "La respuesta quedó debajo de «Vale» (\(card.frame) / \(done.frame))")
         // El caso que importa: la respuesta justo encima de la barra (si no, la prueba no miraría nada).
         XCTAssertGreaterThan(listen.frame.maxY, done.frame.minY - 80,
                              "La respuesta no quedó junto a la barra de abajo (\(listen.frame) / \(done.frame))")

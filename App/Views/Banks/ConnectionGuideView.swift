@@ -20,12 +20,6 @@ struct ConnectionGuideView: View {
     @State private var keySaved = BankingCredentials.isReady
     @State private var saveTick = 0
     @State private var errorTick = 0
-    /// C-1: el archivo `.pem` elegido (solo su nombre y el enlace del selector; nunca su contenido) para pedir que se
-    /// borre tras guardar la clave, y si el dueño ya dijo que lo borró (un booleano guardado).
-    @State private var pickedFileName: String?
-    @State private var pickedFileURL: URL?
-    @State private var cleanupAcknowledged = KeyFileCleanup.acknowledged
-    @State private var cleanup = CleanupPhase.idle
     @FocusState private var idFocused: Bool
 
     private var connector: BankConnector { BankConnector.shared }
@@ -90,7 +84,6 @@ struct ConnectionGuideView: View {
             if DemoMode.isActive && DemoMode.demoGuideKey && pickedDER == nil && !keySaved {
                 pickedDER = Data([0x01])
                 appIDText = "11111111-1111-4111-8111-111111111111"
-                pickedFileName = DemoMode.demoKeyFileName
             }
         }
         #endif
@@ -148,7 +141,7 @@ struct ConnectionGuideView: View {
     private var stepTwoCard: some View {
         guideCard(
             title: "Registra la app",
-            bodyText: "En «API applications», elige Production, ponle de nombre \(AppIdentity.displayName) y pega esta dirección en «Redirect URLs». Luego, Register: se descargará un archivo .pem. Antes, en Ajustes › Apps › Safari › Descargas, elige «En mi iPhone»: así la clave no se sube a iCloud Drive."
+            bodyText: "En «API applications», elige Production, ponle de nombre \(AppIdentity.displayName) y pega esta dirección en «Redirect URLs». Luego, Register: se descargará un archivo .pem."
         ) {
             Text(BankingConstants.redirectURL.absoluteString)
                 .titan(.meta)
@@ -271,12 +264,7 @@ struct ConnectionGuideView: View {
             }
 
             if keySaved {
-                // C-1: antes de conectar, el paso de borrar el .pem (no se salta en silencio).
-                if cleanupAcknowledged {
-                    stepFourConnectSection
-                } else {
-                    keyFileCleanupSection
-                }
+                stepFourConnectSection
             }
         }
     }
@@ -390,113 +378,6 @@ struct ConnectionGuideView: View {
         .padding(.top, 4)
     }
 
-    // MARK: - C-1: borrar el .pem
-
-    private enum CleanupPhase: Equatable { case idle, confirming, deleting, deleted, failed }
-
-    /// «el archivo «X.pem»» si se sabe cuál eligió; si no (la clave se guardó en otra ocasión), sin nombre.
-    private var keyFileName: String {
-        pickedFileName.map { "«\($0)»" } ?? "el archivo .pem que descargaste"
-    }
-
-    /// Se puede ofrecer borrarlo desde aquí: se sabe qué archivo es y el selector dio acceso a él.
-    private var canDeleteKeyFile: Bool {
-        #if DEBUG
-        if DemoMode.isActive { return pickedFileName != nil }
-        #endif
-        return pickedFileURL != nil
-    }
-
-    private var keyFileCleanupSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Borra el archivo de la clave")
-                .titan(.option)
-                .fontWeight(.semibold)
-                .foregroundStyle(Theme.label)
-            Text("La clave ya está guardada en el Llavero de este iPhone. Ahora borra \(keyFileName) de Archivos y vacíalo también de «Eliminados recientemente»: si se queda ahí o en iCloud Drive, quien lo tenga puede usar tu conexión.")
-                .titan(.meta)
-                .foregroundStyle(Theme.label2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            switch cleanup {
-            case .idle:
-                if canDeleteKeyFile {
-                    Button {
-                        cleanup = .confirming
-                    } label: {
-                        secondaryButtonLabel("Borrar \(keyFileName) ahora")
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityIdentifier("guide-key-delete")
-                }
-            case .confirming:
-                Text("¿Borrar \(keyFileName) de Archivos? Desde \(AppIdentity.displayName) no se puede deshacer.")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.label)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(action: deleteKeyFile) {
-                    primaryButtonLabel("Sí, borrarlo")
-                }
-                .buttonStyle(.pressable)
-                .accessibilityIdentifier("guide-key-delete-confirm")
-                Button {
-                    cleanup = .idle
-                } label: {
-                    secondaryButtonLabel("No")
-                }
-                .buttonStyle(.pressable)
-            case .deleting:
-                ProgressView()
-                    .tint(Theme.label)
-            case .deleted:
-                Text("Borrado de Archivos. Bórralo también de «Eliminados recientemente» (Archivos › Explorar).")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.income)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .failed:
-                Text("No he podido borrarlo desde aquí. Hazlo en Archivos: mantén pulsado el archivo, toca Eliminar y vacíalo de «Eliminados recientemente».")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Button {
-                KeyFileCleanup.acknowledged = true
-                cleanupAcknowledged = true
-                pickedFileURL = nil
-                pickedFileName = nil
-            } label: {
-                primaryButtonLabel(cleanup == .deleted ? "Hecho" : "Ya lo he borrado")
-            }
-            .buttonStyle(.pressable)
-            .disabled(cleanup == .deleting)
-            .accessibilityIdentifier("guide-key-cleanup-done")
-        }
-        .padding(.top, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("guide-key-cleanup")
-    }
-
-    /// Solo tras «Sí, borrarlo»: borra el original con el acceso que ya dio el selector y comprueba que no está.
-    private func deleteKeyFile() {
-        cleanup = .deleting
-        #if DEBUG
-        if DemoMode.isActive {
-            cleanup = .deleted
-            return
-        }
-        #endif
-        guard let url = pickedFileURL else {
-            cleanup = .failed
-            return
-        }
-        Task {
-            let gone = await KeyFileCleanup.deleteOriginal(url)
-            cleanup = gone ? .deleted : .failed
-            if gone { pickedFileURL = nil }
-        }
-    }
-
     // MARK: - Componentes y acciones
 
     private func guideCard<Actions: View>(
@@ -570,8 +451,6 @@ struct ConnectionGuideView: View {
                 guard (gate?.generation ?? 0) == generation, gate?.canPresent == true, scenePhase == .active else { return }
                 pickedDER = parsed.pkcs1DER
                 appIDText = parsed.suggestedAppID ?? ""
-                pickedFileName = url.lastPathComponent
-                pickedFileURL = url
                 errorText = nil
             } catch let error as BankingCredentialsError {
                 guard (gate?.generation ?? 0) == generation else { return }
@@ -600,7 +479,6 @@ struct ConnectionGuideView: View {
             appIDText = ""
             errorText = nil
             keySaved = true
-            startKeyFileCleanup()
             saveTick += 1
             return
         }
@@ -611,7 +489,6 @@ struct ConnectionGuideView: View {
             appIDText = ""
             errorText = nil
             keySaved = true
-            startKeyFileCleanup()
             saveTick += 1
         } catch let error as BankingCredentialsError {
             errorText = error.message
@@ -620,12 +497,5 @@ struct ConnectionGuideView: View {
             errorText = BankingCredentialsError.invalidKey.message
             errorTick += 1
         }
-    }
-
-    /// Una clave recién guardada: su .pem vuelve a estar por borrar.
-    private func startKeyFileCleanup() {
-        KeyFileCleanup.acknowledged = false
-        cleanupAcknowledged = false
-        cleanup = .idle
     }
 }

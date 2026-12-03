@@ -1,6 +1,22 @@
+import Synchronization
 import SwiftUI
 import UIKit
 import UserNotifications
+
+/// Ronda 1 (I-1): si ESTE proceso sabe ahora que la pantalla se graba, se duplica o se comparte. Lo escribe
+/// `AppPreferences.screenCaptured` (que alimenta `ScreenCaptureWatcher` con la escena de la app) y lo leen, desde
+/// cualquier hilo, quienes componen lo que sale fuera de las vistas: el texto y la carga de los avisos y la Live Activity
+/// (`AlertPoster.eyeClosed`) y si un aviso con la app delante sale como banner (`ForegroundPresenter`). Solo en memoria:
+/// nunca se guarda, y un proceso que no tiene la escena delante (un intent que arranca la app en segundo plano) no lo sabe
+/// y lo deja en «no».
+enum ScreenCapture {
+    private static let state = Mutex(false)
+
+    static var isActive: Bool {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+}
 
 /// C-4: si el bloqueo de la app está delante ahora mismo. Lo escribe la carcasa (`AppShellView`, con `shell.showsLock`)
 /// y lo lee `ForegroundPresenter` para no sacar un banner con importes por encima del bloqueo. Empieza en «sí»: hasta

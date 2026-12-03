@@ -526,10 +526,13 @@ final class TironesPantallasTests: XCTestCase {
     /// - Calentado: lo montado en reposo ya pintó el fundido; al subir la hoja no se compila ningún estado de render.
     func testSubirLaHojaCalentadaSinCompilar() throws {
         var found: [String: Bool] = [:]
-        for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]), ("calentado", [])] {
+        for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]),
+                              ("calentado, tapado", ["-MiBancoDemoWarmLayer", "covered"]),
+                              ("calentado, debajo", ["-MiBancoDemoWarmLayer", "under"]),
+                              ("calentado, encima", ["-MiBancoDemoWarmLayer", "top"]), ("calentado", [])] {
             launch(["-MiBancoDemoHangSampler", "-MiBancoDemoFreshShaders", "-MiBancoDemoCardMoment", "fan"] + extra)
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
-            if extra.isEmpty {
+            if !extra.contains("-MiBancoDemoWarmSplit") {
                 XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
             }
             print("TIRONES2 subir la hoja \(name): cachés de sombreadores borradas \(warm()["sombreadores"] ?? "-")")

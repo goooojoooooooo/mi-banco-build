@@ -326,6 +326,11 @@ enum DemoShaderCache {
         guard DemoMode.isActive, DemoMode.arguments.contains("-MiBancoDemoFreshShaders") else { return }
         var roots = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
         roots.append(URL(fileURLWithPath: NSTemporaryDirectory()))
+        // La caché del sistema para esta app (fuera de su contenedor): ahí guarda Metal lo compilado.
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        if confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count) > 0 {
+            roots.append(URL(fileURLWithPath: String(cString: buffer)))
+        }
         var found: [URL] = []
         for root in roots {
             guard let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
@@ -449,8 +454,9 @@ struct IdleWarmupHost: View {
                         .environment(\.fillBarsOnScreen, false)
                         .warmInert(true)
                     ))
+                    .opacity(WarmLayer.current.opacity)
                     // Tapado: aunque algo de encima dejara ver lo de debajo, aquí solo hay el fondo de la app.
-                    Theme.canvas.ignoresSafeArea()
+                    if WarmLayer.current == .covered { Theme.canvas.ignoresSafeArea() }
                 }
                 .allowsHitTesting(false)
                 .warmInert(true)
@@ -507,6 +513,30 @@ extension View {
             self
         }
     }
+}
+
+/// Dónde se dibuja lo montado por adelantado (Tirones 2, regla 8: tiene que DIBUJARSE, no solo construirse, para que
+/// su primer dibujo prepare los estados de render).
+/// - `covered`: debajo de las pestañas y tapado por el fondo de la app dentro del mismo dibujo.
+/// - `under`: debajo de las pestañas, sin tapa propia.
+/// - `top`: encima de todo con una opacidad que no cambia ningún valor de píxel (0,0004: menos de medio nivel en 10 bits).
+enum WarmLayer: String, Sendable {
+    case covered, under, top
+
+    static var current: WarmLayer {
+        #if DEBUG
+        // `-MiBancoDemoWarmLayer <modo>` (solo para medir cuál prepara de verdad los estados de render).
+        if DemoMode.isActive, let i = DemoMode.arguments.firstIndex(of: "-MiBancoDemoWarmLayer"),
+           i + 1 < DemoMode.arguments.count, let layer = WarmLayer(rawValue: DemoMode.arguments[i + 1]) {
+            return layer
+        }
+        #endif
+        return .covered
+    }
+
+    /// Para `RootView`: debajo de las pestañas o encima de todo.
+    static var zIndex: Double { current == .top ? 1 : -1 }
+    var opacity: Double { self == .top ? 0.0004 : 1 }
 }
 
 /// Lo montado por adelantado va en su propio `UIHostingController`, dentro de una vista que no ofrece NINGÚN hijo a la

@@ -339,7 +339,7 @@ struct RootView: View {
             } else if !tabsHiddenForDemo {
                 // Tirones 2, ronda 2: DEBAJO de las pestañas, la construcción adelantada (en reposo, inerte, tapada).
                 IdleWarmupHost(model: model, portfolio: portfolio, accountBook: accountBook)
-                    .zIndex(-1)
+                    .zIndex(WarmLayer.zIndex)
                 // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra
                 // vuelve a la de verdad: `refuseTab`). Cierre, ronda 2: tampoco con el bloqueo delante (M-1), y una
                 // llamada con la misma pestaña no es un toque que rechazar (M-2).

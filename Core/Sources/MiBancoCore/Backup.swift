@@ -91,27 +91,8 @@ public func decodeBackup(_ data: Data) throws -> BackupFile {
         throw BackupError.notABackup
     }
     if header.version > BackupFile.currentVersion { throw BackupError.newerVersion(header.version) }
-    guard var file = try? JSONDecoder().decode(BackupFile.self, from: data) else { throw BackupError.notABackup }
-    file.ledger = sanitizedForRestore(file.ledger)
+    guard let file = try? JSONDecoder().decode(BackupFile.self, from: data) else { throw BackupError.notABackup }
     return file
-}
-
-/// C-7: lo que trae una copia pasa por el mismo saneado y los mismos topes que lo que llega en vivo: comercio y nombre del
-/// banco como un comercio (`sanitizeMerchant`), la nota y el texto de los avisos sin leer como un campo de aviso
-/// (`sanitizeNoticeField`, el de los avisos con su tope de `Ledger.unreadTextLimit`, y sus códigos tapados).
-func sanitizedForRestore(_ state: LedgerState) -> LedgerState {
-    var s = state
-    for i in s.movements.indices {
-        s.movements[i].merchant = sanitizeMerchant(s.movements[i].merchant)
-        s.movements[i].bankMerchant = sanitizeMerchant(s.movements[i].bankMerchant)
-        let note = sanitizeNoticeField(s.movements[i].note)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        s.movements[i].note = (note?.isEmpty ?? true) ? nil : note
-    }
-    for i in s.unread.indices {
-        s.unread[i].text = maskingVerificationCodes(
-            sanitizeNoticeField(s.unread[i].text, maxLength: Ledger.unreadTextLimit) ?? "")
-    }
-    return s
 }
 
 private func datePart(_ date: Date, calendar: Calendar) -> String {

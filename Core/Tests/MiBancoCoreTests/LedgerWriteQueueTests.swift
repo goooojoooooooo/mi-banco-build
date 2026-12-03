@@ -14,7 +14,7 @@ import Testing
     /// Dos movimientos: el del dueño (A) y el de la extensión (B).
     private func seed(_ store: FileStore) throws -> (UUID, UUID) {
         let a = Movement(bank: .rev, amountCents: -500, merchant: "Bar", kind: .payment, source: .notification, date: Self.t0)
-        let b = Movement(bank: .img, amountCents: -900, merchant: "Zara", kind: .payment, source: .notification, date: Self.t0)
+        let b = Movement(bank: .ima, amountCents: -900, merchant: "Zara", kind: .payment, source: .notification, date: Self.t0)
         var state = LedgerState()
         state.movements = [a, b]
         try store.save(state)
@@ -38,12 +38,15 @@ import Testing
         let first = landing.submit()
         let second = landing.submit()
         #expect(landing.hasPending)
-        #expect(!landing.finish(first), "la primera ya va dentro de la segunda: publicarla haría retroceder lo que se ve")
+        let firstLands = landing.finish(first)
+        #expect(!firstLands, "la primera ya va dentro de la segunda: publicarla haría retroceder lo que se ve")
         #expect(landing.hasPending)
-        #expect(landing.finish(second))
+        let secondLands = landing.finish(second)
+        #expect(secondLands)
         #expect(!landing.hasPending)
         let third = landing.submit()
-        #expect(landing.finish(third))
+        let thirdLands = landing.finish(third)
+        #expect(thirdLands)
     }
 
     /// La extensión escribe ENTRE dos escrituras de la app (en su hueco de la cola: así el orden es el mismo en cada

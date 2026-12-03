@@ -178,9 +178,15 @@ final class HangSampler: @unchecked Sendable {
             let appTop = app.sorted {
                 $0.value != $1.value ? $0.value > $1.value : (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0)
             }.prefix(16).map { "\($0.value)×\($0.key)" }
+            // Lo más hondo que comparte al menos una de cada cinco muestras: el camino caliente cerca de las hojas (lo de
+            // «pila» se queda en lo de cerca de la raíz cuando el hueco es difuso).
+            let shared = inclusive.filter { $0.value * 5 >= group.count }
+            let deep = shared.sorted {
+                (depth[$0.key] ?? 0) != (depth[$1.key] ?? 0) ? (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0) : $0.value > $1.value
+            }.prefix(24).map { "\($0.value)×\(depth[$0.key] ?? 0)·\($0.key)" }
             parts.append("hueco desde \(start) ms, \(group.count) muestras ## hojas: \(leafTop.joined(separator: " ; "))"
                 + " ## imágenes: \(imageTop.joined(separator: " ; ")) ## app: \(appTop.joined(separator: " ; "))"
-                + " ## pila: \(top.joined(separator: " ; "))")
+                + " ## pila: \(top.joined(separator: " ; ")) ## hondo: \(deep.joined(separator: " ; "))")
         }
         return parts.joined(separator: " %% ")
     }

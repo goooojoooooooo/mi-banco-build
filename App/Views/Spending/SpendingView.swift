@@ -39,7 +39,7 @@ struct SpendingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let content, let page {
-                        let top = warmPart != .bottom, bottom = warmPart != .top
+                        let top = parts.top, bottom = parts.bottom
                         if top {
                         MonthSelector(title: content.title, canGoBack: index > 0, canGoForward: index < months.count - 1) { step in
                             move(by: step, months: months, from: index)
@@ -213,6 +213,15 @@ struct SpendingView: View {
         }
     }
 
+    /// Qué mitad se construye: entera en la app; montada por adelantado, la del trozo.
+    private var parts: (top: Bool, bottom: Bool) {
+        #if DEBUG
+        // Solo para medir (`-MiBancoDemoSpendingPart arriba|abajo|nada`): cuánto cuesta cada mitad al abrir la pestaña.
+        if !warmMount, let part = DemoMode.spendingPart { return (part == "arriba", part == "abajo") }
+        #endif
+        return (warmPart != .bottom, warmPart != .top)
+    }
+
     private var blockTransition: AnyTransition {
         guard !motion.reduce else { return .opacity }
         // El mes que entra se construye en el mismo render que cambia la dirección, así que siempre lleva la buena;
@@ -252,3 +261,14 @@ private struct Selection: Equatable {
     var month: Date?
     var direction = 1
 }
+
+#if DEBUG
+extension DemoMode {
+    /// `-MiBancoDemoSpendingPart arriba|abajo|nada` (Tirones 2, ronda 2, solo para medir): Gasto solo con su mitad de
+    /// arriba (selector, total, frases y gráfico), solo con la de abajo (presupuesto, categorías y enlaces) o sin ninguna.
+    static var spendingPart: String? {
+        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSpendingPart"), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1]
+    }
+}
+#endif

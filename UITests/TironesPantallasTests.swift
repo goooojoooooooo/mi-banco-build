@@ -485,6 +485,21 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia gasto sin gráfico=\(open["peorHuecoMs"] ?? "-")")
     }
 
+    /// Referencia (sin tope), regla 10: abrir Gasto ya calentado solo con su mitad de arriba, solo con la de abajo y sin
+    /// ninguna (`-MiBancoDemoSpendingPart`): cuánto del primer hueco es de cada parte y cuánto es el cambio de pestaña.
+    func testGastoPorPartesComoReferencia() throws {
+        for part in ["arriba", "abajo", "nada"] {
+            launch(["-MiBancoDemoSpendingPart", part])
+            XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+            XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
+            let tab = app.tabBars.buttons["Gasto"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            let open = measure("gasto solo \(part)") { tab.tap() }
+            print("TIRONES2 referencia gasto solo \(part)=\(open["peorHuecoMs"] ?? "-")")
+            app.terminate()
+        }
+    }
+
     /// Abrir Gasto con el muestreador de pilas del hilo principal (`-MiBancoDemoHangSampler`): qué llamadas ocupan el
     /// hueco que queda. Regla 8: lo montado en reposo se DIBUJA de verdad (no solo se construye): ya calentado, al abrir
     /// Gasto no aparece la compilación de un estado de render (`render_pipeline_state`). Antes, como referencia, lo mismo
@@ -494,14 +509,16 @@ final class TironesPantallasTests: XCTestCase {
         // Regla 2: la primera apertura sin calentar con el gráfico de antes (Swift Charts) se midió en el run 47158296332
         // (344 ms, con compilación de un estado de render); el gráfico de antes ya no está en la app.
         for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]),
-                              ("calentado sin el presupuesto", ["-MiBancoDemoWarmSplit", "gasto", "1"]), ("calentado", [])] {
+                              ("calentado sin el presupuesto", ["-MiBancoDemoWarmSplit", "gasto", "1"]),
+                              ("calentado salvo la última pieza", ["-MiBancoDemoWarmSplit", "campo", "1"]), ("calentado", [])] {
             // Cada arranque con la caché de sombreadores vacía: lo compilado en el arranque anterior no se esconde.
             launch(["-MiBancoDemoHangSampler", "-MiBancoDemoFreshShaders"] + extra)
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
             if extra.isEmpty {
                 XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
-            } else if extra.contains("gasto") {
-                XCTAssertTrue(waitUntil(30) { (self.warm()["cortes"] ?? "").contains("gasto:") }, "No se calentó Gasto: \(warm())")
+            } else if extra.count == 3, extra[1] != "-" {
+                let last = extra[1] + ":"
+                XCTAssertTrue(waitUntil(40) { (self.warm()["cortes"] ?? "").contains(last) }, "No se calentó «\(last)»: \(warm())")
             }
             let tab = app.tabBars.buttons["Gasto"]
             XCTAssertTrue(tab.waitForExistence(timeout: 10))

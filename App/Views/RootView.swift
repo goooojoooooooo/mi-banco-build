@@ -337,7 +337,7 @@ struct RootView: View {
                 OnboardingView(model: model, onFinish: completeOnboarding)
                     .transition(.opacity)
             } else if !tabsHiddenForDemo {
-                // Tirones 2, ronda 2: DEBAJO de las pestañas, la construcción adelantada (en reposo, inerte, tapada).
+                // Tirones 2, ronda 2: la construcción adelantada (en reposo, inerte, encima sin cambiar ningún píxel).
                 IdleWarmupHost(model: model, portfolio: portfolio, accountBook: accountBook)
                     .zIndex(WarmLayer.zIndex)
                 // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra

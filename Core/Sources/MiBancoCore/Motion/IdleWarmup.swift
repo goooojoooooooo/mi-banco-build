@@ -67,7 +67,9 @@ public enum IdleWarmPolicy {
     public static func canRun(_ i: IdleWarmInputs) -> Bool {
         guard i.shellSettled, i.homeEntranceOver, i.fingersDown == 0, !i.scrolling, !i.cardFlying, !i.sheetOpen,
               i.transitionLeft <= 0 else { return false }
-        if let since = i.sinceLastTouch, since < quietAfterTouch { return false }
+        for since in [i.sinceLastTouch, i.sinceTilt, i.sinceRoll, i.sinceAnimation] {
+            if let since, since < quietAfterTouch { return false }
+        }
         return true
     }
 }

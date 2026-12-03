@@ -170,7 +170,10 @@ extension EnvironmentValues {
             sinceLastTouch: watcher?.lastLift.map { CACurrentMediaTime() - $0 },
             cardFlying: cardFlying(),
             sheetOpen: sheetOpen,
-            transitionLeft: max(0, transitionUntil - CACurrentMediaTime()))
+            transitionLeft: max(0, transitionUntil - CACurrentMediaTime()),
+            sinceTilt: motionAt[.tilt].map { now - $0 },
+            sinceRoll: motionAt[.roll].map { now - $0 },
+            sinceAnimation: motionAt[.animation].map { now - $0 })
         guard IdleWarmPolicy.canRun(inputs) else { return false }
         #if DEBUG
         if splitHolds { return false }

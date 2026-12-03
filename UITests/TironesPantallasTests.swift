@@ -477,43 +477,32 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia gasto sin gráfico=\(open["peorHuecoMs"] ?? "-")")
     }
 
-    /// Referencia (sin tope, punto 3): abrir el banco desde el abanico sin el filo de luz de la hoja y sin su sombra
-    /// (`-MiBancoDemoNoSheetEdge`, `-MiBancoDemoNoSheetShadow`), para saber cuánto cuestan.
-    func testBancoSinFiloNiSombraComoReferencia() throws {
-        for extra in [["-MiBancoDemoNoSheetEdge"], ["-MiBancoDemoNoSheetShadow"]] {
-            launch(["-MiBancoDemoCardMoment", "fan"] + extra)
+    /// Abrir Gasto con el muestreador de pilas del hilo principal (`-MiBancoDemoHangSampler`): qué llamadas ocupan el
+    /// hueco que queda. Regla 8: lo montado en reposo se DIBUJA de verdad (no solo se construye): ya calentado, al abrir
+    /// Gasto no aparece la compilación de un estado de render (`render_pipeline_state`). Antes, como referencia, lo mismo
+    /// sin calentar (los trozos esperan a un toque que no llega: `-MiBancoDemoWarmSplit - 99`).
+    func testGastoCalentadoConLasPilasComoReferencia() throws {
+        var found: [String: Bool] = [:]
+        for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]), ("calentado", [])] {
+            launch(["-MiBancoDemoHangSampler"] + extra)
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
-            XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó")
-            let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
-            XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
-            todo.tap()
-            let card = app.buttons["wallet-card-rev"]
-            XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
-            let open = measure("banco \(extra[0])") {
-                card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+            if extra.isEmpty {
+                XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
             }
-            XCTAssertTrue(element("bank-header-balance").waitForExistence(timeout: 20), "No se abrió el banco")
-            let dock = measure("banco, subir la hoja \(extra[0])") { drag(from: 0.72, to: 0.18) }
-            print("TIRONES2 referencia banco \(extra[0])=\(open["peorHuecoMs"] ?? "-") hoja=\(dock["peorHuecoMs"] ?? "-")")
+            let tab = app.tabBars.buttons["Gasto"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            let before = journeyCount()
+            measure("gasto \(name), pilas") { tab.tap() }
+            let hangs = (element("perf-hangs").value as? String) ?? ""
+            let stack = hangs.components(separatedBy: " || ").filter { $0.hasPrefix("\(before + 1):") }.joined(separator: " || ")
+            for (i, part) in stack.components(separatedBy: " %% ").enumerated() {
+                print("TIRONES2 pila gasto \(name) [\(i)]: \(part)")
+            }
+            found[name] = stack.contains("render_pipeline")
+            print("TIRONES2 gasto \(name): compilación de estado de render \(found[name] == true ? "SÍ" : "no")")
             app.terminate()
         }
-    }
-
-    /// Referencia (sin tope): abrir Gasto, ya calentado, con el muestreador de pilas del hilo principal
-    /// (`-MiBancoDemoHangSampler`): qué llamadas ocupan el hueco que queda.
-    func testGastoCalentadoConLasPilasComoReferencia() throws {
-        launch(["-MiBancoDemoHangSampler"])
-        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
-        XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
-        let tab = app.tabBars.buttons["Gasto"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10))
-        let before = journeyCount()
-        measure("gasto calentado, pilas") { tab.tap() }
-        let hangs = (element("perf-hangs").value as? String) ?? ""
-        let stack = hangs.components(separatedBy: " || ").first { $0.hasPrefix("\(before + 1):") } ?? "-"
-        for (i, part) in stack.components(separatedBy: " %% ").enumerated() {
-            print("TIRONES2 pila gasto calentado [\(i)]: \(part)")
-        }
+        XCTAssertEqual(found["calentado"], false, "Ya calentado, al abrir Gasto se compila un estado de render: lo montado no se dibujó")
     }
 
     /// Referencia (punto 5, sin tope): lo que tardaba en el hilo principal el almacén de verdad (`FileStore` en un fichero

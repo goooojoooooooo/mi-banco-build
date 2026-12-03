@@ -11,6 +11,8 @@ import MiBancoCore
     var dock: CGFloat = 1
     /// Alto visible de la pantalla del banco (sin barras).
     var viewport: CGFloat = 0
+    /// Lo que tapan arriba la barra de estado y la de navegación: el borde de arriba de la zona visible.
+    var topInset: CGFloat = 0
     /// Sube en cada petición de acoplar la hoja («Ver movimientos»).
     var dockRequests = 0
 
@@ -111,6 +113,16 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         ScrollView {
             VStack(spacing: 0) {
                 BankHeaderLayer(scroll: scroll, shown: headerShown, entered: entered) { header }
+                    // Lo que sube por encima del borde de arriba de la zona visible no se ve, con un borde suave
+                    // debajo: un trozo del fondo pintado encima de la cabecera (antes, una máscara rehecha en cada
+                    // fotograma).
+                    .overlay(alignment: .top) {
+                        #if DEBUG
+                        if !DemoMode.sheetReference { BankHeaderTopCover(scroll: scroll) }
+                        #else
+                        BankHeaderTopCover(scroll: scroll)
+                        #endif
+                    }
                     .environment(\.stepsCovered, headerCovered)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scroll.dock = max(1, $0) }
                 BankSheetLayer(scroll: scroll, entered: entered) { sheet }
@@ -131,6 +143,9 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, new in
             scroll.viewport = max(0, new)
         }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.top } action: { _, new in
+            scroll.topInset = max(0, new)
+        }
         .accessibilityIdentifier("bank-screen-scroll")
         // Al soltar a medio camino, la hoja nunca se queda entre medias: se asienta abajo o acoplada.
         .onScrollPhaseChange { _, new in
@@ -139,7 +154,14 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         }
         // Si la cabecera cambia de alto con la hoja parada (pasos → «conectado»), la hoja puede quedar entre medias sin
         // que el desplazamiento cambie de fase: se asienta también entonces (nota diferida 3).
-        .onChange(of: scroll.dock) { _, _ in
+        .onChange(of: scroll.dock) { _, dock in
+            #if DEBUG
+            // `-MiBancoDemoSheetAt <fracción>` (solo para comparar el aspecto): la hoja parada en ese punto del recorrido.
+            if let at = DemoMode.sheetAt {
+                position.scrollTo(y: at * dock)
+                return
+            }
+            #endif
             if scrollIdle { settle() }
         }
         .background { BankHeaderBackdrop() }
@@ -183,6 +205,9 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
     /// La hoja quedó parada entre abajo y acoplada: va a la más cercana con el muelle de la hoja del kit. Con Reducir
     /// movimiento no viaja: salta a su sitio y la cabecera, la barra y el título pequeño se funden (ver sus `fade`).
     private func settle() {
+        #if DEBUG
+        if DemoMode.sheetAt != nil { return }
+        #endif
         guard let target = BankHeaderMath.settleTarget(offset: scroll.offset, dock: scroll.dock) else { return }
         let move = {
             if target > 0 {
@@ -225,18 +250,11 @@ private struct BankHeaderLayer<Content: View>: View {
             .animation(motion.reduce ? motion.fade : nil) { $0.opacity(BankHeaderMath.headerOpacity(p)) }
             .opacity(entered && shown ? 1 : 0)
             .offset(y: entered ? 0 : motion.distance(12))
-            // Lo que sube por encima del borde de arriba de la zona visible (la barra, con el botón de volver) no se
-            // dibuja: la cabecera se corta ahí, con un borde suave de hasta 16 pt por debajo, nunca por encima.
-            .mask(alignment: .top) {
-                VStack(spacing: 0) {
-                    // Un degradado de hasta 24 pt (nunca un corte a cuchillo bajo la flecha de volver, 13.2).
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: min(24, 2 * y))
-                    Rectangle()
-                        .frame(height: 4000)
-                }
-                .offset(y: y)
-            }
+            #if DEBUG
+            // Solo DEBUG (`-MiBancoDemoSheetReference`, para comparar el aspecto): la máscara de antes. En la app, lo
+            // de arriba lo tapa `BankHeaderTopCover`.
+            .modifier(BankHeaderReferenceMask(y: y, on: DemoMode.sheetReference))
+            #endif
             // Tapada por la hoja ya no se toca ni se lee.
             .allowsHitTesting(p < 0.5 && shown)
             .accessibilityHidden(p > 0.6 || !shown)
@@ -268,37 +286,207 @@ private struct BankSheetBackground: View {
     let scroll: BankHeaderScroll
 
     var body: some View {
+        #if DEBUG
+        if DemoMode.sheetReference {
+            reference
+        } else {
+            drawn
+        }
+        #else
+        drawn
+        #endif
+    }
+
+    /// La hoja con su sombra PINTADA (`BankSheetShadow`): una banda fija con el degradado de la sombra, sin difuminar
+    /// nada en cada fotograma (antes, `.shadow(radius: 20)` sobre una forma cuyas esquinas cambian al subir).
+    private var drawn: some View {
         let radius = BankHeaderMath.cornerRadius(scroll.progress)
         let shape = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
-        shape
+        return shape
             .fill(Theme.grouped)
             .overlay {
-                #if DEBUG
-                // `-MiBancoDemoNoSheetEdge` (Tirones 2, ronda 2, solo para medir): sin el filo de luz.
-                if !DemoMode.arguments.contains("-MiBancoDemoNoSheetEdge") {
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1)
-                }
-                #else
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1)
-                #endif
             }
-            #if DEBUG
-            // `-MiBancoDemoNoSheetShadow` (solo para medir): sin la sombra.
-            .shadow(color: .black.opacity(DemoMode.arguments.contains("-MiBancoDemoNoSheetShadow") ? 0 : 0.6), radius: 20, y: -10)
-            #else
-            .shadow(color: .black.opacity(0.6), radius: 20, y: -10)
-            #endif
+            .background(alignment: .top) {
+                BankSheetShadow()
+                    .offset(y: -BankSheetShadow.above)
+            }
             // Sigue por debajo del final del contenido: bajo la barra de pestañas se ve hoja, no el fondo.
             .padding(.bottom, -600)
             .accessibilityHidden(true)
     }
+
+    #if DEBUG
+    /// Solo DEBUG (`-MiBancoDemoSheetReference`): la hoja de antes, con la sombra difuminada.
+    private var reference: some View {
+        let radius = BankHeaderMath.cornerRadius(scroll.progress)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
+        return shape
+            .fill(Theme.grouped)
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.6), radius: 20, y: -10)
+            .padding(.bottom, -600)
+            .accessibilityHidden(true)
+    }
+    #endif
 }
+
+/// La sombra de la hoja, pintada: la de antes (negro al 60 %, difuminado de 20 pt, 10 pt hacia arriba) calculada una vez
+/// como una banda fija encima del borde de arriba de la hoja (y debajo de ella, donde solo se ve en las esquinas
+/// redondeadas). Se desvanece también hacia los lados, como la de antes en los bordes de la pantalla. Un `Canvas` que solo
+/// se vuelve a pintar si cambia el ancho: al subir la hoja solo se mueve.
+struct BankSheetShadow: View {
+    /// Lo que la banda sube por encima del borde de la hoja y lo que baja por debajo (tapado por la hoja salvo en las
+    /// esquinas).
+    static let above: CGFloat = 70
+    static let below: CGFloat = 32
+    /// Negro de la sombra, lo que se desplaza hacia arriba y su difuminado (desviación de la campana, en puntos).
+    static let opacity = 0.6
+    static let lift: CGFloat = 10
+    static var sigma: CGFloat {
+        #if DEBUG
+        // `-MiBancoDemoSheetSigma <pt>` (solo para ajustarla contra la de antes).
+        if DemoMode.isActive, let i = DemoMode.arguments.firstIndex(of: "-MiBancoDemoSheetSigma"),
+           i + 1 < DemoMode.arguments.count, let v = Double(DemoMode.arguments[i + 1]) {
+            return CGFloat(v)
+        }
+        #endif
+        return 10
+    }
+
+    /// Lo que cubre la forma difuminada en `d` puntos más allá de su borde (positivo = fuera): 1 − Φ(d / σ).
+    static func coverage(_ d: CGFloat) -> Double {
+        0.5 * erfc(Double(d / sigma) / 2.0.squareRoot())
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            context.drawLayer { layer in
+                // De arriba abajo: la sombra crece hasta el borde de la hoja (que está en `above`).
+                let rows = 24
+                let vertical = (0...rows).map { i -> Gradient.Stop in
+                    let y = CGFloat(i) / CGFloat(rows) * size.height
+                    let outside = (Self.above - Self.lift) - y
+                    return .init(color: .black.opacity(Self.opacity * Self.coverage(outside)), location: CGFloat(i) / CGFloat(rows))
+                }
+                layer.fill(Path(rect), with: .linearGradient(Gradient(stops: vertical), startPoint: .zero,
+                                                             endPoint: CGPoint(x: 0, y: size.height)))
+                // A los lados, la hoja acaba en el borde de la pantalla: la sombra de antes ahí era la mitad.
+                let cols = 12
+                let edge = 3 * Self.sigma
+                let horizontal = (0...cols).map { i -> Gradient.Stop in
+                    let x = CGFloat(i) / CGFloat(cols) * edge
+                    return .init(color: .black.opacity(1 - Self.coverage(x)), location: x / max(size.width, 1))
+                } + (0...cols).reversed().map { i -> Gradient.Stop in
+                    let x = CGFloat(i) / CGFloat(cols) * edge
+                    return .init(color: .black.opacity(1 - Self.coverage(x)), location: 1 - x / max(size.width, 1))
+                }
+                layer.blendMode = .destinationIn
+                layer.fill(Path(rect), with: .linearGradient(Gradient(stops: horizontal), startPoint: .zero,
+                                                             endPoint: CGPoint(x: size.width, y: 0)))
+            }
+        }
+        .frame(height: Self.above + Self.below)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Encima de la cabecera, fijo arriba de la zona visible: un trozo del mismo fondo (`BankHeaderBackdrop`) que tapa lo que
+/// de la cabecera sube por detrás de la barra y, debajo del borde, un fundido de hasta 24 pt (nunca un corte a cuchillo
+/// bajo la flecha de volver, 13.2). Hace lo mismo que la máscara de antes sin rehacer ninguna máscara en cada fotograma:
+/// el fondo y el fundido se pintan una vez; al desplazar solo se mueven y el fundido se estira (de 0 a 24 pt en los
+/// primeros 12 pt desplazados, como antes).
+private struct BankHeaderTopCover: View {
+    let scroll: BankHeaderScroll
+
+    var body: some View {
+        let inset = scroll.topInset
+        let fade = min(24, 2 * max(0, scroll.offset)) / 24
+        VStack(spacing: 0) {
+            BankHeaderBackdrop.gradient
+                .frame(height: inset)
+            BankHeaderFade(inset: inset)
+                .frame(height: 24)
+                .scaleEffect(x: 1, y: max(fade, 0.0001), anchor: .top)
+                .opacity(fade > 0 ? 1 : 0)
+        }
+        // Arriba del todo de la pantalla, aunque la cabecera se desplace: lo desplazado menos lo que tapan las barras.
+        .offset(y: scroll.offset - inset)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// El fundido de 24 pt bajo el borde de arriba de la zona visible: el fondo, de opaco a transparente. Un `Canvas`: se pinta
+/// una vez (solo depende del ancho y de dónde está el borde).
+private struct BankHeaderFade: View {
+    let inset: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            context.drawLayer { layer in
+                layer.fill(Path(rect), with: .linearGradient(Gradient(colors: [.black, .clear]), startPoint: .zero,
+                                                             endPoint: CGPoint(x: 0, y: size.height)))
+                layer.blendMode = .sourceIn
+                // El mismo degradado radial que el fondo, con su centro arriba del todo de la pantalla.
+                layer.fill(Path(rect), with: .radialGradient(BankHeaderBackdrop.colors,
+                                                             center: CGPoint(x: size.width / 2, y: -inset),
+                                                             startRadius: 0, endRadius: BankHeaderBackdrop.endRadius))
+            }
+        }
+    }
+}
+
+#if DEBUG
+/// Solo DEBUG (`-MiBancoDemoSheetReference`): la máscara de antes sobre la cabecera, para comparar el aspecto.
+private struct BankHeaderReferenceMask: ViewModifier {
+    let y: CGFloat
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.mask(alignment: .top) {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: min(24, 2 * y))
+                    Rectangle()
+                        .frame(height: 4000)
+                }
+                .offset(y: y)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension DemoMode {
+    /// `-MiBancoDemoSheetReference`: la hoja y la cabecera de antes (sombra difuminada y máscara), para comparar.
+    static var sheetReference: Bool { isActive && arguments.contains("-MiBancoDemoSheetReference") }
+    /// `-MiBancoDemoSheetAt <fracción>`: la hoja parada en esa fracción del recorrido (0 abajo, 1 acoplada).
+    static var sheetAt: CGFloat? {
+        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSheetAt"), i + 1 < arguments.count,
+              let v = Double(arguments[i + 1]) else { return nil }
+        return CGFloat(v)
+    }
+}
+#endif
 
 /// El fondo oscuro detrás de la cabecera: un resplandor gris muy tenue arriba que se funde en negro.
 private struct BankHeaderBackdrop: View {
+    static let colors = Gradient(colors: [Color(hex: "#1E1F22"), Color(hex: "#0A0A0B"), .black])
+    static let endRadius: CGFloat = 440
+    static var gradient: RadialGradient {
+        RadialGradient(gradient: colors, center: .top, startRadius: 0, endRadius: endRadius)
+    }
+
     var body: some View {
-        RadialGradient(colors: [Color(hex: "#1E1F22"), Color(hex: "#0A0A0B"), .black],
-                       center: .top, startRadius: 0, endRadius: 440)
+        Self.gradient
             .ignoresSafeArea()
             .accessibilityHidden(true)
     }

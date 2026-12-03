@@ -169,10 +169,7 @@ private struct AppShellView: View {
             return ZStack {
                 #if DEBUG
                 if DemoMode.isActive { LaunchProbeView() }
-                if DemoMode.exposesSecurityProbe { SecurityProbeView() }
                 #endif
-                // C-6: mientras se graba o se duplica la pantalla, todo se dibuja con el ojo cerrado.
-                ScreenCaptureWatcher(preferences: preferences)
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,
                          isLocked: shell.showsLock, revealToken: homeRevealToken,
@@ -398,8 +395,6 @@ private struct AppShellView: View {
                     shell.apply(.lockSettingChanged(lockApplies: setting.applies, relocksOnBackground: setting.relocks))
                 }
             }
-            // C-4: los avisos con la app delante no salen como banner mientras el bloqueo está puesto.
-            .onChange(of: shell.showsLock, initial: true) { _, isLocked in LockPresence.shared.showsLock = isLocked }
             .onChange(of: shell.showsLock) { _, isLocked in
                 if isLocked {
                     speaker.stop()

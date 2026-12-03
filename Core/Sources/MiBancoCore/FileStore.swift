@@ -26,17 +26,24 @@ public final class FileStore: Sendable {
     /// Copia `ledger.json`, si existe, a `fileName` en la misma carpeta, sustituyendo la copia anterior.
     /// Copia primero a un nombre temporal y solo después sustituye: si la copia falla, la anterior queda intacta.
     public func copyCurrent(to fileName: String) throws {
-        try copyCurrent(to: fileName, copy: { try FileManager.default.copyItem(at: $0, to: $1) })
+        try copyCurrent(to: fileName, copy: { try FileManager.default.copyItem(at: $0, to: $1) },
+                        protect: FileStore.protectLikeLedger)
     }
 
-    /// Igual, con la función de copia a la vista: así se puede provocar un fallo a mitad de copia en las pruebas.
-    func copyCurrent(to fileName: String, copy: (URL, URL) throws -> Void) throws {
+    /// Igual, con la función de copia y la de proteger a la vista: así se puede provocar un fallo a mitad de copia y ver
+    /// qué se protege en las pruebas.
+    /// La copia lleva la misma clase de protección que el libro (`save`): `copyItem` no garantiza conservarla, y
+    /// `replaceItemAt` puede quedarse con los atributos del fichero sustituido, así que se fija en el temporal y otra vez
+    /// en el fichero final.
+    func copyCurrent(to fileName: String, copy: (URL, URL) throws -> Void,
+                     protect: (URL) throws -> Void = FileStore.protectLikeLedger) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: fileURL.path) else { return }
         let target = directory.appendingPathComponent(fileName)
         let temp = directory.appendingPathComponent(".\(fileName).\(UUID().uuidString).tmp")
         do {
             try copy(fileURL, temp)
+            try protect(temp)
             if fm.fileExists(atPath: target.path) {
                 _ = try fm.replaceItemAt(target, withItemAt: temp)
             } else {
@@ -46,6 +53,16 @@ public final class FileStore: Sendable {
             try? fm.removeItem(at: temp)
             throw error
         }
+        try protect(target)
+    }
+
+    /// La clase de protección del libro (`completeFileProtectionUntilFirstUserAuthentication`, la misma que usa `save`).
+    /// Fuera de Darwin no existe: no hace nada.
+    static func protectLikeLedger(_ url: URL) throws {
+        #if canImport(Darwin)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                              ofItemAtPath: url.path)
+        #endif
     }
 
     /// Una copia guardada junto al libro (p. ej. `ledger-antes-de-restaurar.json`) y la fecha en que se hizo.

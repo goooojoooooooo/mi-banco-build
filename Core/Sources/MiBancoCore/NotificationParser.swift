@@ -1047,8 +1047,15 @@ private func isCodeWord(_ word: String) -> Bool {
 /// ¿Lleva el trozo (sin plegar) un número con pinta de código? De 4 a 8 cifras, sin moneda ni decimales, que no es parte
 /// de un importe ni el final de una tarjeta («••1234», «tarjeta 1234», «card no. 1234», «terminada en 1234»).
 private func hasCodeNumber(_ piece: String) -> Bool {
-    let bare: String = piece.replacing(wideAmountPattern, with: " ")
+    !codeNumberSpans(piece).isEmpty
+}
+
+/// Dónde están (en caracteres del trozo) los números con pinta de código de `hasCodeNumber`: la misma regla, para poder
+/// taparlos (C-5). Cada importe se sustituye por tantos espacios como caracteres tenía, así las posiciones no se mueven.
+private func codeNumberSpans(_ piece: String) -> [Range<Int>] {
+    let bare: String = piece.replacing(wideAmountPattern) { String(repeating: " ", count: piece[$0.range].count) }
     let chars = Array(bare)
+    var spans: [Range<Int>] = []
     var index = 0
     while index < chars.count {
         guard chars[index].isASCII, chars[index].isNumber else {
@@ -1076,9 +1083,47 @@ private func hasCodeNumber(_ piece: String) -> Bool {
             if previous.count >= 2, last == "en" || last == "in",
                ["terminada", "acabada", "ending"].contains(previous[previous.count - 2]) { continue }
         }
-        return true
+        spans.append(start..<end)
     }
-    return false
+    return spans
+}
+
+/// C-5: el texto de un aviso antes de guardarlo, con las cifras de cada código de un solo uso tapadas por
+/// `verificationCodeMask`. Solo si el aviso nombra un código («código», «clave», «PIN», «OTP», «verificación»…, la misma
+/// lista que `isCodeWord`) y solo los números que `hasCodeNumber` toma por código: ni los importes, ni el final de una
+/// tarjeta, ni las fechas u horas se tocan. Los trozos se cortan como en `promoPieces`, conservando los separadores.
+func maskingVerificationCodes(_ text: String) -> String {
+    let words = fold(text).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    guard words.contains(where: isCodeWord) else { return text }
+    let chars = Array(text)
+    var out = ""
+    var pieceStart = 0
+    func flush(_ end: Int) {
+        guard pieceStart < end else { return }
+        let piece = String(chars[pieceStart..<end])
+        let spans = codeNumberSpans(piece)
+        if spans.isEmpty {
+            out.append(piece)
+        } else {
+            let pieceChars = Array(piece)
+            var position = 0
+            for span in spans {
+                out.append(contentsOf: pieceChars[position..<span.lowerBound])
+                out.append(verificationCodeMask)
+                position = span.upperBound
+            }
+            out.append(contentsOf: pieceChars[position...])
+        }
+    }
+    for (i, c) in chars.enumerated() {
+        let breaks = c.isNewline || sentenceBreaks.contains(c) || (c == "." && i + 1 < chars.count && chars[i + 1] == " ")
+        guard breaks else { continue }
+        flush(i)
+        out.append(c)
+        pieceStart = i + 1
+    }
+    flush(chars.count)
+    return out
 }
 
 /// «3D Secure:» como etiqueta, en cualquier sitio de la línea plegada.
@@ -1417,3 +1462,6 @@ private func isAppOrTimeLine(_ text: String) -> Bool {
     let time = #/^(?:\d{1,2}:\d{2}|(?:hace\s+)?\d+\s*(?:s|seg|min|m|h|d)\.?(?:\s+ago)?)$/#
     return rest.wholeMatch(of: time) != nil
 }
+
+/// C-5: lo que sustituye a las cifras de un código de un solo uso en un aviso guardado.
+public let verificationCodeMask = "••••"

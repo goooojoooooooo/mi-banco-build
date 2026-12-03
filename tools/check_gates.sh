@@ -301,6 +301,13 @@ check_secretos() {
     mapfile -t l <<<"$res"
     fallo "Cabecera de clave privada en el repositorio publico" "${l[@]}"
   fi
+  # Ronda 1 (I-2): un archivo de clave se reconoce por su nombre aunque sea binario (.p12) o no lleve cabecera.
+  res=$(find "${dirs[@]}" -type f \( -iname '*.pem' -o -iname '*.p8' -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.key' \) \
+    | LC_ALL=C sort | sed -E 's/$/ (archivo de clave)/' || true)
+  if [ -n "$res" ]; then
+    mapfile -t l <<<"$res"
+    fallo "Archivo de clave en el repositorio publico" "${l[@]}"
+  fi
   res=$(grep -rnIoE --exclude=check_gates.sh '\b[A-Z]{2}[0-9]{2}( ?[0-9A-Z]{4}){2,7}( ?[0-9A-Z]{1,3})?\b' "${dirs[@]}" \
     | awk -v longitudes="$IBAN_LONGITUDES" -v ejemplos="${IBAN_EJEMPLOS_PUBLICOS[*]}" '
       BEGIN {
@@ -593,6 +600,15 @@ self_test() {
 main() {
   if [ "${1:-}" = "--self-test" ]; then
     self_test
+    exit $?
+  fi
+  # Ronda 1 (I-2): lo que llama `sync_build.sh` desde la copia que va a publicar, después de copiarla y antes del commit:
+  # solo las reglas de fugas (rutas y correos, secretos, artefactos). Imprime archivo:línea y el tipo, nunca el valor.
+  if [ "${1:-}" = "--antes-de-publicar" ]; then
+    check_higiene
+    check_secretos
+    check_retencion
+    resumen
     exit $?
   fi
   if [ ! -e .git ]; then echo "Ejecutar desde la raiz del repo"; exit 2; fi

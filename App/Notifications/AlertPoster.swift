@@ -82,12 +82,9 @@ enum AlertPoster {
     }
 
     /// El ojo de la app ahora mismo (la fuente de verdad: el almacén de `AppPreferences`), para componer avisos.
-    /// Ronda 1 (I-1): el ojo EFECTIVO de lo que sale de la app: también cerrado mientras este proceso sabe que la pantalla
-    /// se graba o se duplica (`ScreenCapture`), sin tocar el ojo guardado. Lo leen los avisos, su carga, los avisos
-    /// programados y la Live Activity.
     static var eyeClosed: Bool {
         // N-3: la fuente de verdad de la app (no la copia de la suite). M-4: con la misma lectura que la app.
-        AppPreferences.storedPrivateMode || ScreenCapture.isActive
+        AppPreferences.storedPrivateMode
     }
 
     /// «Tienes avisos de <banco> por revisar»: sin importes ni texto del aviso, sin Live Activity y como mucho uno por

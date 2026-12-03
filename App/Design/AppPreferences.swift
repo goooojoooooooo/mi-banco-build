@@ -40,26 +40,7 @@ final class AppPreferences {
     }
 
     /// C-6: la pantalla se está grabando, duplicando o compartiendo (`ScreenCaptureWatcher`). Nunca se guarda.
-    /// Ronda 1 (I-1): también lo sabe el resto del proceso (`ScreenCapture`) y la Live Activity pasa a máscaras al empezar
-    /// y vuelve al acabar, sin tocar el ojo guardado ni su copia compartida.
-    var screenCaptured = false {
-        didSet {
-            guard screenCaptured != oldValue else { return }
-            ScreenCapture.isActive = screenCaptured
-            Self.captureChanged(screenCaptured)
-        }
-    }
-
-    private static func captureChanged(_ captured: Bool) {
-        #if DEBUG
-        let word = { (closed: Bool) in closed ? "cerrado" : "abierto" }
-        LaunchProbe.shared.alertEye = word(AlertPoster.eyeClosed)
-        LaunchProbe.shared.activityEye = word(LiveActivityController.eyeClosed)
-        // La demo nunca toca la Live Activity de verdad (N-5).
-        if DemoMode.isActive { return }
-        #endif
-        Task { await LiveActivityController.captureChanged(captured) }
-    }
+    var screenCaptured = false
 
     /// El ojo con el que se DIBUJA todo (la única decisión del ojo efectivo): cerrado si el dueño lo cerró o mientras se
     /// graba la pantalla. Todos los importes, el bloqueo, los campos tapados y VoiceOver lo siguen. Escribirlo cambia el

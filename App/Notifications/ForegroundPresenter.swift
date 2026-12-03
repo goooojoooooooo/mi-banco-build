@@ -11,11 +11,10 @@ final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate, @un
     }
 
     /// C-4: con el bloqueo de la app delante, el aviso va a la lista y suena como siempre, pero sin banner: nada con
-    /// importes por encima del bloqueo. Ronda 1 (I-1): igual mientras la app sabe que la pantalla se graba o se duplica,
-    /// para que el banner no quede en la grabación. Sin bloqueo ni grabación, como siempre.
+    /// importes por encima del bloqueo. Sin bloqueo, como siempre.
     @MainActor
     static func presentationOptions() -> UNNotificationPresentationOptions {
-        LockPresence.shared.showsLock || ScreenCapture.isActive ? [.list, .sound] : [.banner, .list, .sound]
+        LockPresence.shared.showsLock ? [.list, .sound] : [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

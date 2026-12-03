@@ -301,13 +301,6 @@ check_secretos() {
     mapfile -t l <<<"$res"
     fallo "Cabecera de clave privada en el repositorio publico" "${l[@]}"
   fi
-  # Ronda 1 (I-2): un archivo de clave se reconoce por su nombre aunque sea binario (.p12) o no lleve cabecera.
-  res=$(find "${dirs[@]}" -type f \( -iname '*.pem' -o -iname '*.p8' -o -iname '*.p12' -o -iname '*.pfx' -o -iname '*.key' \) \
-    | LC_ALL=C sort | sed -E 's/$/ (archivo de clave)/' || true)
-  if [ -n "$res" ]; then
-    mapfile -t l <<<"$res"
-    fallo "Archivo de clave en el repositorio publico" "${l[@]}"
-  fi
   res=$(grep -rnIoE --exclude=check_gates.sh '\b[A-Z]{2}[0-9]{2}( ?[0-9A-Z]{4}){2,7}( ?[0-9A-Z]{1,3})?\b' "${dirs[@]}" \
     | awk -v longitudes="$IBAN_LONGITUDES" -v ejemplos="${IBAN_EJEMPLOS_PUBLICOS[*]}" '
       BEGIN {
@@ -526,73 +519,6 @@ self_test() {
   esperar "limpio: OK" "$o" '^Comprobaciones: OK'
   if ! grep -qE '^Comprobaciones: OK' <<<"$o"; then echo "$o"; fi
 
-  # Seguridad pro, ronda 1 (I-2): sync_build.sh pasa la puerta sobre lo que va a publicar (después de copiarlo y antes
-  # del commit) y, si falla, no hace commit ni push. Todo en local: un remoto desnudo en el directorio temporal.
-  local sync_script pub iban_falso caso
-  sync_script="$(dirname "$script")/sync_build.sh"
-  pub="$tmp/publicar"
-  preparar_publicacion() { # deja src (con su commit limpio), remoto.git y dst (clonado en la rama main)
-    cd /
-    if [ -d "$pub" ]; then rm -r "$pub"; fi
-    mkdir -p "$pub/src/tools" "$pub/src/App"
-    cp "$script" "$pub/src/tools/check_gates.sh"
-    cp "$sync_script" "$pub/src/tools/sync_build.sh"
-    printf 'let a = 1\n' > "$pub/src/App/Ok.swift"
-    git -C "$pub/src" init -q -b main
-    git -C "$pub/src" -c core.autocrlf=false add -A
-    git -C "$pub/src" -c user.name=prueba -c user.email=prueba@example.com commit -qm limpio
-    git init -q --bare -b main "$pub/remoto.git"
-    git clone -q "$pub/remoto.git" "$pub/dst" 2>/dev/null
-    git -C "$pub/dst" config user.name prueba
-    git -C "$pub/dst" config user.email prueba@example.com
-    git -C "$pub/dst" commit -q --allow-empty -m inicio
-    git -C "$pub/dst" push -q origin main 2>/dev/null
-  }
-  plantar() { # ruta relativa, contenido: lo apunta en src y hace commit (lo que llegaria a HEAD por descuido)
-    mkdir -p "$(dirname "$pub/src/$1")"
-    printf '%s\n' "$2" > "$pub/src/$1"
-    git -C "$pub/src" -c core.autocrlf=false add -A
-    git -C "$pub/src" -c user.name=prueba -c user.email=prueba@example.com commit -qm trampa
-  }
-  publicar() { (cd "$pub/src" && BUILD_DIR="$pub/dst" BUILD_BRANCH=main bash tools/sync_build.sh 2>&1; echo "salida=$?"); }
-  rechaza() { # nombre, valor que nunca debe salir impreso
-    local antes_dst antes_remoto o2
-    antes_dst=$(git -C "$pub/dst" rev-parse HEAD)
-    antes_remoto=$(git -C "$pub/remoto.git" rev-parse main)
-    o2=$(publicar)
-    esperar "publicar $1: se niega" "$o2" '^salida=[1-9]'
-    esperar "publicar $1: dice por que" "$o2" 'No se publica'
-    esperar "publicar $1: sin commit" "$(git -C "$pub/dst" rev-parse HEAD)" "^$antes_dst\$"
-    esperar "publicar $1: sin push" "$(git -C "$pub/remoto.git" rev-parse main)" "^$antes_remoto\$"
-    esperar "publicar $1: la copia no se queda a medias" "$(git -C "$pub/dst" status --porcelain)" '.' 0
-    if [ -n "$2" ]; then esperar "publicar $1: el valor no se imprime" "$o2" "$2" 0; fi
-  }
-
-  preparar_publicacion
-  o=$(publicar)
-  esperar "publicar limpio: publica" "$o" '^salida=0'
-  esperar "publicar limpio: llega al remoto" "$(git -C "$pub/remoto.git" log -1 --format=%s main)" '^sync '
-
-  preparar_publicacion
-  plantar App/Clave.txt "$(printf '%s%s' '-----BEGIN PRIV' 'ATE KEY-----')"
-  rechaza "cabecera de clave privada" 'BEGIN'
-
-  preparar_publicacion
-  iban_falso=$(iban_con_control ES 21000418450200051399)
-  plantar App/Iban.swift "let i = \"$iban_falso\""
-  rechaza "IBAN con control valido" "$iban_falso"
-
-  preparar_publicacion
-  plantar App/Ruta.swift 'let r = "/c/Users/alguien/Downloads"'
-  rechaza "ruta de la carpeta del usuario" 'alguien'
-
-  for caso in pem p8 p12 key; do
-    preparar_publicacion
-    plantar "App/clave.$caso" 'contenido'
-    rechaza "archivo de clave .$caso" ''
-  done
-  cd "$tmp"
-
   echo "Self-test: $ok correctos, $bad fallidos"
   [ "$bad" -eq 0 ]
 }
@@ -600,15 +526,6 @@ self_test() {
 main() {
   if [ "${1:-}" = "--self-test" ]; then
     self_test
-    exit $?
-  fi
-  # Ronda 1 (I-2): lo que llama `sync_build.sh` desde la copia que va a publicar, después de copiarla y antes del commit:
-  # solo las reglas de fugas (rutas y correos, secretos, artefactos). Imprime archivo:línea y el tipo, nunca el valor.
-  if [ "${1:-}" = "--antes-de-publicar" ]; then
-    check_higiene
-    check_secretos
-    check_retencion
-    resumen
     exit $?
   fi
   if [ ! -e .git ]; then echo "Ejecutar desde la raiz del repo"; exit 2; fi

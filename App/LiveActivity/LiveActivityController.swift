@@ -69,23 +69,13 @@ enum LiveActivityController {
                 await first.update(content)
             }
             for extra in current.dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
-            // Ronda 1 (I-1) y ronda 2 (I-3): grabando, se recuerda la versión con cifras de ESTE movimiento (o ninguna si
-            // el ojo del dueño está cerrado) para cuando acabe la grabación.
-            if hidden, ScreenCapture.isActive {
-                await stashShown(id: first.id, open: AppPreferences.storedPrivateMode ? nil : compose(false).content.state,
-                                 masked: content.state)
-            }
             // N-4: si el ojo cambió mientras se actualizaba, queda con el de ahora.
             await syncEye()
             return alert ? .alerted : .shown
         } else {
             refreshed()
-            guard let created = try? Live.request(attributes: MovementActivityAttributes(), content: content, pushType: nil) else {
+            guard (try? Live.request(attributes: MovementActivityAttributes(), content: content, pushType: nil)) != nil else {
                 return .notShown
-            }
-            if hidden, ScreenCapture.isActive {
-                await stashShown(id: created.id, open: AppPreferences.storedPrivateMode ? nil : compose(false).content.state,
-                                 masked: content.state)
             }
             // N-4: si el ojo se cerró mientras se creaba (y el aviso del cambio ya pasó por las actividades), se corrige.
             await syncEye()
@@ -116,90 +106,17 @@ enum LiveActivityController {
                 if state.shop != true { state.merchant = nil }
                 if let title = title(of: state, hidden: true) { state.title = title }
             } else {
-                state = withFigures(state, bank: bank, balance: balance, estimated: estimated, total: total)
-            }
-            // Ronda 2 (I-3): grabando, la versión con cifras que se recuerda recibe la misma corrección (aunque el estado
-            // con máscaras quede idéntico y no haga falta actualizarlo): al acabar vuelven las cifras de ahora.
-            if hidden, ScreenCapture.isActive {
-                await stashUpdated(id: activity.id, masked: state, bank: bank, balance: balance, estimated: estimated,
-                                   total: total)
+                if state.bank == bank.rawValue {
+                    state.balanceCents = balance
+                    state.estimated = estimated
+                    state.hasBalance = nil
+                }
+                state.totalCents = total
+                state.hidden = false
             }
             guard state != activity.content.state else { continue }
             await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
         }
-    }
-
-    /// La corrección de saldo con el ojo abierto: el saldo de ese banco y el total, con cifras.
-    private static func withFigures(_ state: MovementActivityAttributes.ContentState, bank: BankID, balance: Int?,
-                                    estimated: Bool, total: Int?) -> MovementActivityAttributes.ContentState {
-        var state = state
-        if state.bank == bank.rawValue {
-            state.balanceCents = balance
-            state.estimated = estimated
-            state.hasBalance = nil
-        }
-        state.totalCents = total
-        state.hidden = false
-        return state
-    }
-
-    /// Ronda 1 (I-1), ronda 2 (I-3): lo que se recuerda mientras se graba y qué vuelve al acabar
-    /// (`LiveActivityCaptureStash`, probado en Core). Solo en memoria, nunca en disco.
-    @MainActor private static var captureStash = LiveActivityCaptureStash<MovementActivityAttributes.ContentState>()
-
-    @MainActor private static func stashStarted(id: String, open: MovementActivityAttributes.ContentState,
-                                                masked: MovementActivityAttributes.ContentState) {
-        captureStash.captureStarted(id: id, open: open, masked: masked)
-    }
-
-    @MainActor private static func stashShown(id: String, open: MovementActivityAttributes.ContentState?,
-                                              masked: MovementActivityAttributes.ContentState) {
-        captureStash.shown(id: id, open: open, masked: masked)
-    }
-
-    @MainActor private static func stashUpdated(id: String, masked: MovementActivityAttributes.ContentState, bank: BankID,
-                                                balance: Int?, estimated: Bool, total: Int?) {
-        captureStash.updated(id: id, masked: masked) {
-            withFigures($0, bank: bank, balance: balance, estimated: estimated, total: total)
-        }
-    }
-
-    @MainActor private static func stashEnded(id: String, current: MovementActivityAttributes.ContentState,
-                                              eyeClosed: Bool) -> LiveActivityCaptureStash<MovementActivityAttributes.ContentState>.Restore {
-        captureStash.captureEnded(id: id, current: current, eyeClosed: eyeClosed)
-    }
-
-    @MainActor private static func stashClear() { captureStash.removeAll() }
-
-    /// Ronda 2 (I-3): el dueño cerró el ojo. Cerrar el ojo borra las cifras (SEC-06), también las que se recordaban
-    /// durante la grabación: aunque lo vuelva a abrir antes de acabar, no vuelven.
-    @MainActor static func ownerClosedEye() { captureStash.ownerClosedEye() }
-
-    /// Ronda 1 (I-1): la pantalla se empieza o se deja de grabar (`AppPreferences.screenCaptured`). Al empezar, cada
-    /// actividad pasa en silencio a máscaras (`syncEye` con el ojo efectivo cerrado) y se recuerda su estado con cifras;
-    /// al acabar vuelven las cifras de AHORA o ninguna (ronda 2, I-3: nunca unas viejas). El ojo guardado no cambia nunca.
-    static func captureChanged(_ captured: Bool) async {
-        if captured {
-            var opens: [String: MovementActivityAttributes.ContentState] = [:]
-            for activity in live where activity.content.state.hidden != true {
-                opens[activity.id] = activity.content.state
-            }
-            await syncEye()
-            for activity in live {
-                // Si un movimiento se mostró entre la lectura y el tapado, su entrada (más nueva) no se pisa.
-                if let open = opens[activity.id] { await stashStarted(id: activity.id, open: open, masked: activity.content.state) }
-            }
-            return
-        }
-        let eyeNow = eyeClosed
-        for activity in live {
-            let restore = await stashEnded(id: activity.id, current: activity.content.state, eyeClosed: eyeNow)
-            if case .figures(let open) = restore {
-                await activity.update(ActivityContent(state: open, staleDate: activity.content.staleDate))
-            }
-        }
-        await stashClear()
-        await syncEye()
     }
 
     /// Si hay una Live Activity en pantalla (para repartir la alerta de un movimiento: `movementAlertPlan`).

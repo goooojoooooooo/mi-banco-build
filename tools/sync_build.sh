@@ -19,15 +19,6 @@ for p in App Core NotificationExt Widgets Shared UITests Redirect project.yml .g
 done
 git -C "$SRC" archive HEAD "${PATHS[@]}" \
   | tar -x -C "$DST" --exclude='tools/__pycache__'
-# Seguridad pro (I-2): the leak gate runs on exactly what is about to be published, before any commit or push. On
-# failure it prints file:line and the kind only (never the value), the copy goes back to its last commit and nothing
-# is published. CI still runs the full gate as a second net.
-if ! (cd "$DST" && [ -f tools/check_gates.sh ] && bash tools/check_gates.sh --antes-de-publicar); then
-  git -C "$DST" reset -q --hard
-  git -C "$DST" clean -fdq
-  echo "No se publica: la comprobación de fugas ha fallado sobre lo que se iba a publicar ($SHA)."
-  exit 1
-fi
 git -C "$DST" add -A
 if git -C "$DST" diff --cached --quiet; then echo "Sin cambios ($SHA)"; exit 0; fi
 git -C "$DST" commit -qm "sync $SHA"

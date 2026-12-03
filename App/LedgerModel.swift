@@ -120,9 +120,6 @@ final class LedgerModel {
             startupLoadSucceeded = true
             onboardingSessionActive = decision.startSession
             resolvePendingMoves()
-            if DemoMode.startsWithYesterdaysSnapshot, DemoMode.value(after: "-MiBancoDemoNewDay") != "tarde" {
-                sceneWillEnterForeground()
-            }
         } else {
             loadInitialFromStore()
         }
@@ -601,6 +598,15 @@ final class LedgerModel {
     #endif
 
     #if DEBUG
+    /// Demo (`-MiBancoDemoNewDay`, Tirones 2 punto 5): como en el iPhone al volver pasada la medianoche, la relectura
+    /// empieza con el bloqueo aún puesto (`sceneWillEnterForeground`, antes de Face ID). Con `-MiBancoDemoNewDay tarde`,
+    /// no: no empieza hasta el desbloqueo. Lo llama la carcasa al aparecer (nunca desde `init`: el `init` de un
+    /// `@State` se evalúa dentro del cuerpo de la escena, que observaría lo que lee).
+    func demoReturnOnNewDay() {
+        guard DemoMode.startsWithYesterdaysSnapshot, DemoMode.value(after: "-MiBancoDemoNewDay") != "tarde" else { return }
+        sceneWillEnterForeground()
+    }
+
     /// Demo (`-MiBancoDemoOpenSync`): lo que pasa en el iPhone al desbloquear con bancos conectados. La escena vuelve a
     /// primer plano (`sceneDidBecomeActive`, como `MiBancoApp`) y, mientras Inicio se monta, dos consultas a bancos
     /// escriben el almacén fuera del hilo principal (como el actor `BankSync`) y avisan con `ledgerDidSyncFromBank`.

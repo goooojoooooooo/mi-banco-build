@@ -190,11 +190,13 @@ final class TironesPantallasTests: XCTestCase {
         let sheet = measure("hoja del movimiento") { row.tap() }
         let chip = app.buttons["category-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "La hoja no tiene la fila de categoría")
+        // Tocar la categoría que ya tiene no cambia nada: se elige otra.
+        let (raw, name) = chip.label.contains("Comer fuera") ? ("supermercado", "Supermercado") : ("comerFuera", "Comer fuera")
         measure("rejilla de categorías") { chip.tap() }
-        let tile = app.buttons["category-tile-comerFuera"]
+        let tile = app.buttons["category-tile-\(raw)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "No se desplegó la rejilla")
         let chosen = measure("categoría elegida") { tile.tap() }
-        XCTAssertEqual(chip.label, "Categoría: Comer fuera", "La categoría elegida no se ve en el acto")
+        XCTAssertEqual(chip.label, "Categoría: \(name)", "La categoría elegida no se ve")
         let transfer = element("own-transfer-toggle")
         if !(transfer.exists && transfer.isHittable) { measure("hoja, deslizar") { drag(from: 0.75, to: 0.45) } }
         XCTAssertTrue(transfer.waitForExistence(timeout: 5) && transfer.isHittable, "Falta «Traspaso entre tus cuentas»")

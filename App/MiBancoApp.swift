@@ -251,6 +251,10 @@ private struct AppShellView: View {
                 shell.apply(.safetyFired)
             }
             .task {
+                #if DEBUG
+                // Tirones 2 (`-MiBancoDemoNewDay`): la relectura de la vuelta empieza con el bloqueo puesto.
+                model.demoReturnOnNewDay()
+                #endif
                 // Arranque en frío (tarea 10): solo tras superar el bloqueo y en primer plano.
                 await MainActor.run { BankSync.refreshOnOpen(isUnlocked: !shell.showsLock) }
                 await logos.prewarm(domains: [])

@@ -146,10 +146,3 @@ public struct LiveActivityMoneyFields: Equatable, Sendable {
         )
     }
 }
-
-/// C-3: lo que dice el aviso cuando iOS oculta las previsualizaciones (pantalla bloqueada con «Si está desbloqueado» o
-/// «Nunca»): solo en las categorías que pueden llevar cifras, sin importe, saldo ni nombre. Las demás no llevan cifras y
-/// se quedan con el texto del sistema.
-public func hiddenPreviewsPlaceholder(forCategory id: String) -> String? {
-    sensitiveAlertCategories.contains(id) ? "Nuevo movimiento" : nil
-}

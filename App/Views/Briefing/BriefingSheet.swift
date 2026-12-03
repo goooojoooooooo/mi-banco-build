@@ -55,6 +55,7 @@ struct BriefingSheet: View {
     @State private var waveInLayout = false
     @State private var waveShown = false
     /// Ronda 3: dónde están la barra de abajo, la respuesta y la lista (sin redibujar la hoja a cada fotograma).
+    /// Ronda 4 (R3-1): y si hay una respuesta «por enseñar», que lo está una vez por motivo (`revealAnswerIfCovered`).
     @State private var answerReveal = AnswerRevealMetrics()
     /// Ronda 3: la lista se sube por su desplazamiento, no con `scrollTo(anchor: .bottom)`, que se alinea con el hueco
     /// de abajo de antes de que la barra cambie de alto (y la respuesta se quedaba debajo de «Vale» o de las barras).
@@ -186,10 +187,14 @@ struct BriefingSheet: View {
                     .scrollDismissesKeyboard(.interactively)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !questionFocused {
+                            // La medida de la barra dice si ya lleva dentro las barras de voz (ronda 4).
+                            let hasWave = waveInLayout
                             bottomDoneBar
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-                                    answerReveal.barTop = $0
-                                    revealAnswerIfCovered()
+                                .onGeometryChange(for: AnswerRevealBarEdge.self) {
+                                    AnswerRevealBarEdge(top: $0.frame(in: .global).minY, hasWave: hasWave)
+                                } action: {
+                                    answerReveal.bar = $0
+                                    scheduleAnswerRevealCheck()
                                 }
                         }
                     }
@@ -198,14 +203,31 @@ struct BriefingSheet: View {
                     // leerla las barras de voz hacían crecer la barra de abajo sobre su «Parar». Mientras la respuesta
                     // esté «por enseñar» (acaba de llegar o se empieza a leer, y el dueño no ha tocado la lista), si la
                     // barra de abajo la tapa, la lista sube lo justo para dejarla entera encima.
+                    // Ronda 4 (R3-1): «por enseñar» se acaba. En cuanto la disposición que esperaba está asentada
+                    // (`AnswerRevealMetrics.layoutSettled`) y la respuesta queda enseñada, la lista no vuelve a moverse
+                    // sola hasta otra respuesta u otra lectura.
                     .scrollPosition($briefingScroll)
                     .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
                         answerReveal.offsetY = geometry.contentOffset.y
                         answerReveal.maxOffsetY = geometry.contentSize.height + geometry.contentInsets.bottom
                             - geometry.containerSize.height
+                        scheduleAnswerRevealCheck()
                     }
-                    .onScrollPhaseChange { _, phase in
-                        if phase == .interacting { answerReveal.pending = false }
+                    .onScrollPhaseChange { old, phase in
+                        if phase == .interacting { endAnswerReveal() }
+                        // El recorrido de una subida ha terminado, llegara o no a su destino.
+                        if old == .animating, phase == .idle {
+                            answerReveal.liftEnded = true
+                            scheduleAnswerRevealCheck()
+                        }
+                    }
+                    // Ronda 4: el teclado está «puesto» desde que empieza a salir hasta que ACABA de irse.
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                        answerReveal.keyboardUp = true
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                        answerReveal.keyboardUp = false
+                        scheduleAnswerRevealCheck()
                     }
                     .simultaneousGesture(
                         TapGesture().onEnded {
@@ -215,7 +237,7 @@ struct BriefingSheet: View {
                     )
                     .onChange(of: questionFocused) { _, focused in
                         guard focused else { return }
-                        answerReveal.pending = false
+                        endAnswerReveal()
                         Task {
                             try? await Task.sleep(for: .milliseconds(180))
                             withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
@@ -228,6 +250,7 @@ struct BriefingSheet: View {
                         try? await Task.sleep(for: .milliseconds(120))
                         guard !Task.isCancelled else { return }
                         completeEntrance()
+                        endAnswerReveal()
                         withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
                             switch entry {
                             case .dailyUpdate:
@@ -313,7 +336,12 @@ struct BriefingSheet: View {
         .onChange(of: NyxDemoScene.shared.tick) { _, _ in sceneChanged(NyxDemoScene.shared.phase) }
         #endif
         .onChange(of: speaker.activeTarget == .answer) { _, readingAnswer in
-            if readingAnswer { armAnswerReveal() }
+            if readingAnswer {
+                armAnswerReveal(.reading)
+            } else if answerReveal.trigger == .reading {
+                // La lectura se paró antes de que la barra llegara a crecer: ya no hay nada que esperar.
+                endAnswerReveal()
+            }
         }
         .onChange(of: speaker.isSpeaking) { _, speaking in
             if speaking {
@@ -545,6 +573,8 @@ struct BriefingSheet: View {
                 .accessibilityIdentifier("nyx-seen-line")
 
             Button {
+                // Ronda 4: el dueño lleva la lista a otro sitio; la respuesta deja de estar por enseñar.
+                endAnswerReveal()
                 withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
                     scrollProxy.scrollTo("nyx-seen-list", anchor: .top)
                 }
@@ -926,12 +956,17 @@ struct BriefingSheet: View {
                 .background(Theme.grouped, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
                 .id("assistant-answer-anchor")
             } else if let answer = briefingModel.lastAnswer {
+                // Ronda 4: la medida lleva el número de la respuesta con la que se dibujó esta tarjeta; la de la tarjeta
+                // anterior (o la de esta antes de recolocarse) no vale para enseñar la nueva.
+                let serial = answerReveal.answerSerial
                 answerCard(answer)
                     .id("assistant-answer-anchor")
                     // Ronda 3: dónde acaba la respuesta en pantalla (para que la barra de abajo nunca tape sus botones).
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: {
-                        answerReveal.answerBottom = $0
-                        revealAnswerIfCovered()
+                    .onGeometryChange(for: AnswerRevealAnswerEdge.self) {
+                        AnswerRevealAnswerEdge(serial: serial, bottom: $0.frame(in: .global).maxY)
+                    } action: {
+                        answerReveal.answer = $0
+                        scheduleAnswerRevealCheck()
                     }
             }
         }
@@ -1141,6 +1176,8 @@ struct BriefingSheet: View {
 
     private func submit(question: String, scrollProxy: ScrollViewProxy) {
         questionFocused = false
+        // Ronda 4: con una pregunta nueva, la respuesta de antes deja de estar por enseñar.
+        endAnswerReveal()
         listener.stop()
         speaker.stop()
         askTask?.cancel()
@@ -1160,36 +1197,76 @@ struct BriefingSheet: View {
                 let spoken = BriefingLineView.accessibleText(for: announced.parts, hidden: preferences.privateMode)
                 AccessibilityNotification.Announcement(spoken).post()
             }
-            armAnswerReveal()
+            armAnswerReveal(.arrived)
         }
     }
 
     /// Ronda 3: la respuesta pasa a estar «por enseñar» (acaba de llegar o se empieza a leer).
-    private func armAnswerReveal() {
-        answerReveal.pending = true
-        answerReveal.lastTarget = nil
-        revealAnswerIfCovered()
+    /// Ronda 4 (R3-1): lo está UNA vez por motivo. Deja de estarlo cuando queda enseñada con la disposición asentada
+    /// (`revealAnswerIfCovered`) o cuando el dueño o la app llevan la lista a otro sitio (`endAnswerReveal`).
+    private func armAnswerReveal(_ trigger: AnswerRevealTrigger) {
+        let m = answerReveal
+        // La respuesta recién llegada estrena número: hasta que su tarjeta se mida, no hay medida que valga (R3-2).
+        if trigger == .arrived { m.answerSerial += 1 }
+        m.trigger = trigger
+        m.lastTarget = nil
+        m.liftEnded = false
+        scheduleAnswerRevealCheck()
+    }
+
+    /// Ronda 4 (R3-1): la respuesta deja de estar por enseñar: ya se enseñó, o el dueño toca la lista o escribe, o va a
+    /// «Lo que he visto», o pregunta otra cosa, o para la lectura. Desde aquí la lista no se mueve sola.
+    private func endAnswerReveal() {
+        let m = answerReveal
+        guard m.trigger != nil else { return }
+        m.trigger = nil
+        m.lastTarget = nil
+    }
+
+    /// Ronda 4: las medidas de una misma pasada de disposición llegan en avisos sueltos (la respuesta, la barra, la
+    /// lista) y en un orden que no se elige. Solo si hay una respuesta por enseñar, se mira una vez, justo después, con
+    /// todas ya puestas: una decisión que es para siempre («enseñada») no se toma con medidas a medias.
+    private func scheduleAnswerRevealCheck() {
+        let m = answerReveal
+        guard m.trigger != nil, !m.checkQueued else { return }
+        m.checkQueued = true
+        Task {
+            m.checkQueued = false
+            revealAnswerIfCovered()
+        }
     }
 
     /// Ronda 3: si la barra de abajo tapa la respuesta por enseñar, la lista sube lo justo (nunca baja, y nunca mientras
     /// el dueño la mueve o escribe). Con Reducir movimiento, sin recorrido.
+    /// Ronda 4 (R3-1): y cuando ya no hay nada que subir con la disposición asentada (el teclado ha acabado de irse y,
+    /// si se está leyendo, la barra ya ha crecido con las barras de voz), la respuesta está enseñada y esto se acaba.
     private func revealAnswerIfCovered() {
         let m = answerReveal
-        guard m.pending, !questionFocused, m.barTop > 0, m.answerBottom > 0,
+        guard let trigger = m.trigger else { return }
+        // Sin barra (se escribe), sin la medida de ESTA respuesta o con otra en camino, se espera a que lleguen.
+        guard !questionFocused, let bar = m.bar, let answer = m.answer, answer.serial == m.answerSerial,
               briefingModel.lastAnswer != nil, !briefingModel.isAnswering else { return }
-        let covered = m.answerBottom - (m.barTop - Self.answerClearance)
-        guard covered > 0.5 else { return }
+        let covered = answer.bottom - (bar.top - Self.answerClearance)
         let target = min(m.offsetY + covered, m.maxOffsetY)
-        guard target > m.offsetY + 0.5 else { return }
-        // Mientras sube, respuesta y desplazamiento se mueven a la vez y el destino no cambia: no se relanza.
-        if let last = m.lastTarget, abs(last - target) < 1 { return }
-        m.lastTarget = target
-        #if DEBUG
-        m.lifts += 1
-        #endif
-        withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
-            briefingScroll.scrollTo(y: target)
+        if covered > 0.5, target > m.offsetY + 0.5 {
+            if let last = m.lastTarget, abs(last - target) < 1 {
+                // Esa subida ya está pedida: mientras la lista va de camino, se espera. Si su recorrido ya terminó (o
+                // llegó), ha subido lo que podía.
+                guard m.liftEnded || abs(m.offsetY - last) < 1 else { return }
+            } else {
+                m.lastTarget = target
+                m.liftEnded = false
+                #if DEBUG
+                m.lifts += 1
+                #endif
+                withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
+                    briefingScroll.scrollTo(y: target)
+                }
+                return
+            }
         }
+        // Nada (más) que subir. Con la disposición que este motivo esperaba ya asentada, la respuesta está enseñada.
+        if m.layoutSettled(for: trigger) { endAnswerReveal() }
     }
 
     private func trigger(_ action: BriefingAction) {
@@ -1303,32 +1380,69 @@ struct BriefingSheet: View {
 /// moverse por la lista no vuelva a dibujar la hoja a cada fotograma.
 @MainActor
 private final class AnswerRevealMetrics {
-    /// Borde de arriba de la barra de abajo y de abajo de la respuesta, en pantalla.
-    var barTop: CGFloat = 0
-    var answerBottom: CGFloat = 0
+    /// La barra de abajo y la respuesta, en pantalla. nil hasta que se miden.
+    var bar: AnswerRevealBarEdge?
+    var answer: AnswerRevealAnswerEdge?
     /// Desplazamiento de la lista y el máximo posible.
     var offsetY: CGFloat = 0
     var maxOffsetY: CGFloat = 0
-    /// La respuesta está por enseñar (acaba de llegar o se empieza a leer, sin que el dueño haya movido la lista).
-    var pending = false {
+    /// Ronda 4: cuántas respuestas han llegado en esta hoja. La medida de la respuesta solo vale si lleva este número.
+    var answerSerial = 0
+    /// Ronda 4: el teclado ha empezado a salir y aún no ha acabado de irse (`keyboardWillShow` … `keyboardDidHide`).
+    var keyboardUp = false
+    /// Ronda 4 (R3-1): por qué hay una respuesta por enseñar; nil si no la hay (ya se enseñó, se dejó o nunca la hubo).
+    var trigger: AnswerRevealTrigger? {
         didSet {
             #if DEBUG
             publishProbe()
             #endif
         }
     }
-    /// A dónde se está subiendo ya la lista (para no relanzar el mismo recorrido).
+    /// A dónde se está subiendo ya la lista (para no relanzar el mismo recorrido), y si ese recorrido ya terminó.
     var lastTarget: CGFloat?
+    var liftEnded = false
+    /// Ya hay una comprobación pedida para cuando acabe esta pasada de disposición.
+    var checkQueued = false
+
+    /// Ronda 4 (R3-1): «asentada» = la disposición que el motivo esperaba ya está puesta. Para los dos motivos, el
+    /// teclado ha acabado de irse; y si el motivo es empezar a leer, la barra de abajo ya se ha medido con las barras de
+    /// voz dentro. Es una condición sobre lo medido, no una espera.
+    func layoutSettled(for trigger: AnswerRevealTrigger) -> Bool {
+        guard !keyboardUp, let bar else { return false }
+        return trigger == .arrived || bar.hasWave
+    }
+
     #if DEBUG
     /// Solo DEBUG (pruebas, ronda 4): veces que la lista ha subido para enseñar la respuesta desde que se abrió la hoja.
     var lifts = 0 { didSet { publishProbe() } }
 
     /// Solo DEBUG: lo publica para la sonda `nyx-reveal-probe` (una vista aparte: la hoja no se vuelve a dibujar).
     func publishProbe() {
-        let value = "porEnsenar=\(pending ? 1 : 0);subidas=\(lifts)"
+        let value = "porEnsenar=\(trigger == nil ? 0 : 1);subidas=\(lifts)"
         if LaunchProbe.shared.answerReveal != value { LaunchProbe.shared.answerReveal = value }
     }
     #endif
+}
+
+/// Ronda 4 (R3-1): por qué hay una respuesta por enseñar. Cada motivo espera una disposición distinta
+/// (`AnswerRevealMetrics.layoutSettled`).
+private enum AnswerRevealTrigger {
+    /// Acaba de llegar: puede hacerlo mientras el teclado todavía se va.
+    case arrived
+    /// Se empieza a leer: la barra de abajo va a crecer con las barras de voz.
+    case reading
+}
+
+/// Ronda 4: el borde de arriba de la barra de abajo en pantalla, y si se midió con las barras de voz dentro.
+private struct AnswerRevealBarEdge: Equatable, Sendable {
+    var top: CGFloat
+    var hasWave: Bool
+}
+
+/// Ronda 4: el borde de abajo de la tarjeta de la respuesta en pantalla, y el número de la respuesta con la que se dibujó.
+private struct AnswerRevealAnswerEdge: Equatable, Sendable {
+    var serial: Int
+    var bottom: CGFloat
 }
 
 /// B1: un bloque del resumen. Entra en su turno (`stage` 1…8: desde 0,12 s, 120 ms × 0,92ⁿ), sube 20 pt con el muelle

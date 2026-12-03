@@ -50,7 +50,7 @@ private struct KeywordRule: Sendable {
 /// la lista que va antes. Fuera a propósito: «china»/«chino» solas (nombres y apodos), «taller» solo (también son
 /// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías) y «pub»
 /// (abreviatura de «público» en conceptos: «TASA ADMON PUB»). Barberías, peluquerías y estéticas van a «Salud y
-/// cuidado» (`.salud`); «barber» y «unas» solo sin un nombre de pila en el texto (`nameLikeCareWords`).
+/// cuidado» (`.salud`); «barber» y «unas» solo en expresiones de tienda («Royal Barber», «Salón de uñas»).
 private let keywordRules: [KeywordRule] = {
     let lists: [(SpendingCategory, [String])] = [
         (.supermercado, ["super", "supermercado", "mercado", "alimentacion", "fruteria", "carniceria", "panaderia",
@@ -76,8 +76,11 @@ private let keywordRules: [KeywordRule] = {
                  "movistar", "vodafone", "fibra", "lavanderia", "tintoreria"]),
         (.salud, ["farmacia", "farmacias", "clinica", "dentista", "optica", "hospital", "fisio", "fisioterapia",
                   "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria",
-                  // Cuidado personal (`careShopWords`).
-                  "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
+                  // Cuidado personal (`careShopWords`). «barber» y «unas» solas no: «Barber» es apellido y «unas»,
+                  // artículo («Unas Entradas»). Solo en expresiones de tienda; «Uñas» con «ñ», ver `hasNailWord`.
+                  "barberia", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura",
+                  "barber shop", "barber studio", "barber club", "royal barber", "kings barber", "the barber",
+                  "classic barber", "urban barber", "vintage barber", "gentlemen barber", "old barber",
                   "salon de unas", "centro de unas", "estudio de unas"]),
         (.viajes, ["hotel", "hostal", "airbnb", "booking", "vueling", "iberia", "ryanair", "aeropuerto"]),
         (.ocio, ["cine", "teatro", "concierto", "entradas", "gimnasio", "gym", "museo"]),
@@ -174,15 +177,14 @@ private let careShopWords: Set<String> = [
     "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
 ]
 
-/// De ellas, las que también son palabra de un nombre («Barber» es apellido; «Uñas»): solo cuentan si en el texto no hay
-/// un nombre de pila («Royal Barber», «Uñas Bonitas» sí; «Lucía Barber», «Kike Barber», «Lucía Uñas» no).
-private let nameLikeCareWords: Set<String> = ["barber", "unas"]
+/// true si el texto ORIGINAL lleva la palabra «uñas» escrita con «ñ» («Uñas Bonitas», «UÑAS GLAM»): una tienda de
+/// manicura. Sin la «ñ» («Unas Entradas», «Unas Cañas») es el artículo y no cuenta.
+func hasNailWord(_ text: String) -> Bool {
+    text.lowercased().split(whereSeparator: { !$0.isLetter }).contains { $0 == "uñas" }
+}
 
 private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
     guard containsRun(tokens, rule.words) else { return false }
-    if rule.words.count == 1, nameLikeCareWords.contains(rule.words[0]) {
-        return !tokens.contains(where: { firstNames.contains($0) })
-    }
     guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
     return !tokens.contains(where: { eatingOutHints.contains($0) || nonGroceryMarketWords.contains($0) })
         && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
@@ -286,6 +288,8 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
         return .personas
     }
     if !key.isEmpty, let byWord = keywordCategory(tokens: names.cleaned) { return byWord }
+    // «Uñas …» con «ñ» en el texto original (nunca en un pago a una persona: ese ya ha salido arriba).
+    if hasNailWord(merchant) { return .salud }
     return .sinCategoria
 }
 

@@ -99,7 +99,7 @@ func shopContextDomain(unpeeled: [String], raw: String) -> String? {
     for entry in entries {
         let alias = entry.tokens
         guard unpeeled.count > alias.count, unpeeled.starts(with: alias),
-              isShopTail(unpeeled.dropFirst(alias.count)) else { continue }
+              isShopTail(unpeeled.dropFirst(alias.count), domain: entry.domain) else { continue }
         if alias.count > (best?.tokens.count ?? 0) { best = entry }
     }
     return best?.domain
@@ -167,8 +167,10 @@ private func longestAlias(in tokens: [String], tail: [String], ambiguousAllowed:
             // Un alias con cifra («O2 MADRID») no es un nombre: basta, como con MCC, con que no siga otro negocio.
             if requireShopTail && !entry.hasDigit {
                 // «Zara López», «Zara León», «Zara 2»: una persona, no la cadena. «ZARA.COM», «MANGO OUTLET»: la tienda.
-                let after = tail.starts(with: alias) ? tail[alias.count...] : tokens[alias.count...]
-                if !after.isEmpty, !isShopTail(after) { continue }
+                // `tail` siempre empieza por `tokens` (el nombre limpio solo pierde palabras del final; lo fija
+                // `TablaTests`), así que lo que sigue al alias se lee en `tail`.
+                let after = tail.dropFirst(alias.count)
+                if !after.isEmpty, !isShopTail(after, domain: entry.domain) { continue }
             } else {
                 let rest = tokens[alias.count...]
                 if rest.contains(where: { genericMerchantWords.contains($0) || otherBusinessWords.contains($0) }) { continue }
@@ -332,7 +334,8 @@ let merchantAliases: [(domain: String, aliases: [String])] = [
     // Combustible (gasolineras de supermercado como alias de varias palabras: ganan a la cadena de supermercado)
     ("repsol.es", ["Repsol", "Waylet", "Repsol E S", "E S Repsol"]),
     ("moeveglobal.com", ["Cepsa", "Moeve", "E S Cepsa", "E S Moeve"]),
-    ("bp.com", ["BP", "BP Oil", "BP Gasolinera", "E S BP"]),
+    // «BP ESTACION DE SERVICIO»: el «de» detrás del alias corto sería una palabra de persona; alias de varias palabras.
+    ("bp.com", ["BP", "BP Oil", "BP Gasolinera", "E S BP", "BP Estacion de Servicio"]),
     ("shell.es", ["Shell", "Shell Gasolinera", "E S Shell"]),
     ("galp.com", ["Galp", "Galp Energia", "Galp Gasolinera", "E S Galp"]),
     ("plenoil.es", ["Plenoil", "Plenergy"]),

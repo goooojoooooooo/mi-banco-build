@@ -281,6 +281,9 @@ struct BriefingSheet: View {
         .sensoryFeedback(Haptics.error, trigger: errorTick)
         .onAppear {
             briefingModel.setSheetVisible(true)
+            #if DEBUG
+            answerReveal.publishProbe()
+            #endif
         }
         // m-13: la entrada (y su reloj) empieza cuando HAY resumen: al abrir si ya está, o cuando llega. Antes contaba
         // desde que se abría la hoja y un resumen que llegaba tarde aparecía de golpe, sin entrada.
@@ -1181,6 +1184,9 @@ struct BriefingSheet: View {
         // Mientras sube, respuesta y desplazamiento se mueven a la vez y el destino no cambia: no se relanza.
         if let last = m.lastTarget, abs(last - target) < 1 { return }
         m.lastTarget = target
+        #if DEBUG
+        m.lifts += 1
+        #endif
         withAnimation(motion.reduce ? nil : motion.animation(.enter)) {
             briefingScroll.scrollTo(y: target)
         }
@@ -1304,9 +1310,25 @@ private final class AnswerRevealMetrics {
     var offsetY: CGFloat = 0
     var maxOffsetY: CGFloat = 0
     /// La respuesta está por enseñar (acaba de llegar o se empieza a leer, sin que el dueño haya movido la lista).
-    var pending = false
+    var pending = false {
+        didSet {
+            #if DEBUG
+            publishProbe()
+            #endif
+        }
+    }
     /// A dónde se está subiendo ya la lista (para no relanzar el mismo recorrido).
     var lastTarget: CGFloat?
+    #if DEBUG
+    /// Solo DEBUG (pruebas, ronda 4): veces que la lista ha subido para enseñar la respuesta desde que se abrió la hoja.
+    var lifts = 0 { didSet { publishProbe() } }
+
+    /// Solo DEBUG: lo publica para la sonda `nyx-reveal-probe` (una vista aparte: la hoja no se vuelve a dibujar).
+    func publishProbe() {
+        let value = "porEnsenar=\(pending ? 1 : 0);subidas=\(lifts)"
+        if LaunchProbe.shared.answerReveal != value { LaunchProbe.shared.answerReveal = value }
+    }
+    #endif
 }
 
 /// B1: un bloque del resumen. Entra en su turno (`stage` 1…8: desde 0,12 s, 120 ms × 0,92ⁿ), sube 20 pt con el muelle
@@ -1391,6 +1413,12 @@ private struct DrawnLineProbe: View {
                 .accessibilityElement()
                 .accessibilityIdentifier("nyx-spoken-text")
                 .accessibilityValue(spokenText)
+            // Ronda 4 (R3-1): si hay una respuesta «por enseñar» y cuántas veces ha subido la lista para enseñarla.
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("nyx-reveal-probe")
+                .accessibilityValue(LaunchProbe.shared.answerReveal)
         }
         .allowsHitTesting(false)
     }

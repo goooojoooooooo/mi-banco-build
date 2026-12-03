@@ -1,7 +1,8 @@
 import XCTest
 
 /// Ronda 3 de Nyx fase 2: la franja de Inicio no deja pasar toques a la fila escondida debajo (N-1) y una inactiva del
-/// dueño dentro de la gracia del permiso para la escucha (N-2).
+/// dueño dentro de la gracia del permiso para la escucha (N-2). Ronda 4 (R3-1): la respuesta de «Pregúntame» se enseña
+/// una vez por motivo (al llegar o al empezar a leerla) y después la lista se queda quieta.
 final class NyxRonda3UITests: XCTestCase {
     var app: XCUIApplication!
 
@@ -223,5 +224,194 @@ final class NyxRonda3UITests: XCTestCase {
         let back = waitUntil(6) { listen.exists && listen.label == "Escuchar" }
         if !back { attachEvidence("parar de la respuesta") }
         XCTAssertTrue(back, "Con las barras de voz, el «Parar» de la respuesta no recibió el toque (\(listen.frame) / \(done.frame))")
+    }
+
+    // MARK: - Ronda 4 (R3-1): la respuesta se enseña una vez por motivo y después la lista se queda quieta
+
+    /// Sonda DEBUG `nyx-reveal-probe` («porEnsenar=0|1;subidas=N»): si hay una respuesta por enseñar y cuántas veces ha
+    /// subido la lista para enseñarla desde que se abrió la hoja.
+    private func revealProbeText() -> String {
+        let probe = element("nyx-reveal-probe")
+        return probe.exists ? ((probe.value as? String) ?? "") : "sin-sonda"
+    }
+
+    private func revealProbe() -> (pending: Bool, lifts: Int)? {
+        var fields: [String: Int] = [:]
+        for part in revealProbeText().split(separator: ";") {
+            let pair = part.split(separator: "=")
+            if pair.count == 2, let number = Int(pair[1]) { fields[String(pair[0])] = number }
+        }
+        guard let pending = fields["porEnsenar"], let lifts = fields["subidas"] else { return nil }
+        return (pending == 1, lifts)
+    }
+
+    /// Quieto: el mismo marco en dos lecturas seguidas.
+    private func waitUntilStill(_ el: XCUIElement, _ timeout: TimeInterval = 8) -> Bool {
+        var last = CGRect.null
+        return waitUntil(timeout) {
+            let now = el.exists ? el.frame : CGRect.null
+            defer { last = now }
+            return !now.isNull && !now.isEmpty && now == last
+        }
+    }
+
+    /// La respuesta, ya quieta: entera encima de «Vale» y junto a la barra de abajo (la app la ha dejado ahí).
+    private func answerShownNextToTheBar() -> XCUIElement {
+        let card = element("assistant-answer-card")
+        let done = app.buttons["briefing-done"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "No llegó la respuesta")
+        XCTAssertTrue(waitUntil(8) { done.exists } && waitUntilStill(card), "La respuesta no se quedó quieta")
+        XCTAssertTrue(waitUntil(4) { card.frame.maxY <= done.frame.minY },
+                      "La respuesta quedó debajo de «Vale» (\(card.frame) / \(done.frame))")
+        XCTAssertGreaterThan(card.frame.maxY, done.frame.minY - 80,
+                             "La respuesta no quedó junto a la barra de abajo: la prueba no miraría nada (\(card.frame) / \(done.frame))")
+        return card
+    }
+
+    /// Pregunta escribiendo: la respuesta llega mientras se va el teclado (el camino de la ronda 3).
+    private func askByTyping() -> XCUIElement {
+        XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx")
+        let field = app.textFields["assistant-question-field"]
+        let scroller = app.scrollViews["briefing-scroll"]
+        for _ in 0..<8 where !(field.exists && field.isHittable) { scroller.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "Falta el campo Pregúntame")
+        field.tap()
+        field.typeText("¿Cuánto llevo en Mercadona?")
+        app.buttons["assistant-send"].tap()
+        return answerShownNextToTheBar()
+    }
+
+    /// Pregunta con la primera ficha, sin teclado y con la lista al final: la respuesta llega debajo de las fichas,
+    /// tapada por la barra de abajo.
+    private func askWithAChipFromTheBottom() -> XCUIElement {
+        XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx")
+        let scroller = app.scrollViews["briefing-scroll"]
+        let chip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant-chip-")).firstMatch
+        // Hasta el final de la lista: la ficha deja de moverse entre dos barridos.
+        var last = CGRect.null
+        for _ in 0..<12 {
+            scroller.swipeUp()
+            let now = chip.exists ? chip.frame : CGRect.null
+            if !now.isNull, now == last { break }
+            last = now
+        }
+        XCTAssertTrue(chip.exists && chip.isHittable, "Falta una ficha de pregunta a tiro al final de la lista")
+        chip.tap()
+        return answerShownNextToTheBar()
+    }
+
+    /// R3-1, el caso que se ve: con la respuesta ya enseñada, el dueño toca el micrófono sin permiso y la explicación
+    /// aparece ENCIMA de la respuesta (el contenido crece). La lista no se mueve: la respuesta baja con el contenido y el
+    /// micrófono que acaba de tocar sigue donde estaba. En 2b33058 la respuesta seguía «por enseñar» para siempre y la
+    /// lista volvía a subir hasta ella, llevándose de debajo del dedo lo que el dueño acababa de tocar.
+    func testConLaRespuestaYaEnsenadaLoQueCreceEncimaNoMueveLaLista() throws {
+        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus",
+                "-MiBancoDemoNyxMicFakePrompt", "-MiBancoDemoNyxMicFakeDeny"])
+        let card = askByTyping()
+        let mic = app.buttons["nyx-mic"]
+        XCTAssertTrue(mic.exists && mic.isHittable, "El micrófono no está a tiro junto a la respuesta")
+        let micBefore = mic.frame
+        let cardBefore = card.frame
+        let liftsBefore = revealProbe()?.lifts
+
+        mic.tap()
+        let explanation = element("nyx-mic-denied")
+        XCTAssertTrue(explanation.waitForExistence(timeout: 8),
+                      "No salió la explicación del permiso: el contenido no creció y la prueba no miraría nada")
+        XCTAssertTrue(waitUntilStill(mic) && waitUntilStill(card), "La lista no se quedó quieta")
+
+        let micAfter = mic.frame
+        if abs(micAfter.minY - micBefore.minY) > 1 { attachEvidence("la lista vuelve a la respuesta") }
+        XCTAssertEqual(micAfter.minY, micBefore.minY, accuracy: 1,
+                       "Al crecer el contenido encima de la respuesta ya enseñada, la lista volvió a subir hasta ella: el "
+                       + "micrófono pasó de y=\(micBefore.minY) a y=\(micAfter.minY) (sonda: \(revealProbeText()))")
+        XCTAssertEqual(revealProbe()?.lifts, liftsBefore,
+                       "La lista volvió a subir para enseñar una respuesta que ya estaba enseñada (sonda: \(revealProbeText()))")
+        // Y la prueba miró algo: el contenido creció de verdad encima de la respuesta, que ha bajado con él.
+        XCTAssertGreaterThan(card.frame.maxY, cardBefore.maxY + 40,
+                             "La explicación no empujó la respuesta hacia abajo (\(cardBefore) → \(card.frame))")
+    }
+
+    /// R3-1, la causa: la respuesta deja de estar «por enseñar» en cuanto queda enseñada. Al llegar (con el teclado
+    /// yéndose) y otra vez al empezar a leerla (con la barra de abajo ya crecida por las barras de voz), aunque la
+    /// lectura siga. En 2b33058 seguía «por enseñar» hasta que el dueño arrastrara la lista o escribiera.
+    func testLaRespuestaYaEnsenadaDejaDeEstarPorEnsenar() throws {
+        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus"])
+        _ = askByTyping()
+        XCTAssertNotNil(revealProbe(), "Falta la sonda nyx-reveal-probe (\(revealProbeText()))")
+        XCTAssertTrue(waitUntil(6) { self.revealProbe()?.pending == false },
+                      "La respuesta, ya entera encima de la barra de abajo y sin teclado, sigue «por enseñar» "
+                      + "(\(revealProbeText())): cualquier cambio posterior volvería a mover la lista")
+
+        let listen = app.buttons["nyx-listen-answer"]
+        let done = app.buttons["briefing-done"]
+        listen.tap()
+        XCTAssertTrue(waitUntil(6) { listen.exists && listen.label == "Parar" }, "nyx-listen-answer no pasó a Parar")
+        let finished = waitUntil(6) { self.revealProbe()?.pending == false }
+        XCTAssertTrue(finished && listen.label == "Parar",
+                      "Con la lectura en marcha y la barra de abajo ya crecida, la respuesta sigue «por enseñar» "
+                      + "(\(revealProbeText()); botón: \(listen.label))")
+        // El arreglo de la ronda 3 sigue en pie: con las barras de voz, el «Parar» recibe el toque.
+        XCTAssertTrue(waitUntilStill(listen), "La respuesta no se quedó quieta con las barras de voz")
+        listen.tap()
+        let back = waitUntil(6) { listen.exists && listen.label == "Escuchar" }
+        if !back { attachEvidence("parar de la respuesta, ronda 4") }
+        XCTAssertTrue(back, "Con las barras de voz, el «Parar» de la respuesta no recibió el toque (\(listen.frame) / \(done.frame))")
+        XCTAssertEqual(revealProbe()?.pending, false, "Al parar la lectura, la respuesta volvió a quedar «por enseñar»")
+    }
+
+    /// R3-1, el camino sin teclado y lo que pide la re-revisión: la respuesta llega tapada al final de la lista, se
+    /// enseña y deja de estar «por enseñar»; después, «Ver lo que he visto» lleva la lista a «Lo que he visto» y ahí se
+    /// queda, también cuando el dueño actúa en una fila que encoge y vuelve a crecer («Descartar» y «Deshacer»).
+    func testTrasLaRespuestaVerLoQueHeVistoAcabaEnLaListaYActuarEnUnaFilaNoLaMueve() throws {
+        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "seen-list"])
+        let card = askWithAChipFromTheBottom()
+        XCTAssertTrue(waitUntil(6) { self.revealProbe()?.pending == false },
+                      "La respuesta, ya entera encima de la barra de abajo, sigue «por enseñar» (\(revealProbeText()))")
+        let lifts = revealProbe()?.lifts
+
+        // Hacia arriba a tramos cortos (sin llegar al principio de la hoja) hasta que «Ver lo que he visto» quede a tiro.
+        let scroller = app.scrollViews["briefing-scroll"]
+        let done = app.buttons["briefing-done"]
+        let see = app.buttons["nyx-see-what-i-saw"]
+        func atHand(_ el: XCUIElement) -> Bool {
+            el.exists && el.isHittable && el.frame.minY > scroller.frame.minY + 40 && el.frame.maxY < done.frame.minY - 10
+        }
+        func shortDrag(from: CGFloat, to: CGFloat) {
+            scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+        }
+        for _ in 0..<30 where !atHand(see) { shortDrag(from: 0.38, to: 0.62) }
+        XCTAssertTrue(atHand(see), "No se llegó a «Ver lo que he visto»")
+        see.tap()
+
+        let list = element("nyx-seen-list")
+        XCTAssertTrue(list.waitForExistence(timeout: 6) && waitUntilStill(list), "«Lo que he visto» no se quedó quieta")
+        let top = scroller.frame.minY
+        if !(list.frame.minY >= top - 20 && list.frame.minY <= top + 140) { attachEvidence("ver lo que he visto") }
+        XCTAssertTrue(list.frame.minY >= top - 20 && list.frame.minY <= top + 140,
+                      "«Ver lo que he visto» no dejó la lista arriba: \(list.frame) con la hoja en \(scroller.frame) "
+                      + "(sonda: \(revealProbeText()))")
+        XCTAssertGreaterThan(card.frame.minY, done.frame.minY,
+                             "La respuesta debía quedar lejos, debajo de la barra (\(card.frame)): la prueba no miraría nada")
+
+        // La fila de Zara: «Descartar» la encoge y «Deshacer» la hace crecer otra vez. La lista sigue donde estaba.
+        let dismiss = app.buttons["nyx-dismiss-unusualPayment|zara-demo"]
+        for _ in 0..<6 where !atHand(dismiss) { shortDrag(from: 0.62, to: 0.38) }
+        XCTAssertTrue(atHand(dismiss) && waitUntilStill(list), "La fila de Zara no quedó a tiro en «Lo que he visto»")
+        let listTop = list.frame.minY
+        dismiss.tap()
+        let undo = app.buttons["nyx-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Falta «Deshacer» tras descartar")
+        undo.tap()
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5), "Al deshacer no volvió la fila")
+        XCTAssertTrue(waitUntilStill(list), "«Lo que he visto» no se quedó quieta tras deshacer")
+        if abs(list.frame.minY - listTop) > 1 { attachEvidence("fila que crece") }
+        XCTAssertEqual(list.frame.minY, listTop, accuracy: 1,
+                       "Al crecer una fila, la lista se movió hacia la respuesta (sonda: \(revealProbeText()))")
+        XCTAssertEqual(revealProbe()?.lifts, lifts,
+                       "La lista volvió a subir para enseñar una respuesta ya enseñada (sonda: \(revealProbeText()))")
+        XCTAssertEqual(revealProbe()?.pending, false, "La respuesta volvió a quedar «por enseñar» (\(revealProbeText()))")
     }
 }

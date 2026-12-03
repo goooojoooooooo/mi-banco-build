@@ -413,6 +413,28 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia gasto sin gráfico=\(open["peorHuecoMs"] ?? "-")")
     }
 
+    /// Referencia (sin tope, punto 3): abrir el banco desde el abanico sin el filo de luz de la hoja y sin su sombra
+    /// (`-MiBancoDemoNoSheetEdge`, `-MiBancoDemoNoSheetShadow`), para saber cuánto cuestan.
+    func testBancoSinFiloNiSombraComoReferencia() throws {
+        for extra in [["-MiBancoDemoNoSheetEdge"], ["-MiBancoDemoNoSheetShadow"]] {
+            launch(["-MiBancoDemoCardMoment", "fan"] + extra)
+            XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
+            XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó")
+            let todo = app.buttons.matching(NSPredicate(format: "label == %@", "Todo")).firstMatch
+            XCTAssertTrue(todo.waitForExistence(timeout: 20), "Falta el segmento «Todo»")
+            todo.tap()
+            let card = app.buttons["wallet-card-rev"]
+            XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+            let open = measure("banco \(extra[0])") {
+                card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+            }
+            XCTAssertTrue(element("bank-header-balance").waitForExistence(timeout: 20), "No se abrió el banco")
+            let dock = measure("banco, subir la hoja \(extra[0])") { drag(from: 0.72, to: 0.18) }
+            print("TIRONES2 referencia banco \(extra[0])=\(open["peorHuecoMs"] ?? "-") hoja=\(dock["peorHuecoMs"] ?? "-")")
+            app.terminate()
+        }
+    }
+
     /// Referencia (sin tope): abrir Gasto, ya calentado, con el muestreador de pilas del hilo principal
     /// (`-MiBancoDemoHangSampler`): qué llamadas ocupan el hueco que queda.
     func testGastoCalentadoConLasPilasComoReferencia() throws {

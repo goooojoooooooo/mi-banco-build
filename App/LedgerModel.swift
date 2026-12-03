@@ -206,13 +206,14 @@ final class LedgerModel {
     }
 
     /// La instantánea de `state`, calculada aquí mismo (en el hilo principal).
-    private func buildSnapshotOnMain(_ state: LedgerState, now: Date? = nil) -> LedgerSnapshot {
+    private func buildSnapshotOnMain(_ state: LedgerState, now: Date? = nil, caller: String = #function) -> LedgerSnapshot {
         #if DEBUG
         let signpost = PerfProbe.signposter.beginInterval("Instantánea")
         let start = CACurrentMediaTime()
         defer {
             let ms = (CACurrentMediaTime() - start) * 1_000
-            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms, kind: "principal")
+            // Quién la pidió (sin paréntesis: la sonda separa con comas).
+            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms, kind: "principal:" + caller.prefix { $0 != "(" })
             PerfProbe.signposter.endInterval("Instantánea", signpost)
         }
         #endif
@@ -540,7 +541,7 @@ final class LedgerModel {
 
     /// Publica en el hilo principal lo que acaba de leerse del almacén (un cambio del dueño, una relectura síncrona). Deja
     /// sin efecto la llegada que esperaba (ya va en `next`, que se leyó después) y cualquier relectura aparte en marcha.
-    private func publish(_ next: LedgerState) {
+    private func publish(_ next: LedgerState, caller: String = #function) {
         let step = gate.published()
         cancelStagedArrival()
         #if DEBUG
@@ -548,7 +549,7 @@ final class LedgerModel {
         if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
         #endif
         state = next
-        snapshot = buildSnapshotOnMain(next)
+        snapshot = buildSnapshotOnMain(next, caller: caller)
         reschedule(next)
         resolvePendingMoves()
         start(step)

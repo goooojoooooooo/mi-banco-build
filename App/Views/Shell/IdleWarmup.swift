@@ -318,26 +318,34 @@ struct IdleWarmupHost: View {
     @Environment(\.tabEntrance) private var tabEntrance
     @Environment(\.cardFlight) private var flight
     @Environment(\.motion) private var motion
+    /// Todo el entorno de aquí: lo de dentro va en su propio controlador (`WarmIsolated`) y no lo hereda solo.
+    @Environment(\.self) private var environment
 
     var body: some View {
         let warm = IdleWarmup.shared
         ZStack {
             if !warm.mounted.isEmpty {
                 ZStack {
-                    ForEach(warm.mounted, id: \.self) { piece in
-                        IdleWarmPiece(piece: piece, model: model, portfolio: portfolio, accountBook: accountBook)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                    WarmIsolated(content: AnyView(
+                        ZStack {
+                            ForEach(warm.mounted, id: \.self) { piece in
+                                IdleWarmPiece(piece: piece, model: model, portfolio: portfolio, accountBook: accountBook)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .environment(\.self, environment)
+                        .environment(\.warmMount, true)
+                        .environment(\.cardFlight, nil)
+                        .environment(\.detailAmountFrames, nil)
+                        .environment(\.presentationGate, nil)
+                        .environment(\.launchAnchor, nil)
+                        .environment(\.tabEntrance, TabEntrance())
+                        .environment(\.fillBarsOnScreen, false)
+                        .warmInert(true)
+                    ))
                     // Tapado: aunque algo de encima dejara ver lo de debajo, aquí solo hay el fondo de la app.
                     Theme.canvas.ignoresSafeArea()
                 }
-                .environment(\.warmMount, true)
-                .environment(\.cardFlight, nil)
-                .environment(\.detailAmountFrames, nil)
-                .environment(\.presentationGate, nil)
-                .environment(\.launchAnchor, nil)
-                .environment(\.tabEntrance, TabEntrance())
-                .environment(\.fillBarsOnScreen, false)
                 .allowsHitTesting(false)
                 .warmInert(true)
             }
@@ -393,6 +401,65 @@ extension View {
             self
         }
     }
+}
+
+/// Lo montado por adelantado va en su propio `UIHostingController`, dentro de una vista que no ofrece NINGÚN hijo a la
+/// accesibilidad (`accessibilityElements` vacío): ni VoiceOver ni las pruebas (que sí ven lo que SwiftUI solo marca como
+/// oculto) llegan a nada de dentro, así ningún identificador sale dos veces. Tampoco recibe toques.
+private struct WarmIsolated: UIViewControllerRepresentable {
+    let content: AnyView
+
+    func makeUIViewController(context: Context) -> WarmIsolatedController { WarmIsolatedController(content) }
+    func updateUIViewController(_ controller: WarmIsolatedController, context: Context) {
+        controller.host.rootView = content
+    }
+}
+
+final class WarmIsolatedController: UIViewController {
+    let host: UIHostingController<AnyView>
+
+    init(_ content: AnyView) {
+        host = UIHostingController(rootView: content)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) no se usa") }
+
+    override func loadView() {
+        view = WarmAccessibilityVoid()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.isUserInteractionEnabled = false
+        host.view.backgroundColor = .clear
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+    }
+}
+
+/// Una vista sin nada para la accesibilidad: ni es un elemento ni tiene hijos.
+final class WarmAccessibilityVoid: UIView {
+    override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { [] }
+        set {}
+    }
+
+    override var accessibilityElementsHidden: Bool {
+        get { true }
+        set {}
+    }
+
+    override func accessibilityElementCount() -> Int { 0 }
 }
 
 /// Dentro de una pila de navegación montada por adelantado: UIKit aloja la pila (su barra y su contenido) en su propio

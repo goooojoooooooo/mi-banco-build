@@ -272,8 +272,22 @@ private struct BankSheetBackground: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
         shape
             .fill(Theme.grouped)
-            .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1) }
+            .overlay {
+                #if DEBUG
+                // `-MiBancoDemoNoSheetEdge` (Tirones 2, ronda 2, solo para medir): sin el filo de luz.
+                if !DemoMode.arguments.contains("-MiBancoDemoNoSheetEdge") {
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1)
+                }
+                #else
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 1)
+                #endif
+            }
+            #if DEBUG
+            // `-MiBancoDemoNoSheetShadow` (solo para medir): sin la sombra.
+            .shadow(color: .black.opacity(DemoMode.arguments.contains("-MiBancoDemoNoSheetShadow") ? 0 : 0.6), radius: 20, y: -10)
+            #else
             .shadow(color: .black.opacity(0.6), radius: 20, y: -10)
+            #endif
             // Sigue por debajo del final del contenido: bajo la barra de pestañas se ve hoja, no el fondo.
             .padding(.bottom, -600)
             .accessibilityHidden(true)

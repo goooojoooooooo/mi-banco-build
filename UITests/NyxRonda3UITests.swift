@@ -177,4 +177,39 @@ final class NyxRonda3UITests: XCTestCase {
         XCTAssertTrue(stopped, "Con la escena inactiva y sin volver a activa, Nyx siguió escuchando: \(micProbe())")
         XCTAssertTrue(element("nyx-sheet-title").exists, "La hoja de Nyx se cerró (debía quedarse)")
     }
+    // MARK: - NyxVoiceUITests (47088328266)
+
+    /// Ronda 3: la respuesta de «Pregúntame» queda justo encima de la barra de abajo (la app la pone ahí al llegar). Al
+    /// tocar «Escuchar», las barras de voz hacen crecer la barra de abajo; su «Parar» tiene que seguir recibiendo el
+    /// toque (en 47088328266 quedó bajo el degradado de la barra y no volvió a «Escuchar»).
+    func testElPararDeLaRespuestaSigueATiroConLasBarrasDeVoz() throws {
+        launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus"])
+        XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx")
+        let field = app.textFields["assistant-question-field"]
+        let scroller = app.scrollViews["briefing-scroll"]
+        for _ in 0..<8 where !(field.exists && field.isHittable) { scroller.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 8), "Falta el campo Pregúntame")
+        field.tap()
+        field.typeText("¿Cuánto llevo en Mercadona?")
+        app.buttons["assistant-send"].tap()
+        let listen = app.buttons["nyx-listen-answer"]
+        let done = app.buttons["briefing-done"]
+        XCTAssertTrue(listen.waitForExistence(timeout: 10), "Falta nyx-listen-answer")
+        // Quieta: el mismo marco dos veces seguidas, con la barra de abajo ya de vuelta (sin teclado).
+        var last = CGRect.null
+        XCTAssertTrue(waitUntil(8) {
+            let now = listen.frame
+            defer { last = now }
+            return done.exists && now == last && !now.isEmpty
+        }, "La respuesta no se quedó quieta")
+        // El caso que importa: la respuesta justo encima de la barra (si no, la prueba no miraría nada).
+        XCTAssertGreaterThan(listen.frame.maxY, done.frame.minY - 80,
+                             "La respuesta no quedó junto a la barra de abajo (\(listen.frame) / \(done.frame))")
+        listen.tap()
+        XCTAssertTrue(waitUntil(6) { listen.exists && listen.label == "Parar" }, "nyx-listen-answer no pasó a Parar")
+        listen.tap()
+        let back = waitUntil(6) { listen.exists && listen.label == "Escuchar" }
+        if !back { attachEvidence("parar de la respuesta") }
+        XCTAssertTrue(back, "Con las barras de voz, el «Parar» de la respuesta no recibió el toque (\(listen.frame) / \(done.frame))")
+    }
 }

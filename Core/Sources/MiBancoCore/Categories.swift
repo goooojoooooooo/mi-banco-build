@@ -14,7 +14,8 @@ public enum SpendingCategory: String, Codable, CaseIterable, Sendable {
         case .suscripciones: "Suscripciones"
         case .ocio: "Ocio"
         case .viajes: "Viajes"
-        case .salud: "Salud"
+        // El identificador sigue siendo `salud` (lo guardado no cambia); el título incluye barberías y peluquerías.
+        case .salud: "Salud y cuidado"
         case .personas: "Personas"
         case .efectivo: "Efectivo"
         case .sinCategoria: "Sin categoría"
@@ -47,9 +48,9 @@ private struct KeywordRule: Sendable {
 /// Palabras clave -> categoría. Una regla casa si todas sus palabras aparecen seguidas y enteras en el comercio.
 /// Se escriben como quedan tras `normalizeMerchant` (minúsculas, sin tildes, «ñ» -> «n»). A igual número de palabras gana
 /// la lista que va antes. Fuera a propósito: «china»/«chino» solas (nombres y apodos), «taller» solo (también son
-/// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías), «pub»
-/// (abreviatura de «público» en conceptos: «TASA ADMON PUB») y peluquería, barbería o estética (ninguna categoría les
-/// va: se quedan sin categoría).
+/// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías) y «pub»
+/// (abreviatura de «público» en conceptos: «TASA ADMON PUB»). Barberías, peluquerías y estéticas van a «Salud y
+/// cuidado» (`.salud`); «barber» y «unas» solo sin un nombre de pila en el texto (`nameLikeCareWords`).
 private let keywordRules: [KeywordRule] = {
     let lists: [(SpendingCategory, [String])] = [
         (.supermercado, ["super", "supermercado", "mercado", "alimentacion", "fruteria", "carniceria", "panaderia",
@@ -74,7 +75,10 @@ private let keywordRules: [KeywordRule] = {
         (.casa, ["luz", "agua", "iberdrola", "endesa", "naturgy", "alquiler", "comunidad", "seguro", "seguros",
                  "movistar", "vodafone", "fibra", "lavanderia", "tintoreria"]),
         (.salud, ["farmacia", "farmacias", "clinica", "dentista", "optica", "hospital", "fisio", "fisioterapia",
-                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria"]),
+                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria",
+                  // Cuidado personal (`careShopWords`).
+                  "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
+                  "salon de unas", "centro de unas", "estudio de unas"]),
         (.viajes, ["hotel", "hostal", "airbnb", "booking", "vueling", "iberia", "ryanair", "aeropuerto"]),
         (.ocio, ["cine", "teatro", "concierto", "entradas", "gimnasio", "gym", "museo"]),
         (.efectivo, ["cajero", "retirada", "atm", "reintegro"]),
@@ -106,6 +110,8 @@ private let chainLineLists: [(SpendingCategory, [String])] = [
     (.casa, ["repsol luz", "repsol electricidad", "repsol gas", "repsol comercializadora"]),
     // «WL *STEAM PURCHASE»: una compra en la tienda de Steam (un juego), no una suscripción.
     (.compras, ["steam purchase"]),
+    // «UBER ONE»: la cuota de socio de Uber, no un viaje.
+    (.suscripciones, ["uber one"]),
 ]
 
 private let chainLineRules: [KeywordRule] = makeKeywordRules(chainLineLists)
@@ -162,8 +168,21 @@ private let eatingOutHintRuns: [[String]] = [["time", "out"]]
 
 private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category == .comerFuera }
 
+/// Palabras de cuidado personal (barbería, peluquería, estética, uñas): en un pago a una persona no cuentan, como las de
+/// un local («Bizum a Ana Peluquería» es una amiga).
+private let careShopWords: Set<String> = [
+    "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
+]
+
+/// De ellas, las que también son palabra de un nombre («Barber» es apellido; «Uñas»): solo cuentan si en el texto no hay
+/// un nombre de pila («Royal Barber», «Uñas Bonitas» sí; «Lucía Barber», «Kike Barber», «Lucía Uñas» no).
+private let nameLikeCareWords: Set<String> = ["barber", "unas"]
+
 private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
     guard containsRun(tokens, rule.words) else { return false }
+    if rule.words.count == 1, nameLikeCareWords.contains(rule.words[0]) {
+        return !tokens.contains(where: { firstNames.contains($0) })
+    }
     guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
     return !tokens.contains(where: { eatingOutHints.contains($0) || nonGroceryMarketWords.contains($0) })
         && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
@@ -214,6 +233,7 @@ private func conceptKeywordCategoryUncached(for merchant: String) -> SpendingCat
     return keywordRules.first { rule in
         conceptCategories.contains(rule.category)
             && !(rule.words.count == 1 && conceptWordsThatAreNames.contains(rule.words[0]))
+            && !rule.words.contains(where: { careShopWords.contains($0) })
             && containsRun(tokens, rule.words)
     }?.category
 }
@@ -303,6 +323,17 @@ func foldedWords(_ text: String) -> [String] {
     normalizeMerchant(text).split(separator: " ").map(String.init)
 }
 
+/// Prefijos de lector de tarjetas: el texto que empieza así es el cobro de un comercio («SumUp *Bar Sol»).
+private let cardReaderPrefixes: Set<String> = ["sumup"]
+
+/// true si el texto empieza por un prefijo de lector de tarjetas y lleva algo detrás («SUMUP *LUCIA» sí; «Sumup» solo no).
+func opensWithCardReader(_ text: String?) -> Bool {
+    guard let text else { return false }
+    let words = foldedWords(text)
+    guard words.count > 1, let first = words.first else { return false }
+    return cardReaderPrefixes.contains(first)
+}
+
 /// true si el texto habla de una cuenta propia («Traspaso a hucha», «To EUR Savings»).
 func mentionsOwnAccount(_ text: String?) -> Bool {
     guard let text else { return false }
@@ -327,6 +358,8 @@ public func isPersonPayment(_ movement: Movement) -> Bool {
     guard movement.kind == .payment, !movement.isShop else { return false }
     // Un envío a tu hucha o cuenta de ahorro no es una persona, aunque una fuente lo marcara como envío.
     guard !mentionsOwnAccount(movement.merchant), !mentionsOwnAccount(movement.bankMerchant) else { return false }
+    // Un cobro por lector de tarjetas («SUMUP *…») es una tienda aunque detrás vaya un nombre suelto.
+    guard !opensWithCardReader(movement.merchant), !opensWithCardReader(movement.bankMerchant) else { return false }
     return movement.personPayment == true || saysPersonPayment(movement.merchant) || saysPersonPayment(movement.bankMerchant)
 }
 

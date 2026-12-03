@@ -11,12 +11,6 @@ import QuartzCore
 final class HangSampler: @unchecked Sendable {
     static let shared = HangSampler()
 
-    /// Diagnóstico temporal (`-MiBancoDiagSin grafico,filas,cabecera,hoja`): deja fuera esa pieza para ver de quién es un
-    /// hueco. Solo en la demo.
-    @MainActor static func omits(_ part: String) -> Bool {
-        DemoMode.isActive && (DemoMode.value(after: "-MiBancoDiagSin")?.split(separator: ",").contains { $0 == part } ?? false)
-    }
-
     @MainActor static var isEnabled: Bool { DemoMode.measuresJourneys && DemoMode.arguments.contains("-MiBancoDemoHangSampler") }
 
     private let lock = NSLock()
@@ -210,11 +204,5 @@ final class HangSampler: @unchecked Sendable {
         let flat = text.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "|", with: "/")
         return flat.count > 110 ? String(flat.prefix(110)) + "…" : flat
     }
-}
-#endif
-#if !DEBUG
-/// Fuera de DEBUG no se deja fuera nada (el diagnóstico no existe).
-enum HangSampler {
-    static func omits(_ part: String) -> Bool { false }
 }
 #endif

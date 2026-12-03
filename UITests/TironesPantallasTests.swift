@@ -223,7 +223,9 @@ final class TironesPantallasTests: XCTestCase {
         let field = app.textFields["presupuestos.cat.supermercado"]
         let month = app.textFields["presupuestos.mes"]
         XCTAssertTrue(field.waitForExistence(timeout: 10) && month.exists, "No se ve Presupuestos")
-        field.tap()
+        // Referencia (sin tope): el primer foco de un campo de texto saca el teclado por primera vez.
+        let focus = measure("presupuesto, tocar el campo") { field.tap() }
+        print("TIRONES2 referencia primer foco=\(focus["peorHuecoMs"] ?? "-")")
         field.typeText("100")
         XCTAssertTrue(waitUntil(5) { month.isHittable }, "El presupuesto del mes no se puede tocar")
         let saved = measure("presupuesto guardado") { month.tap() }

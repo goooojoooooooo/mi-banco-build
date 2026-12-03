@@ -91,6 +91,9 @@ private func avisoT(_ title: String) -> Movement? {
         ("Hotel Gran Via", .viajes),
         ("Media Markt Plenilunio", .compras),
         ("Farm. Maria Lopez", .salud),
+        // Ronda 1 (I-1): el artículo «unas» no quita la categoría que ya tenía el comercio.
+        ("Unas Entradas", .ocio),
+        ("Hotel Unas Vistas", .viajes),
     ]
 
     @Test func losComerciosDeHoyConservanSuCategoria() {
@@ -384,6 +387,65 @@ private func avisoT(_ title: String) -> Movement? {
         #expect(categoriaT(pagoT("Bar Manolo", isShop: false)) == .comerFuera)
         // Con el ojo cerrado, una barbería sin dominio no enseña el nombre (como cualquier comercio desconocido).
         #expect(lockScreenCounterparty(for: pagoT("Lucia Barber", isShop: false)) == .unnamed)
+    }
+
+    // MARK: Ronda 1: «unas» como artículo y «Barber» como apellido
+
+    /// I-1 e I-2: lo que daba cada texto antes de la Tabla (el artículo «unas» y el apellido «Barber» no son una
+    /// peluquería), con `isShop` falso y verdadero.
+    static let articuloYApellido: [(text: String, expected: SpendingCategory)] = [
+        ("Unas Entradas", .ocio),
+        ("Unas entradas cine", .ocio),
+        ("Hotel Unas Vistas", .viajes),
+        ("Unas Cañas", .sinCategoria),
+        ("Por Unas Tapas", .comerFuera),
+        ("Barber Marti Joan", .sinCategoria),
+        ("BARBER GARCIA, PAU", .sinCategoria),
+        ("Barber García López", .sinCategoria),
+        ("Barber Marti Vicent", .sinCategoria),
+        ("Garcia Barber", .sinCategoria),
+        ("Pau Barber", .sinCategoria),
+        ("Xavi Barber Marti", .sinCategoria),
+    ]
+
+    @Test func elArticuloYElApellidoNoSonSaludYCuidado() {
+        for (text, expected) in Self.articuloYApellido {
+            #expect(categoriaT(pagoT(text, isShop: false)) == expected, "«\(text)» sin isShop")
+            #expect(categoriaT(pagoT(text, isShop: true)) == expected, "«\(text)» con isShop")
+        }
+        // Con señal de persona, la persona.
+        for text in ["Barber Marti Joan", "BARBER GARCIA, PAU", "Barber García López", "Garcia Barber"] {
+            #expect(categoriaT(pagoT(text, isShop: false, personPayment: true)) == .personas, "«\(text)»")
+        }
+    }
+
+    /// Las formas de tienda que siguen valiendo.
+    static let tiendasDeCuidado = [
+        "Royal Barber", "Kings Barber", "The Barber", "Barber Shop Ruzafa", "BARBER SHOP CENTRO", "Barbershop Royal",
+        "Barbería El Corte", "Salon de Uñas Bella", "Centro de Unas Bella", "Estudio de Uñas Glam", "Uñas Bonitas",
+        "UÑAS GLAM", "Uñas Lucia",
+    ]
+
+    @Test func lasTiendasDeCuidadoSiguenSiendoSaludYCuidado() {
+        for text in Self.tiendasDeCuidado {
+            #expect(categoriaT(pagoT(text, isShop: false)) == .salud, "«\(text)» sin isShop")
+            #expect(categoriaT(pagoT(text, isShop: true)) == .salud, "«\(text)» con isShop")
+        }
+        // En un pago a una persona, ni la palabra ni la «ñ» cuentan.
+        for text in ["Bizum a Ana Uñas", "Bizum a Pau Royal Barber", "Transferencia a Joan Barber Shop"] {
+            #expect(categoriaT(pagoT(text, isShop: false)) == .personas, "«\(text)»")
+        }
+    }
+
+    @Test func conElOjoCerradoUnApellidoBarberNoSeEnsena() {
+        for title in ["Barber Marti Pau", "BARBER GARCIA, PAU", "Barber Marti Joan"] {
+            guard let m = avisoT(title) else { Issue.record("esperaba .stored para «\(title)»"); continue }
+            #expect(!m.isShop, "«\(title)»")
+            #expect(lockScreenMerchant(for: m, hidden: true) == nil, "«\(title)»")
+            #expect(alertText(for: m, balance: nil, estimated: false, hidden: true).title == "Pago", "«\(title)»")
+            #expect(categoriaT(m) == .sinCategoria, "«\(title)»")
+        }
+        #expect(lockScreenCounterparty(for: pagoT("Barber Marti Pau", isShop: false)) == .unnamed)
     }
 
     // MARK: 8. La cola sin pelar siempre empieza por el nombre limpio

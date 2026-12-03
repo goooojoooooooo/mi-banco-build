@@ -150,4 +150,46 @@ final class SeguridadProUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", "euros", " de 4")).firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 10), "Al acabar la grabación vuelven las cifras")
     }
+
+    /// El ojo con el que se compondría ahora un aviso y la Live Activity (`launch-probe`: `ojoAviso`, `ojoActividad`), la
+    /// misma observación que usa `MotionShellTests.testAlertsReadTheAppEyeNotTheSharedCopy`.
+    private func launchProbe(_ key: String) -> String {
+        let value = any("launch-probe").value as? String ?? ""
+        for pair in value.split(separator: ";") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == key { return String(parts[1]) }
+        }
+        return "-"
+    }
+
+    /// Ronda 1 (I-1): un pago que llega mientras se graba, con la app delante. Ni banner del sistema, el aviso dentro de
+    /// la app con «importe oculto» y sin cifras, y el aviso y la Live Activity se compondrían con el ojo cerrado. Al
+    /// acabar la grabación todo vuelve a cifras, y el ojo guardado nunca cambia.
+    func testGrabandoUnPagoQueLlegaNoSaleConCifras() {
+        launch(["-MiBancoDemoArrival", "-MiBancoDemoScreen", "gasto", "-MiBancoDemoCapture", "-MiBancoDemoCaptureEnds", "30",
+                "-MiBancoDemoSecurityProbe"])
+        XCTAssertTrue(any("security-probe").waitForExistence(timeout: 10), "Falta la sonda de seguridad")
+        XCTAssertTrue(waitUntil(10) { probe().contains("ojo=cerrado") }, "La grabación no cerró el ojo: \(probe())")
+        XCTAssertTrue(probe().contains("ojoGuardado=abierto"), "La grabación tocó el ojo guardado: \(probe())")
+        XCTAssertTrue(probe().contains("avisoBanner=no"), "Grabando, un aviso con la app delante saldría como banner: \(probe())")
+        XCTAssertEqual(launchProbe("ojoAviso"), "cerrado", "Grabando, un aviso se compondría con cifras")
+        XCTAssertEqual(launchProbe("ojoActividad"), "cerrado", "Grabando, la Live Activity seguiría con cifras")
+
+        let banner = any("in-app-banner")
+        XCTAssertTrue(banner.waitForExistence(timeout: 25), "No llegó el pago de demo")
+        XCTAssertTrue(probe().contains("ojo=cerrado"), "El pago llegó cuando ya no se grababa: la prueba no dice nada")
+        let money = #".*(\d,\d{2}|\d\.\d{3}|\d\s*€|€\s*\d|\d\s*euros).*"#
+        XCTAssertGreaterThan(banner.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "importe oculto")).count, 0,
+                             "El aviso dentro de la app no dice «importe oculto»")
+        XCTAssertEqual(banner.descendants(matching: .any)
+            .matching(NSPredicate(format: "label MATCHES %@ OR value MATCHES %@", money, money)).count, 0,
+                       "Grabando, el aviso dentro de la app tiene cifras")
+
+        XCTAssertTrue(waitUntil(45) { probe().contains("ojo=abierto") }, "Al acabar la grabación el ojo no volvió: \(probe())")
+        XCTAssertTrue(waitUntil(5) { probe().contains("avisoBanner=si") }, "Sin grabar debe volver el banner: \(probe())")
+        XCTAssertTrue(waitUntil(5) { self.launchProbe("ojoAviso") == "abierto" }, "Sin grabar, los avisos vuelven a cifras")
+        XCTAssertTrue(waitUntil(5) { self.launchProbe("ojoActividad") == "abierto" }, "Sin grabar, la Live Activity vuelve a cifras")
+        XCTAssertTrue(probe().contains("ojoGuardado=abierto"), "La grabación tocó el ojo guardado: \(probe())")
+    }
 }

@@ -268,7 +268,9 @@ final class NyxAskUITests: XCTestCase {
         mic.tap()
         XCTAssertTrue(waitUntil(10) { self.probeValue().contains("escuchando=1") },
                       "Tras el permiso, Nyx no escucha con la hoja delante: \(probeValue())")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Ventana deliberada: más larga que la gracia (1 s) tras la inactiva tardía, para que la comprobación de la
+        // ronda 3 (N-2) ya haya pasado y se vea que, con la activa de vuelta, la escucha sigue.
+        Thread.sleep(forTimeInterval: 2.5)
         if !element("nyx-sheet-title").exists { attachFailureEvidence("inactiva tardía") }
         XCTAssertTrue(element("nyx-sheet-title").exists, "La inactiva tardía tras el permiso cerró la hoja de Nyx")
         XCTAssertTrue(probeValue().contains("escuchando=1"), "La inactiva tardía paró la escucha: \(probeValue())")

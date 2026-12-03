@@ -42,12 +42,20 @@ enum NyxPermissionPrompt {
     private static var nextToken = 0
     private static var graceUntil: Date?
     static let grace: TimeInterval = 1.0
+    /// Ronda 3 (N-2): tras una inactiva explicada sin petición en marcha, cuánto se espera a que vuelva la activa antes
+    /// de parar la escucha. Igual que la gracia: el parpadeo del aviso (inactiva y activa 250 ms después) cabe de sobra.
+    static let inactiveListenCheckDelay: TimeInterval = grace
+    /// Ronda 3 (N-2): la última fase de escena que contó `RootView` (de verdad o, en la demo, la simulada).
+    private(set) static var lastPhase: ScenePhase = .active
     #if DEBUG
     /// Para las pruebas: cuántas veces la escena pasó a inactiva mientras Nyx pedía un permiso.
     static var inactiveWhileAsking = 0
     #endif
 
     /// Hay una petición en marcha o una respuesta reciente.
+    /// Hay un aviso de permiso delante ahora mismo (no solo la gracia tras la respuesta).
+    static var hasPendingRequest: Bool { !asking.isEmpty }
+
     static var isAsking: Bool {
         !asking.isEmpty || (graceUntil.map { Date() < $0 } ?? false)
     }
@@ -68,6 +76,7 @@ enum NyxPermissionPrompt {
     /// `RootView` cuenta cada fase de escena: una `.active` durante la gracia la alarga (activa estable), y el segundo
     /// plano la corta en seco junto con toda petición en marcha.
     static func sceneChanged(_ phase: ScenePhase) {
+        lastPhase = phase
         switch phase {
         case .background:
             asking.removeAll()

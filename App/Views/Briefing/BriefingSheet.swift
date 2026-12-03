@@ -33,6 +33,8 @@ struct BriefingSheet: View {
     @State private var userSkippedEntrance = false
     @State private var dailyUpdateExpanded: Bool
     @State private var undoStates: [String: NyxUndoState] = [:]
+    /// Ronda 3 (N-2): la comprobación que para la escucha si una inactiva explicada no va seguida de activa.
+    @State private var inactiveListenCheck: Task<Void, Never>?
     @State private var undoTasks: [String: Task<Void, Never>] = [:]
     @State private var listener = NyxListener()
     @State private var questionDraft = ""
@@ -1060,10 +1062,23 @@ struct BriefingSheet: View {
     /// Ronda 1 (C-1): la inactiva del aviso de permiso que pidió Nyx no para la escucha que lo pidió.
     private func sceneChanged(_ phase: ScenePhase) {
         if phase != .active && !NyxPermissionPrompt.explains(phase) {
+            inactiveListenCheck?.cancel()
             questionFocused = false
             listener.stop()
             speaker.stop()
             briefingModel.resetConversation()
+        } else if phase == .inactive && !NyxPermissionPrompt.hasPendingRequest {
+            // Ronda 3 (N-2): una inactiva dentro de la gracia del permiso (sin petición en marcha) no para la escucha
+            // en el acto, por si es el parpadeo del aviso; si pasado `inactiveListenCheckDelay` la escena no ha vuelto a
+            // activa (el dueño abrió el Centro de control y se quedó), la escucha se para. La hoja sigue.
+            inactiveListenCheck?.cancel()
+            inactiveListenCheck = Task { @MainActor [listener] in
+                try? await Task.sleep(for: .seconds(NyxPermissionPrompt.inactiveListenCheckDelay))
+                guard !Task.isCancelled, NyxPermissionPrompt.lastPhase != .active else { return }
+                listener.stop()
+            }
+        } else if phase == .active {
+            inactiveListenCheck?.cancel()
         }
     }
 

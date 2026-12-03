@@ -172,18 +172,25 @@ struct NyxDock: View {
         .padding(.trailing, 16)
         .padding(.vertical, Self.verticalPadding)
         .background(alignment: .top) {
-            if drawsBackground {
-                VStack(spacing: 0) {
-                    // Borde fundido: las filas se desvanecen al entrar en la franja.
-                    LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Self.verticalPadding)
-                    Theme.canvas
+            Group {
+                if drawsBackground {
+                    VStack(spacing: 0) {
+                        // Borde fundido: las filas se desvanecen al entrar en la franja.
+                        LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Self.verticalPadding)
+                        Theme.canvas
+                    }
+                } else {
+                    // Ronda 3 (N-1): en Inicio el negro lo pinta `TabBarFade` (que no se toca); la franja pone aquí una
+                    // capa transparente, sin nada que ver ni animar (un solo fundido), solo para recibir los toques.
+                    Color.clear
                 }
-                // Opaca también a los toques: un toque en la franja nunca cae en una fila escondida debajo.
-                .contentShape(Rectangle())
-                .ignoresSafeArea(edges: .bottom)
-                .modifier(DockBandAccessibility())
             }
+            // Opaca también a los toques, en todas las pestañas: un toque o un deslizamiento en la franja (y en el hueco
+            // junto a la barra encogida) nunca cae en una fila escondida debajo.
+            .contentShape(Rectangle())
+            .ignoresSafeArea(edges: .bottom)
+            .modifier(DockBandAccessibility())
         }
         #if DEBUG
         // Solo pruebas (ronda 2, I-3 y m-2): un punto de 1 pt en la esquina de la franja que dice dónde está (se vea o no

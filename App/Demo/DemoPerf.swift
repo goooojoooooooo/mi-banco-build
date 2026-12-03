@@ -5,6 +5,7 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import os
+import Darwin
 import MiBancoCore
 
 // Tirones: banderas y sondas para medir, sin el iPhone, los fotogramas perdidos al abrir Inicio. Solo DEBUG.
@@ -180,6 +181,10 @@ extension DemoMode {
     @ObservationIgnored private var journeyLast: CFTimeInterval?
     @ObservationIgnored private var journeyGaps: [Double] = []
     @ObservationIgnored private var journeyGapEnds: [Double] = []
+    /// Tiempo de CPU del hilo principal entre cada par de fotogramas (ms): un hueco con el hilo principal ocupado tiene
+    /// casi todo su tiempo aquí; uno con el hilo principal libre (esperando al servidor de render) casi nada.
+    @ObservationIgnored private var journeyGapCpu: [Double] = []
+    @ObservationIgnored private var journeyLastCpu: Double?
     @ObservationIgnored private var journeyBuilds: [(mainMs: Double, totalMs: Double)] = []
     @ObservationIgnored private var journeyResults: [String] = []
     /// Punto 4: lo que el arreglo en el acto de un cambio del dueño no acertó (nil = ningún cambio en el recorrido).
@@ -219,6 +224,8 @@ extension DemoMode {
         journeyLast = nil
         journeyGaps = []
         journeyGapEnds = []
+        journeyGapCpu = []
+        journeyLastCpu = nil
         journeyBuilds = []
         journeyPatch = nil
         journeyWarmPending = IdleWarmup.shared.pendingCount
@@ -243,11 +250,14 @@ extension DemoMode {
         guard let start = journeyStart else { return }
         let t = link.timestamp
         HangSampler.shared.beat(t)
+        let cpu = Self.mainThreadCpuMs()
         if let last = journeyLast, t - start <= Self.journeyWindow {
             journeyGaps.append((t - last) * 1_000)
             journeyGapEnds.append((t - start) * 1_000)
+            journeyGapCpu.append(journeyLastCpu.map { cpu - $0 } ?? 0)
         }
         journeyLast = t
+        journeyLastCpu = cpu
     }
 
     private func endJourney() {
@@ -263,10 +273,13 @@ extension DemoMode {
         let worstEight = gaps.indices.filter { gaps[$0] > limit }.sorted { gaps[$0] > gaps[$1] }.prefix(8).sorted()
         let gapList = worstEight.map { "\(Int(gaps[$0].rounded()))@\(Int(journeyGapEnds[$0].rounded()))" }
             .joined(separator: "/")
+        // Del peor hueco: cuánto de él fue CPU del hilo principal (el resto, esperando: render, otros procesos).
+        let worstCpu = gaps.indices.max { gaps[$0] < gaps[$1] }.map { journeyGapCpu[$0] } ?? 0
         func r(_ v: Double) -> String { String(Int(v.rounded())) }
         let number = journeyResults.count + 1
         journeyResults.append("\(number):" + [
             "peorHuecoMs=\(r(worst))", "tirones=\(hitches)", "fotogramas=\(gaps.count)",
+            "cpuPeorHuecoMs=\(r(worstCpu))",
             "reconstrucciones=\(journeyBuilds.count)", "principalMaxMs=\(r(journeyBuilds.map(\.mainMs).max() ?? 0))",
             "totalMaxMs=\(r(journeyBuilds.map(\.totalMs).max() ?? 0))", "huecos=\(gapList.isEmpty ? "-" : gapList)",
             "parche=\(journeyPatch.map { $0.isEmpty ? "igual" : $0.joined(separator: "+") } ?? "-")",
@@ -280,6 +293,20 @@ extension DemoMode {
             hangResults.append("\(number): " + HangSampler.shared.end())
             hangs = (["n=\(hangResults.count)"] + hangResults).joined(separator: " || ")
         }
+    }
+
+    /// Tiempo de CPU (usuario y sistema) que lleva gastado el hilo que llama, en ms. Se llama en el hilo principal.
+    private static func mainThreadCpuMs() -> Double {
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+        let port = mach_thread_self()
+        defer { mach_port_deallocate(mach_task_self_, port) }
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        func ms(_ t: time_value_t) -> Double { Double(t.seconds) * 1_000 + Double(t.microseconds) / 1_000 }
+        return ms(info.user_time) + ms(info.system_time)
     }
 
     /// Ronda 2: un trozo de la construcción adelantada empieza (dentro de un recorrido, se cuenta).

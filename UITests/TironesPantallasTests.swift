@@ -488,14 +488,23 @@ final class TironesPantallasTests: XCTestCase {
     /// Referencia (sin tope), regla 10: abrir Gasto ya calentado solo con su mitad de arriba, solo con la de abajo y sin
     /// ninguna (`-MiBancoDemoSpendingPart`): cuánto del primer hueco es de cada parte y cuánto es el cambio de pestaña.
     func testGastoPorPartesComoReferencia() throws {
-        for part in ["arriba", "abajo", "nada"] {
-            launch(["-MiBancoDemoSpendingPart", part])
+        for part in ["arriba", "abajo", "nada", "entera"] {
+            launch(part == "entera" ? [] : ["-MiBancoDemoSpendingPart", part])
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
             XCTAssertTrue(waitUntil(60) { self.warm()["hecho"] == "1" }, "La construcción adelantada no terminó: \(warm())")
             let tab = app.tabBars.buttons["Gasto"]
             XCTAssertTrue(tab.waitForExistence(timeout: 10))
             let open = measure("gasto solo \(part)") { tab.tap() }
             print("TIRONES2 referencia gasto solo \(part)=\(open["peorHuecoMs"] ?? "-")")
+            if part == "entera" {
+                // La segunda vez (la pestaña ya hecha) y la primera de otra pestaña: lo que es de abrir una pestaña nueva.
+                app.tabBars.buttons["Inicio"].tap()
+                XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 10), "Inicio no vuelve")
+                XCTAssertTrue(waitUntil(10) { self.journeyCount() >= 2 }, "La ventana de la vuelta a Inicio no se cerró")
+                measure("gasto, segunda vez") { tab.tap() }
+                XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "Gasto no vuelve")
+                measure("avisos, primera vez") { app.tabBars.buttons["Avisos"].tap() }
+            }
             app.terminate()
         }
     }

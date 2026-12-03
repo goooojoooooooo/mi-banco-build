@@ -362,51 +362,6 @@ final class TironesPantallasTests: XCTestCase {
         }
     }
 
-    /// Lo montado va ENCIMA de todo (para que se dibuje de verdad, regla 8) con opacidad 0,0004: Inicio con todas las
-    /// piezas montadas y quietas (`-MiBancoDemoWarmHold`) es, píxel a píxel, el de sin montar nada (otro arranque, sin
-    /// trozos). Se deja fuera la barra de estado (la hora).
-    func testConstruccionAdelantadaEncimaNoCambiaNingunPixel() throws {
-        var shots: [UIImage] = []
-        for extra in [["-MiBancoDemoWarmHold"], ["-MiBancoDemoWarmSplit", "-", "99"]] {
-            launch(extra)
-            XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
-            if extra.contains("-MiBancoDemoWarmHold") {
-                XCTAssertTrue(waitUntil(60) { self.warm()["sujeto"] == "1" }, "Las piezas no se montaron: \(warm())")
-            } else {
-                // En el mismo punto que la otra: un trozo podría correr ya (Inicio en reposo), pero no corre ninguno.
-                XCTAssertTrue(waitUntil(60) { self.warm()["listo"] == "1" }, "Inicio no llegó al reposo: \(warm())")
-            }
-            let shot = XCUIScreen.main.screenshot().image
-            let attachment = XCTAttachment(image: shot)
-            attachment.name = "Inicio · \(extra.contains("-MiBancoDemoWarmHold") ? "con lo montado encima" : "sin montar")"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-            shots.append(shot)
-            app.terminate()
-        }
-        guard shots.count == 2, let a = shots[0].cgImage, let b = shots[1].cgImage, a.width == b.width, a.height == b.height
-        else { return XCTFail("Las capturas no tienen el mismo tamaño") }
-        let skip = Int(60 * shots[0].scale) * a.width * 4
-        let pa = rgba(a), pb = rgba(b)
-        var changed = 0, worst = 0
-        for i in stride(from: skip, to: pa.count, by: 4) {
-            let d = max(abs(Int(pa[i]) - Int(pb[i])), abs(Int(pa[i + 1]) - Int(pb[i + 1])), abs(Int(pa[i + 2]) - Int(pb[i + 2])))
-            if d > 0 { changed += 1 }
-            worst = max(worst, d)
-        }
-        print("TIRONES2 lo montado encima: píxeles que cambian \(changed), peor \(worst)")
-        XCTAssertEqual(changed, 0, "Con lo montado encima cambian \(changed) píxeles (peor \(worst))")
-    }
-
-    private func rgba(_ image: CGImage) -> [UInt8] {
-        var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8,
-                                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return data
-    }
-
     /// No se movió (a): deslizar Inicio con todos los trozos pendientes; corren después, en reposo, sin tirones.
     func testDeslizarInicioMientrasSeCalientaSinTirones() throws {
         launch(["-MiBancoDemoWarmSplit", "-", "1"])
@@ -571,7 +526,6 @@ final class TironesPantallasTests: XCTestCase {
     /// - Calentado: lo montado en reposo ya pintó el fundido; al subir la hoja no se compila ningún estado de render.
     func testSubirLaHojaCalentadaSinCompilar() throws {
         var found: [String: Bool] = [:]
-        // Dónde dibujar lo montado se eligió aquí (run 47180558396: tapado y debajo compilaban; encima, no).
         for (name, extra) in [("sin calentar", ["-MiBancoDemoWarmSplit", "-", "99"]), ("calentado", [])] {
             launch(["-MiBancoDemoHangSampler", "-MiBancoDemoFreshShaders", "-MiBancoDemoCardMoment", "fan"] + extra)
             XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")

@@ -16,7 +16,7 @@ import UIKit.UIGestureRecognizerSubclass
 //   pestaña) y con NADA moviéndose en la pantalla desde hace 0,5 s: ni la inclinación de la tarjeta, ni una cifra que
 //   rueda, ni otra animación (`ScreenMotion`). Si el iPhone nunca está quieto, los trozos no corren: se paga al tocar.
 //   Un toque aplaza los trozos que faltan; siguen cuando vuelve la calma (`IdleWarmPolicy`, Core).
-// - Lo montado es INERTE e invisible: va encima con opacidad 0,0004 (no cambia ningún píxel), no recibe toques, no existe
+// - Lo montado es INERTE e invisible: va DEBAJO de las pestañas y tapado por un fondo opaco, no recibe toques, no existe
 //   para la accesibilidad (ni para VoiceOver ni para las pruebas: ningún identificador duplicado) y no tiene efectos:
 //   sin vuelo de tarjeta, sin marcos que apuntar, sin hoja que abrir, sin barras que avisen, sin logos que pedir
 //   (`\.warmMount`). El ojo y los textos son los de siempre: con el ojo cerrado, máscaras.
@@ -194,14 +194,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
             return false
         }
         #if DEBUG
-        if splitHolds {
-            // La prueba sabe así que un trozo podría correr ya (Inicio en reposo) y solo lo para `-MiBancoDemoWarmSplit`.
-            if !splitReady {
-                splitReady = true
-                publishDebug()
-            }
-            return false
-        }
+        if splitHolds { return false }
         #endif
         if scrollCheckSkip > 0 {
             scrollCheckSkip -= 1
@@ -235,7 +228,6 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// despues=…».
     private(set) var debugSummary = "hecho=0"
     @ObservationIgnored private var held = false
-    @ObservationIgnored private var splitReady = false
     /// Trozos que empezaron en un fotograma en el que algo de la pantalla se acababa de mover (regla 7: siempre 0).
     @ObservationIgnored private var slicesWhileMoving = 0
     @ObservationIgnored private var sliceAt: CFTimeInterval?
@@ -306,8 +298,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         let list = slices.map { "\($0.piece.rawValue):\(r($0.mountMs))/\($0.unmountMs.map(r) ?? "-")" }
         let worst = slices.map { max($0.mountMs, $0.unmountMs ?? 0) }.max() ?? 0
         debugSummary = [
-            "hecho=\(sequence.isFinished ? 1 : 0)", "sujeto=\(held ? 1 : 0)", "listo=\(splitReady ? 1 : 0)",
-            "pendientes=\(pendingCount)",
+            "hecho=\(sequence.isFinished ? 1 : 0)", "sujeto=\(held ? 1 : 0)", "pendientes=\(pendingCount)",
             "cortes=\(list.isEmpty ? "-" : list.joined(separator: ","))", "peorCorteMs=\(r(worst))",
             "sumaMs=\(r(slices.map { $0.mountMs + ($0.unmountMs ?? 0) }.reduce(0, +)))", "moviendo=\(slicesWhileMoving)",
             "esperas=\(waits.values.reduce(0, +))",
@@ -425,7 +416,7 @@ private final class WarmFrameTarget: NSObject {
     @MainActor @objc func tick(_ link: CADisplayLink) { onFrame(link) }
 }
 
-/// Va encima de todo sin cambiar ningún píxel (`WarmLayer`): monta lo que diga `IdleWarmup`, sin toques ni accesibilidad,
+/// Va DEBAJO de las pestañas: monta lo que diga `IdleWarmup`, tapado por un fondo opaco, sin toques ni accesibilidad,
 /// y le cuenta en cada cambio lo que sabe de la carcasa, la hoja, el vuelo y las entradas.
 struct IdleWarmupHost: View {
     let model: LedgerModel
@@ -463,7 +454,8 @@ struct IdleWarmupHost: View {
                         .environment(\.fillBarsOnScreen, false)
                         .warmInert(true)
                     ))
-                    .opacity(WarmLayer.opacity)
+                    // Tapado: aunque algo de encima dejara ver lo de debajo, aquí solo hay el fondo de la app.
+                    Theme.canvas.ignoresSafeArea()
                 }
                 .allowsHitTesting(false)
                 .warmInert(true)
@@ -520,16 +512,6 @@ extension View {
             self
         }
     }
-}
-
-/// Dónde se dibuja lo montado por adelantado (Tirones 2, regla 8: tiene que DIBUJARSE, no solo construirse, para que su
-/// primer dibujo prepare los estados de render). ENCIMA de todo, con una opacidad que no cambia ningún valor de píxel
-/// (0,0004: menos de medio nivel incluso en 10 bits). Debajo de las pestañas o tapado por el fondo de la app no se llega
-/// a dibujar: con la caché de sombreadores vacía, el primer arrastre de la hoja del banco compilaba igual (run
-/// 47180558396: tapado SÍ, debajo SÍ, encima no).
-enum WarmLayer {
-    static let zIndex: Double = 1
-    static let opacity = 0.0004
 }
 
 /// Lo montado por adelantado va en su propio `UIHostingController`, dentro de una vista que no ofrece NINGÚN hijo a la

@@ -149,6 +149,13 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         // Si la cabecera cambia de alto con la hoja parada (pasos → «conectado»), la hoja puede quedar entre medias sin
         // que el desplazamiento cambie de fase: se asienta también entonces (nota diferida 3).
         .onChange(of: scroll.dock) { _, dock in
+            #if DEBUG
+            // `-MiBancoDemoSheetAt <fracción>` (solo para comparar el aspecto): la hoja parada en ese punto del recorrido.
+            if let at = DemoMode.sheetAt {
+                position.scrollTo(y: at * dock)
+                return
+            }
+            #endif
             if scrollIdle { settle() }
         }
         .background { BankHeaderBackdrop() }
@@ -192,6 +199,9 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
     /// La hoja quedó parada entre abajo y acoplada: va a la más cercana con el muelle de la hoja del kit. Con Reducir
     /// movimiento no viaja: salta a su sitio y la cabecera, la barra y el título pequeño se funden (ver sus `fade`).
     private func settle() {
+        #if DEBUG
+        if DemoMode.sheetAt != nil { return }
+        #endif
         guard let target = BankHeaderMath.settleTarget(offset: scroll.offset, dock: scroll.dock) else { return }
         let move = {
             if target > 0 {
@@ -348,14 +358,9 @@ struct BankSheetShadow: View {
 private struct BankHeaderTopCover: View {
     let scroll: BankHeaderScroll
 
-    @Environment(\.warmMount) private var warmMount
-
     var body: some View {
         let inset = scroll.topInset
-        // Montado por adelantado (en reposo, fuera de la vista), el fundido se pinta entero: su primer dibujo prepara un
-        // estado de render (unos 250 ms en el simulador de CI, run 47158296332) que, si no, se pagaba en el primer
-        // fotograma en que se sube la hoja.
-        let fade = warmMount ? 1 : min(24, 2 * max(0, scroll.offset)) / 24
+        let fade = min(24, 2 * max(0, scroll.offset)) / 24
         VStack(spacing: 0) {
             BankHeaderBackdrop.gradient
                 .frame(height: inset)
@@ -371,24 +376,99 @@ private struct BankHeaderTopCover: View {
     }
 }
 
-/// El fundido de 24 pt bajo el borde de arriba de la zona visible: el fondo, de opaco a transparente. Un `Canvas`: se pinta
+/// El fundido de 24 pt bajo el borde de arriba de la zona visible: el fondo, de opaco a transparente. Una imagen pintada
 /// una vez (solo depende del ancho y de dónde está el borde).
 private struct BankHeaderFade: View {
     let inset: CGFloat
 
+    @Environment(\.displayScale) private var scale
+    @State private var width: CGFloat = 0
+
     var body: some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    @ViewBuilder private var content: some View {
+        #if DEBUG
+        if DemoMode.fadeCanvas {
+            canvas
+        } else {
+            bitmap
+        }
+        #else
+        bitmap
+        #endif
+    }
+
+    /// Una imagen pintada una vez en la CPU (por ancho): al subir la hoja solo se dibuja una imagen, sin preparar ningún
+    /// estado de render nuevo. Pintado en la GPU (un `Canvas` con una capa y un modo de mezcla), su primer dibujo, en el
+    /// primer fotograma del arrastre, costaba ~200 ms la primera vez (runs 47158296332, 47183686372: 250–267 ms).
+    @ViewBuilder private var bitmap: some View {
+        if let image = BankHeaderFadeImage.image(width: width, inset: inset, scale: scale) {
+            Image(uiImage: image)
+                .resizable()
+        } else {
+            Color.clear
+        }
+    }
+
+    #if DEBUG
+    /// Solo DEBUG (`-MiBancoDemoFadeCanvas`, para comparar el aspecto): el fundido de antes, pintado en la GPU.
+    private var canvas: some View {
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size)
             context.drawLayer { layer in
                 layer.fill(Path(rect), with: .linearGradient(Gradient(colors: [.black, .clear]), startPoint: .zero,
                                                              endPoint: CGPoint(x: 0, y: size.height)))
                 layer.blendMode = .sourceIn
-                // El mismo degradado radial que el fondo, con su centro arriba del todo de la pantalla.
                 layer.fill(Path(rect), with: .radialGradient(BankHeaderBackdrop.colors,
                                                              center: CGPoint(x: size.width / 2, y: -inset),
                                                              startRadius: 0, endRadius: BankHeaderBackdrop.endRadius))
             }
         }
+    }
+    #endif
+}
+
+/// El fundido como imagen: el degradado radial del fondo (centro arriba del todo de la pantalla, `inset` por encima de la
+/// imagen) con una rampa de opacidad de 1 arriba a 0 abajo. Se guarda por ancho, borde y escala.
+@MainActor private enum BankHeaderFadeImage {
+    private struct Key: Hashable {
+        let width: CGFloat
+        let inset: CGFloat
+        let scale: CGFloat
+    }
+
+    private static var cache: [Key: UIImage] = [:]
+    static let height: CGFloat = 24
+
+    static func image(width: CGFloat, inset: CGFloat, scale: CGFloat) -> UIImage? {
+        guard width > 0, scale > 0 else { return nil }
+        let key = Key(width: width, inset: inset, scale: scale)
+        if let image = cache[key] { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let stops = BankHeaderBackdrop.colors.stops
+        let colors = stops.map { UIColor($0.color).cgColor } as CFArray
+        let locations = stops.map { CGFloat($0.location) }
+        let ramp = [UIColor.black.cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray
+        guard let radial = CGGradient(colorsSpace: space, colors: colors, locations: locations),
+              let fade = CGGradient(colorsSpace: space, colors: ramp, locations: [0, 1]) else { return nil }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+            let cg = context.cgContext
+            let center = CGPoint(x: width / 2, y: -inset)
+            cg.drawRadialGradient(radial, startCenter: center, startRadius: 0, endCenter: center,
+                                  endRadius: BankHeaderBackdrop.endRadius,
+                                  options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            // Le quita opacidad hacia abajo: lo pintado se queda con la de la rampa.
+            cg.setBlendMode(.destinationIn)
+            cg.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+        }
+        cache[key] = image
+        return image
     }
 }
 
@@ -540,3 +620,16 @@ extension View {
     /// Dentro de la hoja de `BankHeaderSheet`: se apaga en el último 10 % del recorrido (el asa).
     func fadesNearDock() -> some View { modifier(FadesNearDock()) }
 }
+
+#if DEBUG
+extension DemoMode {
+    /// `-MiBancoDemoFadeCanvas`: el fundido de arriba del banco pintado en la GPU, como antes (para comparar el aspecto).
+    static var fadeCanvas: Bool { isActive && arguments.contains("-MiBancoDemoFadeCanvas") }
+    /// `-MiBancoDemoSheetAt <fracción>`: la hoja parada en esa fracción del recorrido (0 abajo, 1 acoplada).
+    static var sheetAt: CGFloat? {
+        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSheetAt"), i + 1 < arguments.count,
+              let v = Double(arguments[i + 1]) else { return nil }
+        return CGFloat(v)
+    }
+}
+#endif

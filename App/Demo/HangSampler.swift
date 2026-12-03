@@ -12,6 +12,10 @@ final class HangSampler: @unchecked Sendable {
     static let shared = HangSampler()
 
     @MainActor static var isEnabled: Bool { DemoMode.measuresJourneys && DemoMode.arguments.contains("-MiBancoDemoHangSampler") }
+    /// También en la ventana del desbloqueo de la sonda de Inicio (`-MiBancoDemoPerfProbe`): qué ocupa sus huecos.
+    @MainActor static var samplesReveal: Bool {
+        DemoMode.exposesPerfProbe && DemoMode.arguments.contains("-MiBancoDemoHangSampler")
+    }
 
     private let lock = NSLock()
     private var thread: Thread?
@@ -29,7 +33,7 @@ final class HangSampler: @unchecked Sendable {
 
     /// En el hilo principal, al empezar un recorrido.
     @MainActor func begin() {
-        guard Self.isEnabled else { return }
+        guard Self.isEnabled || Self.samplesReveal else { return }
         lock.lock()
         if thread == nil {
             mainPort = pthread_mach_thread_np(pthread_self())

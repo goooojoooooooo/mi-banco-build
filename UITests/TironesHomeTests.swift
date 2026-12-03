@@ -54,6 +54,17 @@ final class TironesHomeTests: XCTestCase {
         XCTAssertEqual(p["listo"], "1")
     }
 
+    /// Referencia (sin topes), ronda 2: la misma entrada con el muestreador de pilas del hilo principal
+    /// (`-MiBancoDemoHangSampler`): qué llamadas ocupan los huecos más largos tras desbloquear.
+    func testInicioTrasElBloqueoConPilasComoReferencia() throws {
+        let p = openHomeAfterUnlock(extra: ["-MiBancoDemoHangSampler"])
+        print("TIRONES-UI-PILAS " + p.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        let hangs = app.descendants(matching: .any).matching(identifier: "perf-hangs").firstMatch
+        XCTAssertTrue(hangs.waitForExistence(timeout: 10), "Falta el elemento de las pilas")
+        print("TIRONES-UI-PILAS-HUECOS " + ((hangs.value as? String) ?? "-"))
+        XCTAssertEqual(p["listo"], "1")
+    }
+
     /// Ronda 1, C1: una consulta a un banco termina (su relectura aparte lee el almacén aún SIN el pago) y 50 ms después
     /// llega un pago con la app abierta. Al final el pago tiene que estar en el libro, en la lista y con «Te quedan»: la
     /// relectura vieja nunca puede tapar la llegada.

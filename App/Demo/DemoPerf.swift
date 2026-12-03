@@ -108,6 +108,7 @@ extension DemoMode {
     func markReveal() {
         guard DemoMode.exposesPerfProbe, revealAt == nil else { return }
         revealAt = CACurrentMediaTime()
+        if HangSampler.samplesReveal { HangSampler.shared.begin() }
         let target = FrameTarget { [weak self] link in self?.frame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -123,6 +124,7 @@ extension DemoMode {
     private func frame(_ link: CADisplayLink) {
         guard let revealAt else { return }
         let t = link.timestamp
+        if HangSampler.samplesReveal { HangSampler.shared.beat(t) }
         if let lastFrame, t - revealAt <= Self.window {
             gaps.append((t - lastFrame) * 1_000)
             gapEnds.append((t - revealAt) * 1_000)
@@ -135,6 +137,7 @@ extension DemoMode {
         published = true
         link?.invalidate()
         link = nil
+        if HangSampler.samplesReveal { hangs = "desbloqueo: " + HangSampler.shared.end() }
         let worst = gaps.max() ?? 0
         let frame = gaps.sorted().dropLast(gaps.count / 2).last ?? 0
         let limit = 2.5 * max(frame, 8)
@@ -377,7 +380,7 @@ struct PerfJourneysElement: View {
 /// recorrido (`perf-hangs`, ver `HangSampler`).
 struct PerfHangsElement: View {
     var body: some View {
-        if HangSampler.isEnabled {
+        if HangSampler.isEnabled || HangSampler.samplesReveal {
             Color.clear
                 .frame(width: 1, height: 1)
                 .accessibilityElement()

@@ -390,6 +390,7 @@ struct IdleWarmupHost: View {
             }
             #if DEBUG
             PerfWarmElement()
+            PerfChartElement()
             #endif
         }
         .allowsHitTesting(false)

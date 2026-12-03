@@ -168,7 +168,9 @@ final class HangSampler: @unchecked Sendable {
                 for image in set { images[image, default: 0] += 1 }
             }
             let imageTop = images.sorted { $0.value > $1.value }.prefix(14).map { "\($0.value)×\($0.key)" }
-            let app = inclusive.filter { $0.key.hasPrefix("MiBanco·") && !$0.key.contains("$main") && !$0.key.contains("entry_point") }
+            // La imagen de la app es la del ejecutable principal (con su biblioteca de depuración, el mismo nombre).
+            let appImage = (Bundle.main.executableURL?.lastPathComponent ?? "?") + "·"
+            let app = inclusive.filter { $0.key.hasPrefix(appImage) && !$0.key.contains("$main") && !$0.key.contains("entry_point") }
             let appTop = app.sorted {
                 $0.value != $1.value ? $0.value > $1.value : (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0)
             }.prefix(16).map { "\($0.value)×\($0.key)" }

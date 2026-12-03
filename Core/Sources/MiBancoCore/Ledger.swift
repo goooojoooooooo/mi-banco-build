@@ -253,6 +253,17 @@ public struct UnreadNotice: Codable, Equatable, Identifiable, Sendable {
         self.text = text
         self.date = date
     }
+
+    private enum CodingKeys: String, CodingKey { case id, bank, text, date }
+
+    /// C-5: un texto guardado antes de tapar los códigos se tapa al leerlo (los mismos campos de siempre).
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        bank = try c.decodeIfPresent(BankID.self, forKey: .bank)
+        text = maskingVerificationCodes(try c.decode(String.self, forKey: .text))
+        date = try c.decode(Date.self, forKey: .date)
+    }
 }
 
 public struct LedgerState: Codable, Equatable, Sendable {
@@ -730,9 +741,10 @@ public struct Ledger: Sendable {
         state.movements[i].merchant = clean
     }
 
-    /// Un aviso sin leer idéntico dentro de la ventana de reentrega no se guarda dos veces.
+    /// Un aviso sin leer idéntico dentro de la ventana de reentrega no se guarda dos veces. C-5: un código de un solo uso
+    /// nunca se guarda (ni pasa a las copias): sus cifras se tapan antes.
     private mutating func storeUnread(bank: BankID?, text raw: String, now: Date) -> IngestOutcome {
-        let text = sanitizeNoticeField(raw, maxLength: Self.unreadTextLimit) ?? ""
+        let text = maskingVerificationCodes(sanitizeNoticeField(raw, maxLength: Self.unreadTextLimit) ?? "")
         let repeated = state.unread.contains {
             $0.bank == bank && $0.text == text && abs($0.date.timeIntervalSince(now)) <= Self.redeliveryWindow
         }

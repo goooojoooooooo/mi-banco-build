@@ -39,6 +39,44 @@ import Testing
         #expect(IdleWarmPolicy.canRun(touched))
     }
 
+    @Test func nadaSeMueveEnLaPantalla() {
+        var tilt = quiet
+        tilt.sinceTilt = 0.03
+        #expect(!IdleWarmPolicy.canRun(tilt), "nunca con la tarjeta inclinándose")
+        tilt.sinceTilt = IdleWarmPolicy.quietAfterTouch
+        #expect(IdleWarmPolicy.canRun(tilt), "la inclinación quieta deja")
+        var roll = quiet
+        roll.sinceRoll = 0.008
+        #expect(!IdleWarmPolicy.canRun(roll), "nunca con una cifra rodando")
+        roll.sinceRoll = IdleWarmPolicy.quietAfterTouch
+        #expect(IdleWarmPolicy.canRun(roll))
+        var animating = quiet
+        animating.sinceAnimation = 0.2
+        #expect(!IdleWarmPolicy.canRun(animating), "nunca con otra animación en curso")
+        animating.sinceAnimation = 1
+        #expect(IdleWarmPolicy.canRun(animating))
+        // Todo quieto salvo una cosa: basta una para esperar.
+        var mixed = quiet
+        mixed.sinceTilt = 5
+        mixed.sinceRoll = 5
+        mixed.sinceAnimation = 0.1
+        mixed.sinceLastTouch = 5
+        #expect(!IdleWarmPolicy.canRun(mixed))
+    }
+
+    @Test func conLaTarjetaMoviendoseSinParaNingunTrozoCorre() {
+        // El iPhone en la mano: la inclinación publica a 30 Hz sin parar. La secuencia espera siempre.
+        var sequence = IdleWarmSequence(["a", "b"])
+        var inputs = quiet
+        for frame in 0..<600 {
+            inputs.sinceTilt = Double(frame % 4) / 120
+            #expect(sequence.frame(canRun: IdleWarmPolicy.canRun(inputs)) == .wait)
+        }
+        #expect(sequence.pending == ["a", "b"])
+        inputs.sinceTilt = IdleWarmPolicy.quietAfterTouch
+        #expect(sequence.frame(canRun: IdleWarmPolicy.canRun(inputs)) == .mount("a"))
+    }
+
     @Test func cadaTrozoEnSuFotogramaYSeQuitaEnElSiguiente() {
         var sequence = IdleWarmSequence(["a", "b"])
         #expect(sequence.frame(canRun: true) == .mount("a"))

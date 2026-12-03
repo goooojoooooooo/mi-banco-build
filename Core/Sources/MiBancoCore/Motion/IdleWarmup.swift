@@ -27,10 +27,19 @@ public struct IdleWarmInputs: Equatable, Sendable {
     /// Segundos que le quedan a la última transición propia (entrada de pestaña, aterrizaje de la tarjeta, hoja que se
     /// abre o se cierra); 0 si no hay ninguna.
     public var transitionLeft: Double
+    /// Segundos desde la última lectura publicada de la inclinación (la tarjeta de delante se mueve con el iPhone en
+    /// la mano, sin tocar); `nil` si no se ha publicado ninguna.
+    public var sinceTilt: Double?
+    /// Segundos desde el último fotograma de una cifra que rueda (`RollingAmount`); `nil` si ninguna ha rodado.
+    public var sinceRoll: Double?
+    /// Segundos desde el último fotograma de cualquier otra animación continua o por fotogramas clave en pantalla
+    /// (brillo del esqueleto, anillos, latidos, la llegada de un movimiento); `nil` si ninguna.
+    public var sinceAnimation: Double?
 
     public init(shellSettled: Bool = false, homeEntranceOver: Bool = false, fingersDown: Int = 0,
                 sinceLastTouch: Double? = nil, scrolling: Bool = false, cardFlying: Bool = false,
-                sheetOpen: Bool = false, transitionLeft: Double = 0) {
+                sheetOpen: Bool = false, transitionLeft: Double = 0, sinceTilt: Double? = nil,
+                sinceRoll: Double? = nil, sinceAnimation: Double? = nil) {
         self.shellSettled = shellSettled
         self.homeEntranceOver = homeEntranceOver
         self.fingersDown = fingersDown
@@ -39,6 +48,9 @@ public struct IdleWarmInputs: Equatable, Sendable {
         self.cardFlying = cardFlying
         self.sheetOpen = sheetOpen
         self.transitionLeft = transitionLeft
+        self.sinceTilt = sinceTilt
+        self.sinceRoll = sinceRoll
+        self.sinceAnimation = sinceAnimation
     }
 }
 
@@ -49,7 +61,9 @@ public enum IdleWarmPolicy {
 
     /// ¿Puede correr un trozo ahora? Solo con la carcasa quieta y la entrada de Inicio terminada, sin dedos en la
     /// pantalla ni lista en movimiento, sin vuelo, hoja ni transición propia en curso, y pasado `quietAfterTouch` desde
-    /// el último toque.
+    /// el último toque. Y con NADA moviéndose en la pantalla (ronda 2, regla 7): ni la inclinación, ni una cifra que
+    /// rueda, ni otra animación, durante `quietAfterTouch`. Un trozo de hasta 100 ms con algo moviéndose lo congelaría
+    /// ~12 fotogramas a 120 Hz. Si el iPhone nunca está quieto, los trozos no corren y el coste se paga al tocar.
     public static func canRun(_ i: IdleWarmInputs) -> Bool {
         guard i.shellSettled, i.homeEntranceOver, i.fingersDown == 0, !i.scrolling, !i.cardFlying, !i.sheetOpen,
               i.transitionLeft <= 0 else { return false }

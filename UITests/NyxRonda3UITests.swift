@@ -124,13 +124,21 @@ final class NyxRonda3UITests: XCTestCase {
                             context: "franja de Inicio")
 
         // Barra encogida: se baja hasta que la pestaña de Inicio diga «Collapsed» y se mira el hueco junto a ella.
+        // 47150522358: con barridos enteros la lista llegaba al final y detrás del hueco ya no quedaba fila; se baja a
+        // tramos cortos y se para en cuanto la barra está encogida Y hay una fila detrás del hueco.
         let homeTab = app.tabBars.buttons["Inicio"]
-        for _ in 0..<6 where !(((homeTab.value as? String) ?? "").contains("Collapsed")) { app.swipeUp() }
-        XCTAssertTrue(waitUntil(3) { ((homeTab.value as? String) ?? "").contains("Collapsed") },
+        let window = app.windows.firstMatch.frame
+        func collapsed() -> Bool { ((homeTab.value as? String) ?? "").contains("Collapsed") }
+        func gapPoint() -> CGPoint { CGPoint(x: window.midX, y: homeTab.frame.midY) }
+        for _ in 0..<16 where !(collapsed() && rowUnder(gapPoint()) != nil) {
+            at(CGPoint(x: window.midX, y: window.midY + 60))
+                .press(forDuration: 0.05, thenDragTo: at(CGPoint(x: window.midX, y: window.midY - 60)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(waitUntil(3) { collapsed() },
                       "La barra no llegó a encogerse: la prueba no miraría el hueco")
         let bar = homeTab.frame
-        let window = app.windows.firstMatch.frame
-        let gap = CGPoint(x: window.midX, y: bar.midY)
+        let gap = gapPoint()
         assertStripSwallows(gap,
                             swipeFrom: CGPoint(x: window.midX + 80, y: bar.midY),
                             swipeTo: CGPoint(x: bar.maxX + 20, y: bar.midY),

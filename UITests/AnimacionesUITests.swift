@@ -82,7 +82,10 @@ final class AnimacionesUITests: XCTestCase {
         XCTAssertEqual(count("bancoApagadas"), 0, "El fondo se apagó en el acto: \(probe())")
         XCTAssertTrue(waitUntil(6) { self.count("bancoApagadas") == 1 }, "El fondo de «nuevo» no se apagó: \(probe())")
 
-        // Volver y abrir otra vez: la fila ya está en la lista y no vuelve a caer.
+        // Volver y abrir otra vez: la fila ya está en la lista y no vuelve a caer. Antes, que se vaya el aviso de la
+        // llegada (sale fuera de Inicio y tapa la barra de navegación).
+        let banner = element("in-app-banner")
+        XCTAssertTrue(waitUntil(15) { !banner.exists }, "El aviso de la llegada no se fue")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         tapBankRow("ima")
         XCTAssertFalse(waitUntil(2) { self.count("bancoNuevas") != 1 }, "Al volver a abrir, una fila cayó otra vez: \(probe())")

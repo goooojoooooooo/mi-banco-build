@@ -95,6 +95,11 @@ private func texts(_ answer: AssistantAnswer, hidden: Bool) -> [String] {
         let closed = spokenAssistantAnswer(answer, privateMode: true)
         #expect(!closed.contains("Lucía") && !closed.contains("Gómez"), "\(closed)")
         #expect(!closed.contains { $0.isNumber }, "\(closed)")
+        // Lo que se lee con el ojo cerrado son las frases CERRADAS de cada línea (no solo la frase de privacidad): sin
+        // variantes cerradas, las líneas llevan importes y la voz se quedaría en «no leo importes».
+        #expect(closed.contains("Pago grande con Revolut."), "\(closed)")
+        #expect(closed.contains("Un pago en Mercadona más alto de lo habitual."), "\(closed)")
+        #expect(!closed.contains("no leo importes"), "\(closed)")
         #expect(spokenAssistantAnswer(answer, privateMode: false).contains("Lucía Gómez"))
     }
 

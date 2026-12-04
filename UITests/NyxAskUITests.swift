@@ -114,6 +114,61 @@ final class NyxAskUITests: XCTestCase {
         XCTAssertFalse(text.contains("%"), "«¿Qué has visto?» en privado contiene %: \(text)")
     }
 
+    /// Elementos de la hoja de Nyx (su lista y la tarjeta de la respuesta) que dicen `word` en la etiqueta o en el valor:
+    /// lo que ve la pantalla y lo que lee VoiceOver.
+    @MainActor
+    private func sheetElementsSaying(_ word: String) -> Int {
+        let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", word, word)
+        return app.scrollViews["briefing-scroll"].descendants(matching: .any).matching(predicate).count
+            + element("assistant-answer-card").descendants(matching: .any).matching(predicate).count
+    }
+
+    @MainActor
+    private func captureSwitchValue() -> String { (element("demo-capture-switch").value as? String) ?? "" }
+
+    /// Asistente y ojo (A): con el ojo abierto, «¿Qué ingresos han entrado este mes?» nombra a la persona del Bizum de la
+    /// demo con su importe.
+    @MainActor
+    func testConElOjoAbiertoLosIngresosNombranALaPersona() throws {
+        launch(["-MiBancoDemoToday", "2026-11-20"])
+        openNyxFromButton()
+
+        ask("¿Qué ingresos han entrado este mes?")
+        XCTAssertTrue(waitUntil(10) {
+            let text = self.answerCardText()
+            return text.contains("Laura") && text.contains("20")
+        }, "Con el ojo abierto, los ingresos no nombran a la persona con su importe: \(answerCardText())")
+    }
+
+    /// Asistente y ojo (A, D4): con el ojo del dueño cerrado, la misma respuesta no nombra a la persona en ningún elemento
+    /// de la hoja (etiqueta ni valor); empieza y acaba una grabación con la respuesta delante y el ojo SIGUE cerrado (el
+    /// del dueño manda): el nombre no vuelve.
+    @MainActor
+    func testConElOjoCerradoLosIngresosNoNombranALaPersonaNiAlAcabarUnaGrabacion() throws {
+        launch(["-MiBancoDemoToday", "2026-11-20", "-MiBancoDemoPrivate", "-MiBancoDemoCaptureSwitch"])
+        openNyxFromButton()
+        let control = element("demo-capture-switch")
+        XCTAssertTrue(control.waitForExistence(timeout: 6), "Falta el interruptor de grabación simulada")
+        XCTAssertTrue(waitUntil { self.captureSwitchValue() == "grabando=no;ojo=cerrado" },
+                      "La hoja no empieza con el ojo del dueño cerrado: \(captureSwitchValue())")
+
+        ask("¿Qué ingresos han entrado este mes?")
+        XCTAssertTrue(waitUntil(10) { self.answerCardText().contains("Ingreso de una persona") },
+                      "Con el ojo cerrado, los ingresos no dicen «Ingreso de una persona»: \(answerCardText())")
+        XCTAssertFalse(answerCardText().contains("Laura"), "Con el ojo cerrado, la respuesta nombra a la persona: \(answerCardText())")
+        XCTAssertEqual(sheetElementsSaying("Laura"), 0, "Con el ojo cerrado, algún elemento de la hoja nombra a la persona")
+
+        control.tap()
+        XCTAssertTrue(waitUntil { self.captureSwitchValue() == "grabando=si;ojo=cerrado" },
+                      "La grabación no llegó a la hoja: \(captureSwitchValue())")
+        control.tap()
+        XCTAssertTrue(waitUntil { self.captureSwitchValue() == "grabando=no;ojo=cerrado" },
+                      "Al acabar la grabación el ojo no sigue cerrado: \(captureSwitchValue())")
+        XCTAssertTrue(answerCardText().contains("Ingreso de una persona"), "La respuesta cambió: \(answerCardText())")
+        XCTAssertFalse(answerCardText().contains("Laura"), "Al acabar la grabación vuelve el nombre: \(answerCardText())")
+        XCTAssertEqual(sheetElementsSaying("Laura"), 0, "Al acabar la grabación, algún elemento de la hoja nombra a la persona")
+    }
+
     /// N11: al cerrar y reabrir la hoja de Nyx, la conversación anterior se olvida («¿y el mes pasado?» no se une a Mercadona).
     func testLaConversacionSeOlvidaAlCerrar() throws {
         launch(["-MiBancoDemoToday", "2026-11-20"])

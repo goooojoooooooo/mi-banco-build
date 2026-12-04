@@ -102,6 +102,10 @@ struct BriefingSheet: View {
     }
 
     var body: some View {
+        #if DEBUG
+        // Animaciones: cuántas veces se calcula la hoja (el nivel de la voz no debe hacerla recalcular).
+        let _ = (AnimProbe.shared.sheetBodies += 1)
+        #endif
         ZStack {
             Theme.canvas.ignoresSafeArea()
 
@@ -279,6 +283,7 @@ struct BriefingSheet: View {
         .overlay(alignment: .topLeading) {
             DrawnLineProbe(entranceToken: entranceToken, spokenText: speaker.lastSpokenText)
         }
+        .overlay(alignment: .topTrailing) { AnimProbeView() }
         // Ronda 1 (C-1): cuántas veces la escena pasó a inactiva mientras Nyx pedía un permiso, y si escucha.
         .overlay(alignment: .bottomLeading) {
             if DemoMode.isActive {

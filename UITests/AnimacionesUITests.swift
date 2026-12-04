@@ -152,6 +152,76 @@ final class AnimacionesUITests: XCTestCase {
         XCTAssertTrue(app.textFields["savings-balance-field"].waitForExistence(timeout: 6), "La fila ya no abre su hoja")
     }
 
+    // MARK: 4 · Nyx escuchando: el nivel de la voz
+
+    /// Abre Nyx desde Ajustes (así la sonda de Ajustes sigue a la vista al cerrar la hoja) y llega al micrófono.
+    private func openNyxMic() -> XCUIElement {
+        let nyx = app.buttons["nyx-button"]
+        XCTAssertTrue(nyx.waitForExistence(timeout: 30), "Falta nyx-button")
+        nyx.tap()
+        let mic = app.buttons["nyx-mic"]
+        let scroller = app.scrollViews["briefing-scroll"].exists ? app.scrollViews["briefing-scroll"] : app.scrollViews.firstMatch
+        for _ in 0..<8 where !(mic.exists && mic.isHittable) { scroller.swipeUp() }
+        XCTAssertTrue(mic.waitForExistence(timeout: 8) && mic.isHittable, "Falta nyx-mic")
+        return mic
+    }
+
+    private func level(_ key: String) -> Double { Double(probe()[key] ?? "") ?? -1 }
+
+    /// Mientras Nyx escucha, el nivel sale de la voz (simulada por el mismo medidor): callado, 0; al hablar, sube. Se
+    /// publica a menudo y la hoja NO se recalcula con cada nivel. Al parar (otro toque o al cerrar la hoja) vuelve a 0 y
+    /// no se publica nada más.
+    func testNyxVoiceLevelFollowsTheVoiceOnlyWhileListening() {
+        launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoNyxVoiceLevel"])
+        let mic = openNyxMic()
+        XCTAssertEqual(level("nivelVoz"), 0, "Hay nivel de voz antes de escuchar")
+        mic.tap()
+        XCTAssertTrue(waitUntil(6) { (mic.value as? String) == "escuchando" }, "No empezó a escuchar")
+        XCTAssertLessThan(level("nivelVoz"), 0.05, "En el silencio inicial las barras no están bajas")
+        XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "Al hablar el nivel no sube: \(probe())")
+        let publishes = count("nivelesVoz")
+        let bodies = count("cuerposHoja")
+        Thread.sleep(forTimeInterval: 2)
+        let published = count("nivelesVoz") - publishes
+        XCTAssertGreaterThanOrEqual(published, 20, "El nivel casi no se publica: \(published) en 2 s")
+        XCTAssertLessThanOrEqual(published, 64, "El nivel se publica más de 30 veces por segundo: \(published) en 2 s")
+        XCTAssertLessThan(count("cuerposHoja") - bodies, 6, "La hoja se recalcula con cada nivel de voz")
+
+        // Parar con otro toque: a cero, y nada más.
+        mic.tap()
+        XCTAssertTrue(waitUntil(4) { (mic.value as? String) != "escuchando" }, "No dejó de escuchar")
+        XCTAssertTrue(waitUntil(2) { self.level("nivelVoz") == 0 }, "El nivel no volvió a 0 al parar: \(probe())")
+        let after = count("nivelesVoz")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(count("nivelesVoz"), after, "Se publica nivel sin escuchar")
+
+        // Escuchar otra vez y cerrar la hoja: también a cero.
+        mic.tap()
+        XCTAssertTrue(waitUntil(6) { (mic.value as? String) == "escuchando" }, "No volvió a escuchar")
+        XCTAssertTrue(waitUntil(6) { self.level("nivelVoz") >= 0.3 }, "Al hablar otra vez el nivel no sube: \(probe())")
+        let done = app.buttons["briefing-done"]
+        if done.exists && done.isHittable { done.tap() } else { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(waitUntil(6) { !mic.exists }, "La hoja no se cerró")
+        XCTAssertTrue(waitUntil(2) { self.level("nivelVoz") == 0 }, "Al cerrar la hoja el nivel no volvió a 0: \(probe())")
+        let closed = count("nivelesVoz")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(count("nivelesVoz"), closed, "Se publica nivel con la hoja cerrada")
+    }
+
+    /// Con el ojo cerrado (el del dueño o el de la grabación) escuchar no enseña ninguna cifra de importe en la hoja.
+    func testNyxListeningShowsNoAmountsWithTheEyeClosed() {
+        let money = NSPredicate(format: "label MATCHES %@ AND NOT (identifier CONTAINS %@)", ".*[0-9]+,[0-9]{2}.*", "probe")
+        for eye in [["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
+            launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoNyxVoiceLevel"] + eye)
+            let mic = openNyxMic()
+            mic.tap()
+            XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "No escucha la voz (\(eye)): \(probe())")
+            let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map(\.label)
+            XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
+            app.terminate()
+        }
+    }
+
     // MARK: 5 · Dos momentos raros
 
     /// Avisos sin novedades: el ✓ del sello se traza una vez al aparecer el vacío, y no otra vez al volver a la pestaña.

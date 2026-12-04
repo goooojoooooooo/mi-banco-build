@@ -10,6 +10,10 @@ extension DemoMode {
     /// `-MiBancoDemoAnimNoInsights`: Avisos sin novedades (el vacío con su sello).
     static var animHidesInsights: Bool { isActive && arguments.contains("-MiBancoDemoAnimNoInsights") }
 
+    /// `-MiBancoDemoNyxVoiceLevel`: el oyente de la demo hace como que el dueño habla (2 s callado y luego sílabas) y
+    /// esa voz pasa por el mismo medidor de nivel que la de verdad.
+    static var nyxDemoVoiceLevel: Bool { isActive && arguments.contains("-MiBancoDemoNyxVoiceLevel") }
+
     /// `-MiBancoDemoAnimNothingNew`: la vista previa de extracto de la demo (`-MiBancoDemoImport`) trae solo filas que se
     /// ignoran: «Nada nuevo que importar».
     static var animNothingNewStatement: Bool { isActive && arguments.contains("-MiBancoDemoAnimNothingNew") }
@@ -39,11 +43,32 @@ extension DemoMode {
     var nothingNewChecks = 0
     /// Veces que un botón con `PressableButtonStyle` o `RowPressStyle` se ha hundido (respuesta al toque).
     var presses = 0
+    /// Nyx escuchando: niveles de voz publicados, el último nivel (dos decimales), el más alto desde el último cero y
+    /// cuántas veces se ha puesto a cero.
+    var voicePublishes = 0
+    var voiceLevel = 0.0
+    var voicePeak = 0.0
+    var voiceResets = 0
+    /// Veces que se ha calculado el cuerpo de la hoja de Nyx (no se observa: se lee con lo demás).
+    @ObservationIgnored var sheetBodies = 0
+
+    func voicePublished(_ level: Double) {
+        voicePublishes += 1
+        voiceLevel = level
+        voicePeak = max(voicePeak, level)
+    }
+
+    func voiceReset() {
+        voiceResets += 1
+        voiceLevel = 0
+    }
 
     var summary: String {
         [
             "remuneradaRuedas=\(savingsRolls)", "remuneradaChecks=\(savingsChecks)", "sello=\(sealDraws)",
             "nadaNuevo=\(nothingNewChecks)", "pulsaciones=\(presses)",
+            "nivelesVoz=\(voicePublishes)", "nivelVoz=\(String(format: "%.2f", voiceLevel))",
+            "picoVoz=\(String(format: "%.2f", voicePeak))", "cerosVoz=\(voiceResets)", "cuerposHoja=\(sheetBodies)",
         ].joined(separator: ";")
     }
 }

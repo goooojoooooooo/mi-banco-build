@@ -269,6 +269,16 @@ private func resolveMonth(_ month: AssistantMonth, now: Date, calendar: Calendar
                          isCurrent: isCurrent, isFuture: isFuture, phrase: phrase, bareName: bareName)
 }
 
+/// Asistente y ojo: cómo se nombra, con el ojo cerrado, a quien recibe los pagos de una pregunta por nombre (la regla de la
+/// pantalla de bloqueo, `lockScreenCounterparty`): si alguno es una persona, «esa persona»; si alguno no tiene nombre
+/// seguro, «ese nombre»; si todos son tiendas (o no hay ninguno), nil: se conserva el nombre.
+func spendingClosedWho(_ payments: [Movement]) -> String? {
+    let counterparties = payments.map(lockScreenCounterparty(for:))
+    if counterparties.contains(.person) { return "esa persona" }
+    if counterparties.contains(.unnamed) { return "ese nombre" }
+    return nil
+}
+
 /// El mes de una frase con el ojo cerrado: sin cifras («en octubre de 2025» → «ese mes»).
 private func closedMonthPhrase(_ month: ResolvedMonth) -> String {
     month.phrase.contains(where: \.isNumber) ? "ese mes" : month.phrase
@@ -431,26 +441,32 @@ private func spendingAnswer(month: AssistantMonth, category: SpendingCategory?, 
             let line = resolved.isCurrent
                 ? "Este mes no tienes pagos en \(display)\(bankSuffix)."
                 : "No tienes pagos en \(display)\(bankSuffix) \(resolved.phrase)."
-            let isPerson = state.movements.contains { m in
-                m.kind == .payment && movementMatchesMerchant(m, queryKey: key, queryDomain: qDomain) && hasPersonCounterparty(m)
+            let who = spendingClosedWho(state.movements.filter { m in
+                m.kind == .payment && movementMatchesMerchant(m, queryKey: key, queryDomain: qDomain)
+            })
+            let closedLine = who.map { who in
+                resolved.isCurrent
+                    ? "Este mes no tienes pagos a \(who)\(bankSuffix)."
+                    : "No tienes pagos a \(who)\(bankSuffix) \(closedPhrase)."
             }
-            let closedLine = resolved.isCurrent
-                ? "Este mes no tienes pagos a esa persona\(bankSuffix)."
-                : "No tienes pagos a esa persona\(bankSuffix) \(closedPhrase)."
             return ([BriefingLine(id: "spend-merchant-empty", parts: [.text(line)],
-                                  closedParts: isPerson ? [.text(closedLine)] : nil)], [])
+                                  closedParts: closedLine.map { [.text($0)] })], [])
         }
         let total = matched.reduce(0) { $0 + abs($1.amountCents) }
         let countText = "(\(matched.count) \(assistantPlural(matched.count, "pago", "pagos")))"
         let headParts: [BriefingPart] = resolved.isCurrent
             ? [.text("Este mes llevas "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
             : [.text("\(assistantCapitalized(resolved.phrase)) gastaste "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
-        let closedHead = resolved.isCurrent
-            ? "Este mes has hecho pagos a esa persona\(bankSuffix)."
-            : "\(assistantCapitalized(closedPhrase)) hiciste pagos a esa persona\(bankSuffix)."
+        // Con una persona, «esa persona» (como antes); sin nombre seguro (`.unnamed`), «ese nombre»; solo tiendas, nil.
+        let closedHead: String? = spendingClosedWho(matched).map { who in
+            let isPerson = who == "esa persona"
+            return resolved.isCurrent
+                ? "Este mes \(isPerson ? "has hecho" : "tienes") pagos a \(who)\(bankSuffix)."
+                : "\(assistantCapitalized(closedPhrase)) \(isPerson ? "hiciste" : "tuviste") pagos a \(who)\(bankSuffix)."
+        }
         var lines = [BriefingLine(id: "spend-merchant", parts: headParts,
                                   action: matched.count == 1 ? .openMovement(matched[0].id) : nil,
-                                  closedParts: matched.contains(where: hasPersonCounterparty) ? [.text(closedHead)] : nil)]
+                                  closedParts: closedHead.map { [.text($0)] })]
         if matched.count > 1 {
             for m in matched.prefix(3) {
                 lines.append(BriefingLine(id: "spend-merchant-\(m.id.uuidString)",
@@ -612,7 +628,7 @@ private func subscriptionsAnswer(state: LedgerState, now: Date, calendar: Calend
         lines.append(BriefingLine(id: "sub-\(sub.bank.rawValue)-\(sub.id)",
                                   parts: [.text("\(clippedName(sub.merchant)): "), .amount(sub.amountCents),
                                           .text(" en \(sub.bank.displayName) · \(whenText)")],
-                                  closedParts: sub.isPerson ? [.text("Pago mensual a una persona en \(sub.bank.displayName).")] : nil))
+                                  closedParts: monthlyPaymentClosedParts(sub.counterparty, bank: sub.bank)))
     }
     if subs.count > 5 {
         lines.append(BriefingLine(id: "sub-rest", parts: [.text("Y \(subs.count - 5) más.")]))
@@ -638,7 +654,7 @@ private func upcomingChargesAnswer(bank: BankID?, state: LedgerState, book: Acco
         lines.append(BriefingLine(id: "up-charge-\(i)",
                                   parts: [.text("\(assistantDayOrShortDate(charge.date, now: now, calendar)): \(clippedName(charge.name)), "),
                                           .amount(charge.cents), .text(" en \(charge.bank.displayName)\(note)")],
-                                  closedParts: charge.isPerson ? chargeToPersonClosedParts(bank: charge.bank) : nil))
+                                  closedParts: chargeToPersonClosedParts(charge.counterparty, bank: charge.bank)))
     }
     if charges.count > 5 {
         let rem = charges.count - 5
@@ -649,7 +665,7 @@ private func upcomingChargesAnswer(bank: BankID?, state: LedgerState, book: Acco
         lines.append(BriefingLine(id: "up-expected-\(i)",
                                   parts: [.text("Hacia el \(assistantShortDate(inc.date, calendar)): \(clippedName(inc.name)), unos "),
                                           .amount(inc.cents), .text(" en \(inc.bank.displayName)")],
-                                  closedParts: inc.isPerson ? expectedFromPersonClosedParts(bank: inc.bank) : nil))
+                                  closedParts: expectedFromPersonClosedParts(inc.counterparty, bank: inc.bank)))
     }
 
     // Comprobación de faltas de saldo: pasamos los cobros de TODOS los bancos (C3) en el horizonte de 7 días
@@ -740,7 +756,7 @@ func shortfallLine(id: String, shortfall s: Shortfall, now: Date, calendar: Cale
         parts += [.text(". Pásale "), .amount(s.suggestedCents), .text(" antes.")]
     }
     return BriefingLine(id: id, parts: parts, action: .moveMoney(from: s.suggestedFrom, to: s.bank, cents: s.suggestedCents),
-                        closedParts: s.charge.isPerson ? shortfallToPersonClosedParts(bank: s.bank) : nil)
+                        closedParts: shortfallToPersonClosedParts(s.charge.counterparty, bank: s.bank))
 }
 
 // MARK: 6. Presupuestos

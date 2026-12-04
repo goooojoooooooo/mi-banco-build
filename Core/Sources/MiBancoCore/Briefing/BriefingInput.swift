@@ -24,16 +24,17 @@ public struct MovementDigest: Equatable, Sendable, Identifiable {
     public let name: String
     public let cents: Int
     public let date: Date
-    /// Asistente y ojo: true si la contraparte es una persona (`hasPersonCounterparty`): con el ojo cerrado no se nombra.
-    public let isPerson: Bool
+    /// Asistente y ojo: la contraparte con el ojo cerrado, con la regla de la pantalla de bloqueo
+    /// (`nameHidingCounterparty`): `.person` → «… una persona», `.unnamed` → sin nombre; nil = se nombra (una tienda).
+    public let counterparty: LockScreenCounterparty?
 
-    public init(id: UUID, bank: BankID, name: String, cents: Int, date: Date, isPerson: Bool = false) {
+    public init(id: UUID, bank: BankID, name: String, cents: Int, date: Date, counterparty: LockScreenCounterparty? = nil) {
         self.id = id
         self.bank = bank
         self.name = name
         self.cents = cents
         self.date = date
-        self.isPerson = isPerson
+        self.counterparty = counterparty
     }
 }
 
@@ -158,10 +159,10 @@ func subscriptionCharges(in state: LedgerState, now: Date, calendar: Calendar, n
         let dueDay = calendar.startOfDay(for: sub.nextDate)
         if dueDay < today, dueDay >= earliestOverdue {
             return UpcomingCharge(name: sub.merchant, bank: sub.bank, cents: sub.amountCents, date: today, overdue: true,
-                                  dueDate: sub.nextDate, isPerson: sub.isPerson)
+                                  dueDate: sub.nextDate, counterparty: sub.counterparty)
         }
         return UpcomingCharge(name: sub.merchant, bank: sub.bank, cents: sub.amountCents, date: sub.nextDate,
-                              isPerson: sub.isPerson)
+                              counterparty: sub.counterparty)
     }.sorted { $0.date != $1.date ? $0.date < $1.date : $0.name < $1.name }
 }
 
@@ -217,7 +218,7 @@ public func briefingInput(state: LedgerState, portfolio: Portfolio?, book: Accou
     func name(_ m: Movement) -> String { m.displayMerchant ?? m.merchant ?? m.bank.displayName }
     func digest(_ m: Movement) -> MovementDigest {
         MovementDigest(id: m.id, bank: m.bank, name: name(m), cents: abs(m.amountCents), date: m.date,
-                       isPerson: hasPersonCounterparty(m))
+                       counterparty: nameHidingCounterparty(for: m))
     }
     func byAmount(_ a: MovementDigest, _ b: MovementDigest) -> Bool {
         a.cents != b.cents ? a.cents > b.cents : (a.date != b.date ? a.date > b.date : a.id.uuidString < b.id.uuidString)
@@ -301,10 +302,10 @@ public func briefingInput(state: LedgerState, portfolio: Portfolio?, book: Accou
     }
     for insight in insights(for: state, now: now, calendar: calendar, notSpending: exclusions)
     where insight.severity == .warning && !excludedInsightKinds.contains(insight.kind) && insight.date > since && insight.date <= now {
-        // Asistente y ojo: un aviso de un movimiento con una persona lleva su texto con el ojo cerrado (el mismo que el aviso
-        // del sistema: sin el nombre ni cifras).
+        // Asistente y ojo: un aviso de un movimiento con una persona o sin nombre seguro (`.unnamed`) lleva su texto con el
+        // ojo cerrado (el mismo que el aviso del sistema: sin el nombre ni cifras). Una tienda conserva su nombre.
         var closed: String?
-        if case .person? = insight.facts.counterparty {
+        if hidesName(insight.facts.counterparty) {
             let text = notificationText(for: insight, hidden: true)
             closed = text.body.isEmpty ? text.title : "\(text.title). \(text.body)"
         }

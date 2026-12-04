@@ -491,10 +491,12 @@ private func subscription(_ bank: BankID, _ name: String, _ cents: Int, _ first:
     @Test func nominaPrevista() {
         let state = salary([date(9, 27), date(10, 28)])
         #expect(expectedIncome(in: state, now: nov(20, 8, 30), calendar: cal)
-            == ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: nov(28, 12)))
+            == ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: nov(28, 12),
+                                  counterparty: .unnamed))
         let third = salary([date(9, 27), date(10, 28), nov(27)])
         #expect(expectedIncome(in: third, now: nov(28, 9), calendar: cal)
-            == ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: date(12, 27, 12)))
+            == ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: date(12, 27, 12),
+                                  counterparty: .unnamed))
         #expect(expectedIncome(in: salary([date(9, 27), date(10, 28)], cents: 29_999), now: nov(20, 8, 30), calendar: cal) == nil)
         #expect(expectedIncome(in: salary([date(9, 27), date(10, 28)], cents: 30_000), now: nov(20, 8, 30), calendar: cal)?.cents == 30_000)
         #expect(expectedIncome(in: salary([date(10, 28)]), now: nov(20, 8, 30), calendar: cal) == nil)

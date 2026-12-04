@@ -9,14 +9,19 @@ public struct UpcomingCharge: Equatable, Sendable {
     /// (`date`) y se resta igual, y `dueDate` guarda cuándo debía cobrarse.
     public let overdue: Bool
     public let dueDate: Date?
+    /// Asistente y ojo: a quién va el cobro con el ojo cerrado, con la regla de la pantalla de bloqueo
+    /// (`nameHidingCounterparty`): `.person` → «… una persona», `.unnamed` → sin nombre; nil = se nombra (una tienda).
+    public let counterparty: LockScreenCounterparty?
 
-    public init(name: String, bank: BankID, cents: Int, date: Date, overdue: Bool = false, dueDate: Date? = nil) {
+    public init(name: String, bank: BankID, cents: Int, date: Date, overdue: Bool = false, dueDate: Date? = nil,
+                counterparty: LockScreenCounterparty? = nil) {
         self.name = name
         self.bank = bank
         self.cents = cents
         self.date = date
         self.overdue = overdue
         self.dueDate = dueDate
+        self.counterparty = counterparty
     }
 }
 

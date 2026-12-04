@@ -127,6 +127,9 @@ struct SecurityProbeView: View {
 /// grabación simulada con la hoja abierta. No escribe las preferencias: cambia el rasgo `sceneCaptureState` de la escena
 /// (`traitOverrides`), así que el cambio recorre el mismo camino que una grabación de verdad (`CaptureTraitView` →
 /// `ScreenCaptureWatcher` → ojo efectivo). Su valor dice lo que ha llegado a la hoja.
+/// Asistente y ojo (m-2): al acabar, QUITA el override (no lo deja en «inactiva»), así el rasgo real de la escena vuelve a
+/// mandar y una grabación de verdad posterior se sigue viendo. No se combina con `-MiBancoDemoCapture`: esa bandera
+/// simula la grabación sin el lector del rasgo (`ScreenCaptureWatcher`), así que con las dos este botón no cambia nada.
 struct DemoCaptureSwitch: View {
     @Environment(AppPreferences.self) private var preferences
 
@@ -134,7 +137,11 @@ struct DemoCaptureSwitch: View {
         Button {
             let start = !preferences.screenCaptured
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-                scene.traitOverrides.sceneCaptureState = start ? .active : .inactive
+                if start {
+                    scene.traitOverrides.sceneCaptureState = .active
+                } else {
+                    scene.traitOverrides.remove(UITraitSceneCaptureState.self)
+                }
             }
         } label: {
             Text(preferences.screenCaptured ? "REC" : "rec")

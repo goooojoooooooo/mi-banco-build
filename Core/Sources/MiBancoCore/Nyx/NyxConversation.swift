@@ -303,11 +303,12 @@ private func nyxAppStatusAnswer(health: [NyxObservation], now: Date, calendar: C
 
 /// Responde a una pregunta para Nyx actualizando la memoria breve de la conversación.
 /// La barrera contra consejos de inversión corre siempre primero, también en preguntas seguidas.
-/// Unión Nyx + seguridad (I-1): la respuesta no depende de `privateMode` (se conserva en la firma): con el ojo cerrado,
-/// lo que se enseña y se lee lo elige quien dibuja o lee, con el ojo de ese momento (`BriefingLine.shownParts`).
+/// Unión Nyx + seguridad (I-1): la respuesta no recibe el ojo y NUNCA llega tapada: cada línea lleva sus dos variantes y
+/// con el ojo cerrado lo que se enseña y se lee lo elige quien dibuja o lee, con el ojo de ese momento
+/// (`BriefingLine.shownParts`). Quien use `parts` directamente enseña la variante abierta.
 public func nyxAnswer(_ question: String, conversation: inout NyxConversation, modelIntent: AssistantIntent?,
                       memory: NyxMemory, health: [NyxObservation], state: LedgerState, portfolio: Portfolio?,
-                      book: AccountBook, privateMode: Bool = false, now: Date, calendar: Calendar) -> NyxReply {
+                      book: AccountBook, now: Date, calendar: Calendar) -> NyxReply {
     let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
     let knownMerchants = ledgerMerchantKeys(in: state)
     let modelAsksAdvice: Bool = if case .adviceRequest? = modelIntent { true } else { false }
@@ -326,7 +327,7 @@ public func nyxAnswer(_ question: String, conversation: inout NyxConversation, m
     let parsed = nyxFoldedTokens(trimmed)
     if let own = nyxOwnQuestion(tokens: parsed.tokens, joined: parsed.joined) {
         switch own {
-        // Unión Nyx + seguridad (I-1): `privateMode` ya no decide su texto: llevan las dos variantes y la hoja elige al dibujar.
+        // Unión Nyx + seguridad (I-1): llevan las dos variantes y la hoja elige al dibujar.
         case .seen:
             return NyxReply(question: .seen,
                             answer: nyxSeenAnswer(memory: memory, now: now, calendar: calendar))

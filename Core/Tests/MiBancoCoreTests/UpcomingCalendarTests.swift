@@ -89,7 +89,8 @@ private func calendarOf(_ state: LedgerState, book: AccountBook = AccountBook(),
                            mv(.ima, 185_000, "Nómina ACME", at: date(10, 28), shop: false)]
         state.balances[.ima] = ManualBalance(cents: 50_000, setAt: date(11, 20, 8), origin: .bank)
         let days = calendarOf(state)
-        #expect(days[8].expectedIncome == [ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: date(11, 28, 12))])
+        #expect(days[8].expectedIncome == [ExpectedIncome(name: "Nómina ACME", bank: .ima, cents: 185_000, date: date(11, 28, 12),
+                                  counterparty: .unnamed)])
         #expect(days[7].balanceAfter[.ima] == 50_000)
         #expect(days[8].balanceAfter[.ima] == 235_000)
         #expect(days[13].balanceAfter[.ima] == 235_000)

@@ -16,11 +16,13 @@ public struct DeliveredAlertDescriptor: Equatable, Sendable {
 public enum AlertCategoryID {
     public static let movement = "MOVEMENT"
     public static let insight = "INSIGHT"
+    /// Los avisos de Nyx (unión Nyx + seguridad, M-2): pueden llevar importes y el nombre de una persona.
+    public static let nyx = "NYX"
 }
 
-/// Categorías de avisos locales que pueden llevar importes o saldos (`MOVEMENT` e `INSIGHT`).
+/// Categorías de avisos locales que pueden llevar importes, saldos o nombres (`MOVEMENT`, `INSIGHT` y `NYX`).
 /// `BRIEFING`, `BANK_CONSENT` y los avisos sin leer nunca llevan cifras y se conservan.
-public let sensitiveAlertCategories: Set<String> = [AlertCategoryID.movement, AlertCategoryID.insight]
+public let sensitiveAlertCategories: Set<String> = [AlertCategoryID.movement, AlertCategoryID.insight, AlertCategoryID.nyx]
 
 /// Identificadores de los avisos entregados que deben quitarse del Centro de Notificaciones al activar el modo privado.
 public func deliveredAlertIdentifiersToRemoveForPrivacy(
@@ -150,6 +152,8 @@ public struct LiveActivityMoneyFields: Equatable, Sendable {
 /// C-3: lo que dice el aviso cuando iOS oculta las previsualizaciones (pantalla bloqueada con «Si está desbloqueado» o
 /// «Nunca»): solo en las categorías que pueden llevar cifras, sin importe, saldo ni nombre. Las demás no llevan cifras y
 /// se quedan con el texto del sistema.
+/// Unión Nyx + seguridad (M-2): los de Nyx dicen la frase genérica de Nyx (la misma que su último recurso sin cifras).
 public func hiddenPreviewsPlaceholder(forCategory id: String) -> String? {
-    sensitiveAlertCategories.contains(id) ? "Nuevo movimiento" : nil
+    guard sensitiveAlertCategories.contains(id) else { return nil }
+    return id == AlertCategoryID.nyx ? "Tengo algo que contarte." : "Nuevo movimiento"
 }

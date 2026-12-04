@@ -345,13 +345,17 @@ private struct BankMiniTitle: View {
                     .foregroundStyle(Theme.label)
                     .lineLimit(1)
                 if let balanceCents {
-                    Text(hidden ? maskedEUR(balanceCents, sign: false) : formatEUR(balanceCents).replacingOccurrences(of: "-", with: "\u{2212}"))
+                    // Animaciones 1: si el saldo cambia con el título a la vista, rueda (nunca al aparecer). Con el ojo
+                    // cerrado (el del dueño o el de la grabación), la máscara del kit: ninguna cifra montada.
+                    RollingAmount(cents: balanceCents, countsUp: false)
                         // Un punto más (13 pt): se lee de un vistazo (ojo de diseño 13.4).
                         .titan(.meta)
                         .foregroundStyle(Theme.label2)
                         .lineLimit(1)
-                        .contentTransition(.identity)
                         .privacySensitive()
+                        #if DEBUG
+                        .onChange(of: balanceCents) { AnimProbe.shared.bankMiniRolls += 1 }
+                        #endif
                         .accessibilityLabel(hidden ? "importe oculto" : formatEUR(balanceCents))
                 }
             }

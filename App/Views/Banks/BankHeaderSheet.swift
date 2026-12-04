@@ -429,6 +429,19 @@ struct BankSheetShadow: View {
         cache[key] = image
         return image
     }
+
+    /// Tirones 2, ronda 2: la deja pintada para el ancho de la ventana (la hoja va de borde a borde), desde la
+    /// construcción en reposo (`IdleWarmup`, trozo `banco`): al abrir el banco ya solo se pone.
+    static func prepareForWindow() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else { return }
+        _ = image(width: window.bounds.width, scale: window.traitCollection.displayScale)
+    }
+}
+
+extension BankSheetShadow {
+    /// Tirones 2, ronda 2: ver `BankSheetShadowImage.prepareForWindow`.
+    @MainActor static func prepareForWindow() { BankSheetShadowImage.prepareForWindow() }
 }
 
 /// Encima de la cabecera, fijo arriba de la zona visible: un trozo del mismo fondo (`BankHeaderBackdrop`) que tapa lo que
@@ -445,7 +458,7 @@ private struct BankHeaderTopCover: View {
         VStack(spacing: 0) {
             BankHeaderBackdrop.gradient
                 .frame(height: inset)
-            BankHeaderFade(inset: inset)
+            BankHeaderFade(inset: inset, visible: fade > 0)
                 .frame(height: 24)
                 .scaleEffect(x: 1, y: max(fade, 0.0001), anchor: .top)
                 .opacity(fade > 0 ? 1 : 0)
@@ -461,6 +474,10 @@ private struct BankHeaderTopCover: View {
 /// una vez (solo depende del ancho y de dónde está el borde).
 private struct BankHeaderFade: View {
     let inset: CGFloat
+    /// Se ve (la hoja se ha desplazado). Tirones 2, ronda 2: mientras no se ve (opacidad 0, al abrir el banco) no se
+    /// pinta; se pinta la primera vez que se ve, al subir la hoja (antes, dos veces en el hueco de abrir el banco: con el
+    /// borde aún en 0 y con el de verdad).
+    let visible: Bool
 
     @Environment(\.displayScale) private var scale
     @State private var width: CGFloat = 0
@@ -476,7 +493,8 @@ private struct BankHeaderFade: View {
     /// imagen, 60 ms en 47195867880). Mismo aspecto que el `Canvas` de antes: 0 píxeles cambian en 0 / 0,5 / 0,9 del
     /// recorrido, claro y oscuro (47195873547, diferencia mayor 3 de 255).
     @ViewBuilder private var bitmap: some View {
-        if let image = BankHeaderFadeImage.image(width: width, inset: inset, scale: scale) {
+        if let image = visible ? BankHeaderFadeImage.image(width: width, inset: inset, scale: scale)
+            : BankHeaderFadeImage.cached(width: width, inset: inset, scale: scale) {
             Image(uiImage: image)
                 .resizable()
         } else {
@@ -496,6 +514,11 @@ private struct BankHeaderFade: View {
 
     private static var cache: [Key: UIImage] = [:]
     static let height: CGFloat = 24
+
+    /// La ya pintada, si la hay (sin pintar nada).
+    static func cached(width: CGFloat, inset: CGFloat, scale: CGFloat) -> UIImage? {
+        cache[Key(width: width, inset: inset, scale: scale)]
+    }
 
     static func image(width: CGFloat, inset: CGFloat, scale: CGFloat) -> UIImage? {
         guard width > 0, scale > 0 else { return nil }

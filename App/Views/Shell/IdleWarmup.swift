@@ -272,6 +272,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         slicePiece = piece
         sliceAt = now
         PerfProbe.shared.noteWarmSlice(piece.rawValue)
+        // La sombra de la hoja del banco, pintada aquí (en reposo, dentro de este trozo), no al abrir el banco.
+        if piece == .banco { BankSheetShadow.prepareForWindow() }
     }
 
     private func sliceMounted(at now: CFTimeInterval) {

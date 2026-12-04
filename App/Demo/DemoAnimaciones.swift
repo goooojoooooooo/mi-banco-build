@@ -67,25 +67,6 @@ extension DemoMode {
     var bankFreshRows = 0
     var bankFreshFaded = 0
     var bankMiniRolls = 0
-    /// La hoja de Nyx: el borde de arriba de la barra de abajo y el desplazamiento de la lista (puntos, redondeados). Solo
-    /// con la sonda.
-    var nyxBar = 0
-    /// Veces que han aparecido las barras compactas de la escucha (junto al micrófono).
-    var listeningWaves = 0
-    var nyxOffset = 0
-
-    func nyxBarTop(_ top: CGFloat) {
-        guard DemoMode.exposesAnimProbe, top.isFinite else { return }
-        let value = Int(top.rounded())
-        if value != nyxBar { nyxBar = value }
-    }
-
-    func nyxListOffset(_ offset: CGFloat) {
-        guard DemoMode.exposesAnimProbe, offset.isFinite else { return }
-        let value = Int(offset.rounded())
-        if value != nyxOffset { nyxOffset = value }
-    }
-
     /// La llegada de `-MiBancoDemoAnimBankArrival` ya está pedida (una por arranque, aunque se vuelva a abrir el banco).
     @ObservationIgnored var bankArrivalScheduled = false
     /// Veces que se ha calculado el cuerpo de la hoja de Nyx (no se observa: se lee con lo demás).
@@ -109,7 +90,7 @@ extension DemoMode {
             "nivelesVoz=\(voicePublishes)", "nivelVoz=\(String(format: "%.2f", voiceLevel))",
             "picoVoz=\(String(format: "%.2f", voicePeak))", "cerosVoz=\(voiceResets)", "cuerposHoja=\(sheetBodies)",
             "bancoLlegadas=\(bankArrivals)", "bancoNuevas=\(bankFreshRows)", "bancoApagadas=\(bankFreshFaded)",
-            "bancoTituloRuedas=\(bankMiniRolls)", "barraNyx=\(nyxBar)", "listaNyx=\(nyxOffset)", "ondasEscucha=\(listeningWaves)",
+            "bancoTituloRuedas=\(bankMiniRolls)",
         ].joined(separator: ";")
     }
 }

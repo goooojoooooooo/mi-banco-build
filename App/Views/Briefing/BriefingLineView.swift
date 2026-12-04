@@ -15,21 +15,16 @@ struct BriefingLineView: View {
     var color: Color = Theme.label
     var countsFirstAmount: Bool = false
     var snapCountImmediately: Bool = false
-    /// Unión Nyx + seguridad (I-1): la variante de la línea para el ojo cerrado (`BriefingLine.closedParts`), si la tiene.
-    var closedParts: [BriefingPart]? = nil
 
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.motion) private var motion
 
     var body: some View {
         let hidden = preferences.privateMode
-        // Se elige al dibujar, con el ojo efectivo de ahora: un cambio del ojo (o una grabación que empieza) cambia la
-        // variante en este mismo dibujo, sin un fotograma con la anterior.
-        let shown = shownBriefingParts(parts, closed: closedParts, hidden: hidden)
-        let label = Self.accessibleText(for: shown, hidden: hidden)
+        let label = Self.accessibleText(for: parts, hidden: hidden)
         Group {
             if hidden {
-                Text(Self.maskedVisualText(for: shown))
+                Text(Self.maskedVisualText(for: parts))
                     .foregroundStyle(color)
             } else if countsFirstAmount, !motion.reduce, !snapCountImmediately,
                       let sentence = RollingSentence(parts: parts, baseColor: color) {

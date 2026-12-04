@@ -122,30 +122,4 @@ struct SecurityProbeView: View {
             .allowsHitTesting(false)
     }
 }
-
-/// Unión Nyx + seguridad (I-1), `-MiBancoDemoCaptureSwitch`: un botón dentro de la hoja de Nyx que empieza o acaba una
-/// grabación simulada con la hoja abierta. No escribe las preferencias: cambia el rasgo `sceneCaptureState` de la escena
-/// (`traitOverrides`), así que el cambio recorre el mismo camino que una grabación de verdad (`CaptureTraitView` →
-/// `ScreenCaptureWatcher` → ojo efectivo). Su valor dice lo que ha llegado a la hoja.
-struct DemoCaptureSwitch: View {
-    @Environment(AppPreferences.self) private var preferences
-
-    var body: some View {
-        Button {
-            let start = !preferences.screenCaptured
-            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-                scene.traitOverrides.sceneCaptureState = start ? .active : .inactive
-            }
-        } label: {
-            Text(preferences.screenCaptured ? "REC" : "rec")
-                .font(.caption2)
-                .foregroundStyle(Theme.label3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("demo-capture-switch")
-        .accessibilityValue("grabando=\(preferences.screenCaptured ? "si" : "no");ojo=\(preferences.privateMode ? "cerrado" : "abierto")")
-    }
-}
 #endif

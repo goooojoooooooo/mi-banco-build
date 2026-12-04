@@ -57,8 +57,6 @@ struct BankLinkView: View {
     @State private var demoRun = 0
     @State private var demoFirstFill = false
     #endif
-    /// El movimiento que acaba de llegar con la pantalla a la vista (Animaciones 1): su fila cae como en Inicio.
-    @State private var freshID: UUID?
 
     private static let maxStatementBytes = 10 * 1024 * 1024
     /// Cuántos movimientos enseña la hoja (los últimos).
@@ -309,12 +307,6 @@ struct BankLinkView: View {
         return out
     }
 
-    /// La fila del movimiento que acaba de llegar a la vista (`freshID`).
-    private func isFresh(_ entry: ListEntry) -> Bool {
-        guard let freshID, case let .row(row, _) = entry.kind else { return false }
-        return row.id == freshID
-    }
-
     /// La lista se está llenando por primera vez tras conectar desde aquí: esqueleto en vez de filas.
     private func isFirstFill(_ entries: [ListEntry]) -> Bool {
         #if DEBUG
@@ -335,7 +327,6 @@ struct BankLinkView: View {
                 sheetContent
             }
         }
-        .bankFreshArrival(model: model, bank: bank, freshID: $freshID)
         .navigationTitle(bank.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $importPreview) { preview in
@@ -743,8 +734,7 @@ struct BankLinkView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), isFresh: isFresh(entry),
-                                              onOpen: openMovement)
+                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), onOpen: openMovement)
                                 .motionEntrance(index)
                         }
                     }

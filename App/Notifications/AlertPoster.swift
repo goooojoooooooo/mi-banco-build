@@ -20,10 +20,7 @@ enum AlertPoster {
                                    options: []),
             UNNotificationCategory(identifier: MorningBriefingNotifier.category, actions: [], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: BankReminders.category, actions: [], intentIdentifiers: [], options: []),
-            // Unión Nyx + seguridad (M-2): los de Nyx también, con su frase genérica.
-            UNNotificationCategory(identifier: NyxNotifier.category, actions: [], intentIdentifiers: [],
-                                   hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: NyxNotifier.category) ?? "",
-                                   options: []),
+            UNNotificationCategory(identifier: NyxNotifier.category, actions: [], intentIdentifiers: [], options: []),
         ])
     }
 
@@ -66,7 +63,7 @@ enum AlertPoster {
         await add(content, id: id)
     }
 
-    /// Retira del Centro de Notificaciones los avisos ya entregados que pueden llevar cifras (`MOVEMENT`, `INSIGHT` y `NYX`),
+    /// Retira del Centro de Notificaciones los avisos ya entregados que pueden llevar cifras (`MOVEMENT` e `INSIGHT`),
     /// dejando intactos los demás (`BRIEFING`, `BANK_CONSENT`, avisos sin leer).
     static func removeDeliveredSensitiveNotifications() async {
         let center = UNUserNotificationCenter.current()
@@ -77,8 +74,10 @@ enum AlertPoster {
                 categoryIdentifier: $0.request.content.categoryIdentifier
             )
         }
-        // Unión Nyx + seguridad (M-2): la lista de siempre (`sensitiveAlertCategories`) ya lleva los de Nyx.
-        let ids = deliveredAlertIdentifiersToRemoveForPrivacy(descriptors)
+        let ids = deliveredAlertIdentifiersToRemoveForPrivacy(
+            descriptors,
+            sensitiveCategories: [AlertPoster.category, InsightNotifier.category, NyxNotifier.category]
+        )
         guard !ids.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }

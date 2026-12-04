@@ -530,7 +530,10 @@ final class BriefingUITests: XCTestCase {
         subTopic.tap()
         XCTAssertTrue(waitFor(NSPredicate(format: "value == '0'"), subTopic, timeout: 6))
 
-        app.tabBars.buttons["Inicio"].tap()
+        // Al bajar por Ajustes la barra de pestañas se encoge (iOS 26): se sube un poco para que vuelva.
+        let home = app.tabBars.buttons["Inicio"]
+        for _ in 0..<4 where !(home.exists && home.isHittable) { app.swipeDown(velocity: .fast) }
+        home.tap()
         let openBriefing = app.buttons["Tu resumen"]
         XCTAssertTrue(openBriefing.waitForExistence(timeout: 8))
         openBriefing.tap()

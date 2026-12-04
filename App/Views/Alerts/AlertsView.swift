@@ -68,6 +68,7 @@ struct AlertsView: View {
                 }
                 .scrollIndicators(.hidden)
                 .background(Theme.canvas.ignoresSafeArea())
+                .nyxDockInset()
                 .navigationTitle("Avisos")
                 .navigationDestination(for: AlertsAnchor.self) { _ in
                     MutedMerchantsView(model: model)

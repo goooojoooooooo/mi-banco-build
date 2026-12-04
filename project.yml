@@ -56,6 +56,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Onyx
         NSFaceIDUsageDescription: Para que solo tú veas tu dinero
+        NSMicrophoneUsageDescription: Para que puedas preguntarle a Nyx hablando. Lo que dices se transcribe en el iPhone.
+        NSSpeechRecognitionUsageDescription: Para que puedas preguntarle a Nyx hablando. Lo que dices se transcribe en el iPhone.
         NSSupportsLiveActivities: true
         # Actualización de bancos en segundo plano (tarea 10)
         UIBackgroundModes: [fetch]
@@ -64,7 +66,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mibanco.app.callback
             CFBundleURLSchemes: [mibanco]
-        LSApplicationQueriesSchemes: [revolut, imagin, traderepublic, shortcuts]
+        LSApplicationQueriesSchemes: [revolut, imagin, traderepublic, shortcuts, sidestore]
         ALTAppGroups: [group.com.mibanco.shared]
         UIUserInterfaceStyle: Dark
         # 120 Hz en los iPhone con ProMotion: sin esta clave, las animaciones propias (Core Animation, SwiftUI,

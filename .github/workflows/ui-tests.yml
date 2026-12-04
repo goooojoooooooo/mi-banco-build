@@ -112,7 +112,7 @@ jobs:
             esac
             SELECT="-only-testing:MiBancoUITests/$TEST_CLASS"
           else
-            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests"
+            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests -skip-testing:MiBancoUITests/MotionTourNyxTests"
             # Tirones 2: las pruebas de tirones miden huecos entre fotogramas y con otro simulador al lado los huecos son del
             # Mac: no van en esta fase en paralelo, sino despues, en serie (paso «Pruebas de tirones, en serie»).
             for HITCH in $HITCH_CLASSES; do SELECT="$SELECT -skip-testing:MiBancoUITests/$HITCH"; done
@@ -244,6 +244,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
         with:
+          retention-days: 3
           name: ui-xcresult
           path: |
             build/ui.xcresult

@@ -163,7 +163,10 @@ enum IngestRunner {
                                    passive: plan.localPassive(activityAlerted: activityAlerted))
         }
         // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.
-        await InsightNotifier.post(immediateAlerts(afterStoring: m, in: state, now: now, calendar: calendar, notSpending: transfers))
+        let publishedInsights = await InsightNotifier.post(immediateAlerts(afterStoring: m, in: state, now: now, calendar: calendar,
+                                                                           notSpending: transfers))
+        // Nyx (fase 2): el momento «aviso», con lo que Avisos publicó de verdad (no lo repite).
+        _ = await NyxEngine.shared.run(.notice(movementID: m.id, instantInsightIDs: publishedInsights))
         await AlertScheduler.reschedule(for: state, now: now, calendar: calendar)
     }
 }

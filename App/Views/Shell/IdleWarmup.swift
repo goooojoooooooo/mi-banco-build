@@ -452,6 +452,8 @@ struct IdleWarmupHost: View {
                         .environment(\.launchAnchor, nil)
                         .environment(\.tabEntrance, TabEntrance())
                         .environment(\.fillBarsOnScreen, false)
+                        // Sin el botón de Nyx (la franja guarda su sitio): ni latido ni recuento que gastar.
+                        .environment(\.showsNyxDock, false)
                         .warmInert(true)
                     ))
                     // Tapado: aunque algo de encima dejara ver lo de debajo, aquí solo hay el fondo de la app.

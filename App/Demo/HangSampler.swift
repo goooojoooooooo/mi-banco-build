@@ -184,11 +184,41 @@ final class HangSampler: @unchecked Sendable {
             let deep = shared.sorted {
                 (depth[$0.key] ?? 0) != (depth[$1.key] ?? 0) ? (depth[$0.key] ?? 0) > (depth[$1.key] ?? 0) : $0.value > $1.value
             }.prefix(24).map { "\($0.value)×\(depth[$0.key] ?? 0)·\($0.key)" }
+            // Ronda 2 (presupuesto): en qué estaba el hilo principal en cada muestra. «bucle»: libre, esperando el
+            // siguiente evento en su bucle (el hueco no es trabajo suyo: el fotograma no llegó); «espera»: parado dentro
+            // de una llamada que espera a otro hilo o a otro proceso (con quién la hizo); «cpu»: trabajando.
+            var idle = 0
+            var busy = 0
+            var waiters: [String: Int] = [:]
+            for sample in group {
+                let named = sample.frames.map(name)
+                guard let leaf = named.first, isWait(leaf) else { busy += 1; continue }
+                if named.prefix(8).contains(where: { $0.contains("__CFRunLoopServiceMachPort") }) {
+                    idle += 1
+                    continue
+                }
+                let caller = named.drop(while: isPlumbing).prefix(5).joined(separator: " < ")
+                waiters[caller, default: 0] += 1
+            }
+            let waitTop = waiters.sorted { $0.value > $1.value }.prefix(4).map { "\($0.value)×\($0.key)" }
             parts.append("hueco desde \(start) ms, \(group.count) muestras ## hojas: \(leafTop.joined(separator: " ; "))"
                 + " ## imágenes: \(imageTop.joined(separator: " ; ")) ## app: \(appTop.joined(separator: " ; "))"
-                + " ## pila: \(top.joined(separator: " ; ")) ## hondo: \(deep.joined(separator: " ; "))")
+                + " ## pila: \(top.joined(separator: " ; ")) ## hondo: \(deep.joined(separator: " ; "))"
+                + " ## espera: bucle=\(idle) espera=\(group.count - idle - busy) cpu=\(busy)"
+                + (waitTop.isEmpty ? "" : " ; " + waitTop.joined(separator: " ; ")))
         }
         return parts.joined(separator: " %% ")
+    }
+
+    /// Una hoja en la que el hilo está parado esperando (mensaje, cerrojo, semáforo, cola), no trabajando.
+    private static func isWait(_ leaf: String) -> Bool {
+        ["mach_msg", "psynch_", "__ulock_wait", "kevent", "semaphore_", "__workq_kernreturn", "__select", "poll"]
+            .contains { leaf.contains($0) }
+    }
+
+    /// Lo de en medio entre la espera y quien la pidió (el núcleo y los hilos del sistema).
+    private static func isPlumbing(_ frame: String) -> Bool {
+        ["libsystem_kernel·", "libsystem_pthread·", "libsystem_platform·"].contains { frame.hasPrefix($0) }
     }
 
     private static func shortImage(_ image: String) -> String {

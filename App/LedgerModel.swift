@@ -1132,6 +1132,7 @@ final class LedgerModel {
         snapshot = patch.snapshot
         #if DEBUG
         let patchMs = (CACurrentMediaTime() - patchStart) * 1_000
+        PerfProbe.shared.journeyMark("cambio")
         #endif
         reschedule(next)
         resolvePendingMoves()
@@ -1156,6 +1157,7 @@ final class LedgerModel {
             guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
             #if DEBUG
             PerfProbe.shared.notePatch(differences)
+            PerfProbe.shared.journeyMark("entera")
             let landStart = CACurrentMediaTime()
             #else
             _ = differences

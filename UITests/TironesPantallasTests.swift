@@ -213,7 +213,25 @@ final class TironesPantallasTests: XCTestCase {
     /// Guardar un presupuesto (se guarda al pasar al campo siguiente): su estado cambia en el acto y la instantánea se
     /// rehace UNA vez, no en el hilo principal.
     func testPresupuestoSinTirones() throws {
-        launch([])
+        let saved = saveBudget(launching: [], name: "presupuesto guardado")
+        assertSmooth("presupuesto guardado", saved, builds: 1)
+        // Ronda 2 (punto 4): Inicio, oculto en otra pestaña, no se vuelve a evaluar por un cambio que no enseña.
+        XCTAssertEqual(saved["inicio"], "0", "«presupuesto guardado»: Inicio se volvió a evaluar estando oculto")
+        XCTAssertEqual(saved["parche"], "igual", "«presupuesto guardado»: lo adelantado no coincide con la instantánea entera")
+    }
+
+    /// Referencia (sin tope), ronda 2: el mismo recorrido con el muestreador de pilas (`-MiBancoDemoHangSampler`): qué
+    /// hace el hilo principal en el hueco del guardado (trabajando, esperando a otro proceso o libre en su bucle) y
+    /// cuándo caen lo adelantado (`cambio`) y la instantánea entera (`entera`).
+    func testPresupuestoConPilasComoReferencia() throws {
+        saveBudget(launching: ["-MiBancoDemoHangSampler"], name: "presupuesto guardado, pilas", stacks: true)
+    }
+
+    /// Inicio → Gasto → Presupuestos; escribe 100 en Supermercado y pasa al campo del mes (eso guarda): las cifras del
+    /// guardado. El primer foco va aparte (saca el teclado por primera vez; referencia sin tope).
+    @discardableResult
+    private func saveBudget(launching extra: [String], name: String, stacks: Bool = false) -> [String: String] {
+        launch(extra)
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
         app.tabBars.buttons["Gasto"].tap()
         let link = element("gasto.presupuestos")
@@ -228,12 +246,41 @@ final class TironesPantallasTests: XCTestCase {
         print("TIRONES2 referencia primer foco=\(focus["peorHuecoMs"] ?? "-")")
         field.typeText("100")
         XCTAssertTrue(waitUntil(5) { month.isHittable }, "El presupuesto del mes no se puede tocar")
-        let saved = measure("presupuesto guardado") { month.tap() }
+        let saved: [String: String]
+        if stacks {
+            saved = measureWithStacks(name) { month.tap() }
+        } else {
+            saved = measure(name) { month.tap() }
+        }
         XCTAssertTrue(waitUntil(10) { ((field.value as? String) ?? "").contains("100") }, "El presupuesto no se ve en su campo")
-        assertSmooth("presupuesto guardado", saved, builds: 1)
-        // Ronda 2 (punto 4): Inicio, oculto en otra pestaña, no se vuelve a evaluar por un cambio que no enseña.
-        XCTAssertEqual(saved["inicio"], "0", "«presupuesto guardado»: Inicio se volvió a evaluar estando oculto")
-        XCTAssertEqual(saved["parche"], "igual", "«presupuesto guardado»: lo adelantado no coincide con la instantánea entera")
+        return saved
+    }
+
+    /// Rojo de 47210511389 («No se desplegó la rejilla»): la ficha «Categoría» de la hoja del movimiento recibe el primer
+    /// toque en cuanto su grupo empieza a verse. Hasta ahora el grupo solo recibía toques al acabar su entrada (su
+    /// retardo y el muelle `enter` posado a la vista, ~0,29 s): un toque con la ficha ya a la vista, entrando, no hacía
+    /// nada. Con la cámara lenta de la demo (`-MiBancoMotionScale 6`) esa entrada dura ~1,7 s: se toca la ficha en cuanto
+    /// «Te quedaban» dice su cifra (el importe se posó y el grupo empieza a entrar).
+    func testCategoriaRespondeEnCuantoSuGrupoSeVe() throws {
+        launch(["-MiBancoMotionScale", "6"])
+        XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 60), "Inicio no aparece")
+        let row = app.buttons.matching(identifier: "movementRow").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20) && waitUntil(30, { row.isHittable }), "No hay filas que tocar")
+        row.tap()
+        XCTAssertTrue(waitUntil(30) { self.amountLanded() }, "El importe no se posó")
+        let chip = app.buttons["category-chip"]
+        XCTAssertTrue(chip.exists, "La hoja no tiene la fila de categoría")
+        let raw = chip.label.contains("Comer fuera") ? "supermercado" : "comerFuera"
+        chip.tap()
+        XCTAssertTrue(app.buttons["category-tile-\(raw)"].waitForExistence(timeout: 10),
+                      "La ficha «Categoría», ya a la vista, no respondió al primer toque")
+    }
+
+    /// El importe de la hoja del movimiento se posó: «Te quedaban» dice su cifra (antes solo «Te quedaban»). Es cuando
+    /// sus grupos de debajo empiezan a entrar.
+    private func amountLanded() -> Bool {
+        let left = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Te quedaban")).firstMatch
+        return left.exists && left.label.hasSuffix(" euros")
     }
 
     // MARK: 5. Día nuevo y 6. desbloqueo con la escena inactiva (sonda de Inicio, como `TironesHomeTests`)

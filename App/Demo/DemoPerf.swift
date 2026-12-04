@@ -199,6 +199,9 @@ extension DemoMode {
     /// Ronda 2 (punto 5): lo que queda en el hilo principal con la escritura aparte (pedirla) y lo que tarda la cola.
     @ObservationIgnored private var journeyStoreAskMs: [Double] = []
     @ObservationIgnored private var journeyStoreAsideMs: [Double] = []
+    /// Ronda 2 (presupuesto): momentos con nombre dentro del recorrido (ms desde el toque): lo adelantado de un cambio
+    /// del dueño (`cambio`) y la llegada de su instantánea entera (`entera`), para ponerlos junto a los huecos.
+    @ObservationIgnored private var journeyMarks: [String] = []
     @ObservationIgnored private var touchWatcher: TouchWatcher?
     var watchesTouches: Bool { touchWatcher != nil }
 
@@ -234,6 +237,7 @@ extension DemoMode {
         journeyStoreMs = []
         journeyStoreAskMs = []
         journeyStoreAsideMs = []
+        journeyMarks = []
         HangSampler.shared.begin()
         let target = FrameTarget { [weak self] link in self?.journeyFrame(link) }
         let link = CADisplayLink(target: target, selector: #selector(FrameTarget.tick(_:)))
@@ -287,6 +291,7 @@ extension DemoMode {
             "almacenMs=\(journeyStoreMs.isEmpty ? "-" : journeyStoreMs.map(r).joined(separator: "/"))",
             "almacenPedirMs=\(journeyStoreAskMs.isEmpty ? "-" : journeyStoreAskMs.map(r).joined(separator: "/"))",
             "almacenAparteMs=\(journeyStoreAsideMs.isEmpty ? "-" : journeyStoreAsideMs.map(r).joined(separator: "/"))",
+            "marcas=\(journeyMarks.isEmpty ? "-" : journeyMarks.joined(separator: "/"))",
         ].joined(separator: ","))
         journeys = (["n=\(journeyResults.count)"] + journeyResults).joined(separator: " | ")
         if HangSampler.isEnabled {
@@ -323,6 +328,12 @@ extension DemoMode {
     @discardableResult func noteHomeBody() -> Int {
         if journeyStart != nil { journeyHomeBodies += 1 }
         return journeyHomeBodies
+    }
+
+    /// Ronda 2 (presupuesto): un momento con nombre dentro del recorrido abierto («nombre@ms desde el toque»).
+    func journeyMark(_ name: String) {
+        guard let start = journeyStart else { return }
+        journeyMarks.append("\(name)@\(Int(((CACurrentMediaTime() - start) * 1_000).rounded()))")
     }
 
     /// Ronda 2 (`-MiBancoDemoStoreTiming`): lo que tardó el almacén de verdad en el hilo principal con un cambio.

@@ -24,7 +24,9 @@ struct RootView: View {
     @State private var settingsScroll: String?
     @State private var openAccountsRequest = false
     @State private var openBankRequest: BankID?
+    @State private var openGuideTrackRequest: GuideTrack?
     @State private var openBudgetsRequest = false
+    @State private var budgetPrefillRequest: BudgetPrefillRequest?
     @State private var selectHomeCard: AccountCard?
     /// La única hoja de la app: un movimiento, una posición, mover dinero, el resumen/asistente, compartir o restaurar.
     @State private var sheet: RootSheet?
@@ -93,6 +95,12 @@ struct RootView: View {
     /// C6: la llegada que enseña el aviso dentro de la app, y el número de aviso que le dio la carcasa.
     @State private var bannerArrival: Arrival?
     @State private var bannerFor: Int?
+    /// N10: aviso propio de Nyx dentro de la app (comparte la misma ranura de `ShellState`) y ocultación del botón en guías.
+    @State private var nyxBannerDecision: NyxDecision?
+    @State private var nyxBannerFor: Int?
+    @State private var nyxButtonHiddenByChild = false
+    /// Ronda 1 (I-1 de la revisión A): una acción de fila tocada en el aviso de Nyx no se pudo aplicar.
+    @State private var nyxActionErrorTick = 0
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -102,7 +110,7 @@ struct RootView: View {
     var body: some View {
         let warnings = model.snapshot.warningInsightIDs
         let activeRevealToken = revealToken + onboardingRevealToken
-        tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings)
+        withNyxHooks(tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings))
         // Para las pantallas: la hoja única abierta y el estado de la carcasa (bloqueo, montaje por capas).
         .environment(\.singleSheetOpen, sheet != nil)
         .environment(\.shellReveal, ShellReveal(locked: isLocked, token: activeRevealToken))
@@ -120,6 +128,10 @@ struct RootView: View {
                     },
                     onNotMine: { markNotMine(arrival.id, banner: id) },
                     onFinished: { dismissBanner(id) })
+                    .id(id)
+                    .transition(.identity)
+            } else if let id = bannerID, let decision = nyxBannerDecision, nyxBannerFor == id {
+                nyxBannerView(id: id, decision: decision)
                     .id(id)
                     .transition(.identity)
             }
@@ -150,14 +162,7 @@ struct RootView: View {
             gate.isLocked = isLocked
             gate.isActive = isForeground
         }
-        .onChange(of: scenePhase) { _, phase in
-            gate.isActive = phase == .active || demoKeepsSheet
-            if !(phase == .active || demoKeepsSheet) {
-                closeEverything()
-            } else if phase == .active && !isLocked {
-                scheduleBriefingCheck(delay: .milliseconds(600))
-            }
-        }
+        .onChange(of: scenePhase) { _, phase in sceneChanged(phase) }
         #if DEBUG
         .onChange(of: revealToken + onboardingRevealToken) { _, _ in
             guard DemoMode.hidesTabsDuringCurtain else { return }
@@ -234,12 +239,24 @@ struct RootView: View {
             // Ronda 1 (m-6): con el banco encima de Inicio, Inicio está tapado y no lo cuenta: se pide el aviso.
             guard let arrival, tab != .home || bankOverHome != nil, sheet == nil, !isLocked,
                   scenePhase == .active else { return }
+            nyxBannerDecision = nil
+            nyxBannerFor = nil
             bannerArrival = arrival
             requestBanner()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .nyxDidDecide)) { _ in
+            consumePendingNyxBannerIfReady()
+        }
         .onChange(of: bannerID) { old, new in
-            // El número del aviso que acaba de pedirse es el de esta llegada.
-            if let new, new != old, bannerArrival != nil { bannerFor = new }
+            // El número del aviso que acaba de pedirse es el de esta llegada o el de este aviso de Nyx.
+            if let new, new != old {
+                if bannerArrival != nil { bannerFor = new }
+                if nyxBannerDecision != nil { nyxBannerFor = new }
+            }
+            if new == nil {
+                nyxBannerDecision = nil
+                nyxBannerFor = nil
+            }
         }
         .onChange(of: isLocked) { _, locked in
             gate.isLocked = locked
@@ -247,10 +264,14 @@ struct RootView: View {
                 closeEverything()
             } else {
                 applyRoute()
+                consumePendingNyxBannerIfReady()
                 if tab == .alerts { seen.markSeen(warnings) }
             }
         }
-        .onAppear(perform: applyRoute)
+        .onAppear {
+            applyRoute()
+            consumePendingNyxBannerIfReady()
+        }
         #if DEBUG
         .onAppear(perform: applyDemoTab)
         .modifier(DemoRootTasks(tab: $tab, sheet: $sheet))
@@ -281,7 +302,20 @@ struct RootView: View {
                 accountBook: accountBook,
                 briefingModel: briefing,
                 speaker: speaker,
-                onAction: handleBriefingAction
+                entry: .dailyUpdate,
+                onAction: handleBriefingAction,
+                onNyxAction: handleNyxAction
+            )
+        case .nyx(let entry):
+            BriefingSheet(
+                model: model,
+                portfolio: portfolio,
+                accountBook: accountBook,
+                briefingModel: briefing,
+                speaker: speaker,
+                entry: entry,
+                onAction: handleBriefingAction,
+                onNyxAction: handleNyxAction
             )
         case .share(let share):
             ShareSheet(item: share, onFinish: { sheet = nil })
@@ -311,6 +345,26 @@ struct RootView: View {
                     Task {
                         await BankingCredentials.forgetEverything()
                         model.reload()
+                    }
+                },
+                onCancel: { sheet = nil }
+            )
+        case .confirmForgetNyx:
+            BankConfirmSheet(
+                title: "Olvidar lo que he aprendido",
+                message: "Nyx olvidará lo que ha visto y lo que ha aprendido de ti. Tus movimientos no se tocan.",
+                confirmTitle: "Olvidar",
+                confirmID: "nyx-forget-confirm",
+                cancelID: "nyx-forget-cancel",
+                onConfirm: {
+                    sheet = nil
+                    Task { @MainActor in
+                        // Ronda 1 (m-6): si no se pudo borrar, se dice (la lista no se vacía a escondidas).
+                        let forgotten = await briefing.forgetNyxMemory()
+                        if !forgotten {
+                            showImportNotice("No he podido olvidarlo. Inténtalo de nuevo.")
+                            nyxActionErrorTick += 1
+                        }
                     }
                 },
                 onCancel: { sheet = nil }
@@ -357,17 +411,25 @@ struct RootView: View {
                             .accessibilityHidden(bankOverHome != nil && !demoHomeReadableUnderBank)
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
+                            .nyxDockInset()
+                            // Ronda 2 (I-2): con el banco abierto encima de Inicio, el botón no se ve ni existe para VoiceOver.
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil)
+                            // Ronda 2 (I-3): Inicio ya pinta su negro hasta abajo (`TabBarFade`): un solo fundido.
+                            .environment(\.nyxDockDrawsBackground, false)
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
                                      openDetail: { openDetail($0) }, openMoveMoney: openMoveMoney,
-                                     openBudgetsRequest: $openBudgetsRequest)
+                                     openBudgetsRequest: $openBudgetsRequest,
+                                     budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .spending)
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
                         AlertsView(model: model, onOpen: { openDetail($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .alerts)
                     }
                     .badge(tab == .alerts ? 0 : seen.unseenCount(of: warnings))
                     Tab("Ajustes", systemImage: "gearshape", value: AppTab.settings) {
@@ -375,17 +437,20 @@ struct RootView: View {
                             SettingsView(model: model, portfolio: portfolio, accountBook: accountBook, briefing: briefing,
                                          focusRequest: $settingsFocus, openAccountsRequest: $openAccountsRequest,
                                          openBankRequest: $openBankRequest,
+                                         openGuideTrackRequest: $openGuideTrackRequest,
                                          present: present,
                                          requestImport: startImport,
                                          importBackup: { startImport(.backup) },
                                          importTradeRepublic: { startImport(.tradeRepublic) })
                         }
                         .modifier(FadedTabContent(entrance: entrance(for: .settings)))
+                        .environment(\.showsNyxDock, showsNyxButton && tab == .settings)
                     }
                 }
                 .modifier(MinimizesTabBarOnScroll(enabled: !keepsTabBarExpanded))
                 // Para Pantallas (16.1): una pantalla empujada puede pedir que la barra no se encoja al desplazar.
                 .onPreferenceChange(KeepsTabBarExpandedKey.self) { keepsTabBarExpanded = $0 }
+                .onPreferenceChange(NyxButtonHiddenPreferenceKey.self) { nyxButtonHiddenByChild = $0 }
                 .overlay(alignment: .bottom) {
                     TabBarCurtain(token: activeRevealToken, covered: $tabBarCovered)
                 }
@@ -397,6 +462,9 @@ struct RootView: View {
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
                 .overlay { CardFlightLayer(flight: cardFlight, blocked: flightBlocked) }
+                // N10 + rondas 1 y 2: el botón de Nyx va en su franja (`NyxDock`, en la raíz de cada pestaña), encima de
+                // la barra de pestañas y fuera de la columna del contenido. La franja guarda siempre su sitio: solo el
+                // círculo aparece y desaparece (con `motion.fade`, dentro de la franja); aquí no se anima nada.
                 .transition(.opacity)
             }
         }
@@ -490,6 +558,7 @@ struct RootView: View {
         briefingActionTask = nil
         suppressBriefingForActivation = false
         speaker.stop()
+        NyxState.shared.dropPendingBanner()
         sheet = nil
         bankOverHome = nil
         importing = false
@@ -740,6 +809,12 @@ struct RootView: View {
             briefingTask?.cancel()
             briefingTask = nil
             openBankSettings(bank)
+        case .nyx(let entryID):
+            briefingRouteWaiting = false
+            suppressBriefingForActivation = true
+            briefingTask?.cancel()
+            briefingTask = nil
+            openNyx(entryID.isEmpty ? .seen : .message(entryID))
         }
         if let id = route.movementID {
             // Tras el cambio de pestaña, para que la hoja suba sobre la pantalla buena.
@@ -753,7 +828,7 @@ struct RootView: View {
         }
     }
 
-    // MARK: - Resumen diario y asistente Onyx
+    // MARK: - Resumen diario y asistente Nyx
 
     private func scheduleBriefingCheck(delay: Duration) {
         guard !suppressBriefingForActivation, routeTask == nil, router.pending == nil else { return }
@@ -840,6 +915,237 @@ struct RootView: View {
         briefingRouteWaiting = false
         sheet = .briefing(rec)
         rescheduleMorningReminder()
+    }
+
+    /// Ronda 1 (segunda retomada): la franja del botón de Nyx, al pie de cada pestaña (`safeAreaInset`), justo encima de
+    /// la barra de pestañas sea cual sea su alto (encogida, AX-XXXL). Es opaca: las filas pasan por debajo de la franja y
+    /// nunca quedan debajo del círculo; el final de cada lista sube por encima de ella.
+    private var showsNyxButton: Bool {
+        !isLocked && !model.needsOnboarding && sheet == nil
+            && !nyxButtonHiddenByChild && NyxState.shared.guideStepVisibleCount == 0 && !tabBarCovered
+    }
+
+    private func sceneChanged(_ phase: ScenePhase) {
+        gate.isActive = phase == .active || demoKeepsSheet
+        // Ronda 2 (R-1): la ventana del aviso de permiso sigue la escena (activa estable la alarga, el fondo la corta).
+        NyxPermissionPrompt.sceneChanged(phase)
+        #if DEBUG
+        NyxPermissionPrompt.noteInactive(phase)
+        #endif
+        // Ronda 1 (C-1): el aviso del sistema que pide Nyx (micrófono o voz) pone la escena en inactiva; eso no
+        // cierra la hoja de Nyx. El bloqueo y el segundo plano (`.background`) siguen cerrándolo todo.
+        if NyxPermissionPrompt.explains(phase) { return }
+        if !(phase == .active || demoKeepsSheet) {
+            closeEverything()
+        } else if phase == .active && !isLocked {
+            scheduleBriefingCheck(delay: .milliseconds(600))
+        }
+    }
+
+    /// Ronda 1: los enganches de Nyx, aparte de `body` para que el compilador pueda con él (en DEBUG lleva más piezas).
+    private func withNyxHooks(_ content: some View) -> some View {
+        content
+            .sensoryFeedback(.error, trigger: nyxActionErrorTick)
+            // Ronda 1 (I-2): el motor decide con el primer plano de verdad (activa, sin bloqueo, fuera de la bienvenida).
+            .onChange(of: nyxAppOpen, initial: true) { _, open in
+                NyxState.shared.appOpenAndUnlocked = open
+                if !open { NyxState.shared.dropPendingBanner() }
+            }
+            // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
+            // Ronda 1 (segunda retomada): el botón de Nyx va en la franja de cada pestaña (`NyxDock`); su toque llega aquí.
+            .onChange(of: NyxState.shared.dockTapCount) { _, _ in openNyx(.ask) }
+            .onChange(of: model.state) { _, state in
+                guard !isLocked, scenePhase == .active else { return }
+                briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
+                                                 book: accountBook.book, privateMode: preferences.privateMode)
+            }
+            // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
+            .onChange(of: sheet == nil) { _, closed in
+                if closed { consumePendingNyxBannerIfReady() }
+            }
+            #if DEBUG
+            .onChange(of: NyxDemoScene.shared.tick) { _, _ in sceneChanged(NyxDemoScene.shared.phase) }
+            #endif
+    }
+
+    /// Para el motor de Nyx: la app está delante, activa y desbloqueada (en la demo, la inactiva parpadea en CI y no
+    /// cuenta, como en la carcasa).
+    private var nyxAppOpen: Bool {
+        #if DEBUG
+        let foreground = scenePhase == .active || (DemoMode.isActive && scenePhase != .background)
+        #else
+        let foreground = scenePhase == .active
+        #endif
+        return foreground && !isLocked && !model.needsOnboarding
+    }
+
+    private func consumePendingNyxBannerIfReady() {
+        guard !isLocked, NyxState.shared.shellSettled, !model.needsOnboarding, sheet == nil, isForeground,
+              let decision = NyxState.shared.consumeBannerDecision() else { return }
+        bannerArrival = nil
+        bannerFor = nil
+        nyxBannerDecision = decision
+        requestBanner()
+    }
+
+    @ViewBuilder
+    private func nyxBannerView(id: Int, decision: NyxDecision) -> some View {
+        let message = nyxMessage(for: decision.observation, now: AppClock.now, calendar: DateText.madridCalendar)
+        let available = nyxAvailableActions(message, state: model.state)
+        let titles = NyxActionHandler.titles(for: available, in: message, hidden: preferences.privateMode)
+        let primaryAction = available.first
+        let primaryTitle = titles.first
+        NyxBanner(
+            message: message,
+            hidden: preferences.privateMode,
+            primaryActionTitle: primaryTitle,
+            onOpen: {
+                dismissBanner(id)
+                nyxBannerDecision = nil
+                nyxBannerFor = nil
+                openNyx(.message(decision.observation.id))
+            },
+            onAction: {
+                dismissBanner(id)
+                nyxBannerDecision = nil
+                nyxBannerFor = nil
+                if let primaryAction {
+                    // Ronda 1 (I-1 de la revisión A): las acciones de fila («No es mío», silenciar, apagar un aviso) se
+                    // aplican también desde el aviso; el mensaje solo queda hecho si la acción se aplicó de verdad.
+                    if NyxActionHandler.isInline(primaryAction) {
+                        if applyInlineNyxAction(primaryAction) {
+                            briefing.markNyxEntry(decision.observation.id, status: .done)
+                        } else {
+                            nyxActionErrorTick += 1
+                        }
+                    } else {
+                        briefing.markNyxEntry(decision.observation.id, status: .done)
+                        handleNyxAction(primaryAction, entryID: decision.observation.id)
+                    }
+                } else {
+                    openNyx(.message(decision.observation.id))
+                }
+            },
+            onDismiss: {
+                dismissBanner(id)
+                nyxBannerDecision = nil
+                nyxBannerFor = nil
+            },
+            onFinished: {
+                dismissBanner(id)
+                nyxBannerDecision = nil
+                nyxBannerFor = nil
+            }
+        )
+        // Ronda 1 (I-2, I-4): solo lo que de verdad se enseña cuenta como «Te lo dije en la app» y gasta cupo.
+        .onAppear {
+            let entryID = decision.observation.id
+            Task { await NyxEngine.shared.confirmBannerShown(entryID) }
+        }
+    }
+
+    /// Aplica una acción de fila de Nyx desde el aviso dentro de la app. false si no se pudo (no se marca nada).
+    private func applyInlineNyxAction(_ action: NyxAction) -> Bool {
+        do {
+            switch action {
+            case .markNotMine(let movementID):
+                #if DEBUG
+                if DemoMode.notMineFails { return false }
+                #endif
+                try model.setFlaggedNotMine(true, for: movementID)
+            case .muteMerchant(let merchant):
+                try model.setMuted(true, merchant: merchant)
+            case .turnOffAlert(let alertSwitch):
+                try model.updateAlertSettings { $0 = alertSwitch.turnedOff($0) }
+            default:
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func openNyx(_ entry: NyxSheetEntry) {
+        guard gate.canPresent, !isLocked, isForeground, !importing, sheet == nil, !model.needsOnboarding,
+              !BankConnector.shared.isActive else { return }
+        let now = AppClock.now
+        let rec = briefing.manualRecord(now: now)
+        let isFirst = briefing.record == nil
+        briefing.prepare(
+            record: rec,
+            isFirst: isFirst,
+            state: model.state,
+            portfolio: portfolio.portfolioForBackup,
+            book: accountBook.book,
+            privateMode: preferences.privateMode,
+            now: now
+        )
+        sheet = .nyx(entry)
+    }
+
+    private func handleNyxAction(_ action: NyxAction, entryID: String) {
+        speaker.stop()
+        let gen = gate.generation
+        switch action {
+        case let .prepareTransfer(from, to, cents):
+            sheet = nil
+            briefingActionTask?.cancel()
+            briefingActionTask = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, gate.generation == gen, gate.canPresent, !isLocked, isForeground else { return }
+                openMoveMoney(MoveRequest(from: from, target: .own(to), amountCents: cents))
+            }
+        case let .setBudget(category, suggestedCents):
+            sheet = nil
+            budgetPrefillRequest = BudgetPrefillRequest(category: category, suggestedCents: suggestedCents)
+            tab = .spending
+        case .openBudgets:
+            sheet = nil
+            openBudgetsRequest = true
+            tab = .spending
+        case .openMovement(let id):
+            sheet = nil
+            briefingActionTask?.cancel()
+            briefingActionTask = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, gate.generation == gen, gate.canPresent, !isLocked, isForeground else { return }
+                openDetail(id)
+            }
+        case .renewBank(let bank):
+            sheet = nil
+            openBankSettings(bank)
+        case .refreshBank(let bank):
+            sheet = nil
+            Task { _ = await BankSync.shared.refresh(trigger: .manual, only: bank) }
+        case .openGuide(let trackRaw):
+            sheet = nil
+            if let track = GuideTrack(rawValue: trackRaw) {
+                openGuideTrackRequest = track
+            }
+            tab = .settings
+        case .openBankApp(let bank):
+            sheet = nil
+            Task { @MainActor in
+                if let message = await NyxActionHandler.openBankApp(bank) {
+                    showImportNotice(message)
+                }
+            }
+        case .openNotificationSettings:
+            sheet = nil
+            Task { @MainActor in
+                await NyxActionHandler.openNotificationSettings()
+            }
+        case .openSideStore:
+            sheet = nil
+            Task { @MainActor in
+                if let message = await NyxActionHandler.openSideStore() {
+                    showImportNotice(message)
+                }
+            }
+        case .muteMerchant, .markNotMine, .turnOffAlert:
+            break
+        }
     }
 
     private func handleBriefingAction(_ action: BriefingAction) {
@@ -955,10 +1261,12 @@ enum RootSheet: Identifiable {
     case position(String)
     case moveMoney(MoveRequest)
     case briefing(BriefingRecord)
+    case nyx(NyxSheetEntry)
     case share(ShareItem)
     case restore(RestorePreview)
     case confirmDisconnect(BankID)
     case confirmForget
+    case confirmForgetNyx
     /// Poner o corregir la cuenta remunerada de Revolut (Plan 12).
     case savings
 
@@ -968,10 +1276,12 @@ enum RootSheet: Identifiable {
         case .position(let instrument): "position-\(instrument)"
         case .moveMoney(let request): "move-\(request.id)"
         case .briefing(let record): "briefing-\(record.shownAt.timeIntervalSince1970)"
+        case .nyx(let entry): "nyx-\(entry)"
         case .share(let item): "share-\(item.id)"
         case .restore(let preview): "restore-\(preview.id)"
         case .confirmDisconnect(let bank): "confirm-disconnect-\(bank.rawValue)"
         case .confirmForget: "confirm-forget"
+        case .confirmForgetNyx: "confirm-forget-nyx"
         case .savings: "savings"
         }
     }
@@ -983,6 +1293,8 @@ private struct BankConfirmSheet: View {
     let title: String
     let message: String
     let confirmTitle: String
+    var confirmID: String? = nil
+    var cancelID: String? = nil
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
@@ -1013,6 +1325,7 @@ private struct BankConfirmSheet: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.pressable)
+                .optionalAccessibilityID(confirmID)
 
                 Button(role: .cancel, action: onCancel) {
                     Text("Cancelar")
@@ -1023,6 +1336,7 @@ private struct BankConfirmSheet: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.pressable)
+                .optionalAccessibilityID(cancelID)
             }
             Spacer(minLength: 0)
         }
@@ -1037,6 +1351,16 @@ private struct BankConfirmSheet: View {
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
+    }
+}
+
+private extension View {
+    @ViewBuilder func optionalAccessibilityID(_ id: String?) -> some View {
+        if let id {
+            self.accessibilityIdentifier(id)
+        } else {
+            self
+        }
     }
 }
 

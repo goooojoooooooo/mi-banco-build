@@ -177,6 +177,9 @@ extension DemoMode {
     var spokenLine = "-"
     /// Lote final: la línea del resumen que DIBUJA su resalte ahora («-» si ninguna).
     var drawnLine = "-"
+    /// Nyx, ronda 4 (R3-1): si la hoja tiene una respuesta «por enseñar» y cuántas veces ha subido la lista para
+    /// enseñarla desde que se abrió («porEnsenar=0|1;subidas=N»).
+    var answerReveal = "porEnsenar=0;subidas=0"
     /// N-3: el ojo con el que se compondría ahora un aviso (texto y carga) y la Live Activity («cerrado»/«abierto»).
     var alertEye = "-"
     var activityEye = "-"

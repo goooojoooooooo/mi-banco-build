@@ -31,7 +31,8 @@ public func nyxActionTitle(_ action: NyxAction, hidden: Bool) -> String {
     case .openBudgets: return "Ver presupuestos"
     case .muteMerchant(let name):
         let clipped = clippedName(name)
-        if hidden, clipped.contains(where: \.isNumber) {
+        // Ojo cerrado: ni cifras ni el nombre de algo que no sea una tienda conocida (regla del bloqueo de plan-1).
+        if hidden, clipped.contains(where: \.isNumber) || subscriptionShopName(name, counterparty: nil) == nil {
             return "Silenciar este comercio"
         }
         return "Silenciar \(clipped)"
@@ -50,7 +51,8 @@ public func nyxActionTitle(_ action: NyxAction, hidden: Bool) -> String {
 public func nyxActionTitles(_ m: NyxMessage, hidden: Bool) -> [String] {
     guard hidden else { return m.actionTitles }
     return zip(m.actions, m.actionTitles).map { action, openTitle in
-        openTitle.contains(where: \.isNumber) ? nyxActionTitle(action, hidden: true) : openTitle
+        if case .muteMerchant = action { return nyxActionTitle(action, hidden: true) }
+        return openTitle.contains(where: \.isNumber) ? nyxActionTitle(action, hidden: true) : openTitle
     }
 }
 
@@ -141,6 +143,18 @@ private func nyxCleanMerchant(_ raw: String?) -> String? {
     return trimmed
 }
 
+/// El comercio que se puede nombrar con el ojo cerrado (regla de la pantalla bloqueada de plan-1): solo una tienda,
+/// nunca una persona. Con el dato del movimiento (`merchantIsShop`) se sigue tal cual; sin él (entradas antiguas o cobros
+/// previstos), solo si el directorio conoce la tienda, como las suscripciones de los avisos.
+func nyxClosedMerchant(_ f: NyxFacts) -> String? {
+    guard let raw = nyxCleanMerchant(f.merchant) else { return nil }
+    switch f.merchantIsShop {
+    case true?: return raw
+    case false?: return nil
+    case nil: return subscriptionShopName(raw, counterparty: nil)
+    }
+}
+
 private func nyxSuggestedBudget(from usualCents: Int?) -> Int? {
     guard let usualCents, usualCents > 0 else { return nil }
     return ((usualCents + 999) / 1_000) * 1_000
@@ -151,6 +165,8 @@ private func nyxSuggestedBudget(from usualCents: Int?) -> Int? {
 public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> NyxMessage {
     let f = o.facts
     let rawMerchant = nyxCleanMerchant(f.merchant)
+    // Con el ojo cerrado (aviso del sistema, aviso dentro de la app, lista, VoiceOver) solo se nombra una tienda.
+    let closedMerchant = nyxClosedMerchant(f)
 
     func build(title: String, closedTitle: String? = nil, open: [BriefingPart], closed: String, neutral: String,
                actions: [NyxAction], actionTitles: [String]? = nil) -> NyxMessage {
@@ -171,7 +187,7 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         } else {
             [.text(neutral)]
         }
-        let closed = rawMerchant.map { "Un pago en \(clippedName($0)) más alto de lo habitual." } ?? neutral
+        let closed = closedMerchant.map { "Un pago en \(clippedName($0)) más alto de lo habitual." } ?? neutral
         return build(
             title: "Pago poco habitual",
             open: open,
@@ -193,8 +209,8 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         }
         let closed: String
         if let bank = f.bank?.displayName {
-            if let rawMerchant {
-                closed = "Pago grande en \(clippedName(rawMerchant)), con \(bank)."
+            if let closedMerchant {
+                closed = "Pago grande en \(clippedName(closedMerchant)), con \(bank)."
             } else {
                 closed = "Pago grande con \(bank)."
             }
@@ -219,7 +235,7 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         } else {
             [.text(neutral)]
         }
-        let closed = rawMerchant.map { "\(clippedName($0)) te ha cobrado dos veces lo mismo en pocos minutos." } ?? neutral
+        let closed = closedMerchant.map { "\(clippedName($0)) te ha cobrado dos veces lo mismo en pocos minutos." } ?? neutral
         return build(
             title: "Posible cobro duplicado",
             open: open,
@@ -237,7 +253,7 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         } else {
             [.text(neutral)]
         }
-        let closed = rawMerchant.map { "\(clippedName($0)) te cobra más que antes." } ?? neutral
+        let closed = closedMerchant.map { "\(clippedName($0)) te cobra más que antes." } ?? neutral
         return build(
             title: "Una suscripción sube",
             open: open,
@@ -253,7 +269,7 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         } else {
             [.text(neutral)]
         }
-        let closed = rawMerchant.map { "\(clippedName($0)) te cobra menos que antes." } ?? neutral
+        let closed = closedMerchant.map { "\(clippedName($0)) te cobra menos que antes." } ?? neutral
         return build(
             title: "Una suscripción baja",
             open: open,
@@ -307,10 +323,10 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
             open = [.text(neutral)]
         }
         let closed: String
-        if let closedDay, let rawMerchant, let bank = f.bank?.displayName {
+        if let closedDay, let closedMerchant, let bank = f.bank?.displayName {
             closed = isPast
-                ? "\(closedDay) te cobraron \(clippedName(rawMerchant)) en \(bank) y no cabía en la cuenta."
-                : "\(closedDay) te cobran \(clippedName(rawMerchant)) en \(bank) y la cuenta se queda corta."
+                ? "\(closedDay) te cobraron \(clippedName(closedMerchant)) en \(bank) y no cabía en la cuenta."
+                : "\(closedDay) te cobran \(clippedName(closedMerchant)) en \(bank) y la cuenta se queda corta."
         } else {
             closed = neutral
         }
@@ -560,7 +576,13 @@ public func nyxMessage(for o: NyxObservation, now: Date, calendar: Calendar) -> 
         if let rawMerchant {
             let m = clippedName(rawMerchant)
             let text = "Te he avisado varias veces de pagos en \(m) y los has descartado. Si quieres, dejo de avisarte de ese comercio."
-            return build(title: "¿Silencio \(m)?", open: [.text(text)], closed: text, neutral: neutral,
+            // Con el ojo cerrado, el nombre solo si es una tienda (nunca el de una persona).
+            let closedText = closedMerchant.map {
+                "Te he avisado varias veces de pagos en \(clippedName($0)) y los has descartado. Si quieres, dejo de avisarte de ese comercio."
+            } ?? neutral
+            return build(title: "¿Silencio \(m)?",
+                         closedTitle: closedMerchant.map { "¿Silencio \(clippedName($0))?" } ?? "¿Silencio este comercio?",
+                         open: [.text(text)], closed: closedText, neutral: neutral,
                          actions: [.muteMerchant(rawMerchant)])
         }
         return build(title: "¿Silencio este comercio?", open: [.text(neutral)], closed: neutral, neutral: neutral, actions: [])

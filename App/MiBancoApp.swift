@@ -26,6 +26,9 @@ struct MiBancoApp: App {
         // Actualización de bancos en segundo plano (tarea 10): mejor esfuerzo, la decide el sistema.
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
             await BackgroundRefresh.run()
+            if !Task.isCancelled {
+                _ = await NyxEngine.shared.run(.background)
+            }
         }
     }
 }
@@ -40,6 +43,8 @@ extension RootView: Equatable {
             a.model === b.model && a.portfolio === b.portfolio && a.accountBook === b.accountBook
                 && a.briefing === b.briefing && a.speaker === b.speaker
                 && a.isLocked == b.isLocked && a.revealToken == b.revealToken && a.bannerID == b.bannerID
+                // Nyx fase 2, ronda 2 (I-1): el fin del arranque NO entra aquí (no vuelve a evaluar Inicio); va por
+                // `NyxState.shellSettled`, que solo lee la franja del botón.
         }
     }
 }
@@ -168,8 +173,14 @@ private struct AppShellView: View {
             let layers = shell.layers(liveScene: coverScene)
             return ZStack {
                 #if DEBUG
-                if DemoMode.isActive { LaunchProbeView() }
+                if DemoMode.isActive {
+                    LaunchProbeView()
+                    if DemoMode.nyxScenario != nil { NyxEngineProbeView() }
+                }
+                if DemoMode.exposesSecurityProbe { SecurityProbeView() }
                 #endif
+                // C-6: mientras se graba o se duplica la pantalla, todo se dibuja con el ojo cerrado.
+                ScreenCaptureWatcher(preferences: preferences)
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,
                          isLocked: shell.showsLock, revealToken: homeRevealToken,
@@ -250,7 +261,17 @@ private struct AppShellView: View {
             }
             .task {
                 // Arranque en frío (tarea 10): solo tras superar el bloqueo y en primer plano.
-                await MainActor.run { BankSync.refreshOnOpen(isUnlocked: !shell.showsLock) }
+                await MainActor.run {
+                    BankSync.refreshOnOpen(isUnlocked: !shell.showsLock)
+                    #if DEBUG
+                    if !DemoMode.isActive || !DemoMode.resetsNyxMemory {
+                        NyxState.shared.reloadFromStore()
+                    }
+                    #else
+                    NyxState.shared.reloadFromStore()
+                    #endif
+                    runNyxOnOpenIfReady()
+                }
                 await logos.prewarm(domains: [])
                 #if DEBUG
                 if DemoMode.isActive {
@@ -332,6 +353,7 @@ private struct AppShellView: View {
                         privateMode: preferences.privateMode
                     )
                     BankSync.refreshOnOpen(isUnlocked: !shell.showsLock) // tarea 10
+                    runNyxOnOpenIfReady()
                     Task { await portfolio.refreshPrices(force: false) }
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
                     Task { await LiveActivityController.endStale() }
@@ -347,11 +369,16 @@ private struct AppShellView: View {
                     }
                 case .background:
                     speaker.stop()
+                    briefing.resetConversation()
                     BackgroundRefresh.schedule() // tarea 10
                     BankSync.ownerLeft() // Saldo 2 ronda 1: fuera la apertura apuntada
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
                 default:
                     speaker.stop()
+                    // Ronda 1 (C-1): el aviso de permiso que pidió Nyx no le hace olvidar la conversación.
+                    if !NyxPermissionPrompt.explains(phase) {
+                        briefing.resetConversation()
+                    }
                 }
             }
             // Avisos y voz al cambiar el ojo (SEC-06 y SEC-13):
@@ -371,6 +398,8 @@ private struct AppShellView: View {
                         await AlertPoster.removeDeliveredSensitiveNotifications()
                     }
                     await AlertScheduler.reschedule(for: model.state)
+                    let health = await NyxHealthProbe.current()
+                    await NyxNotifier.scheduleExpiryReminder(expiresAt: health.appExpiresAt, hidden: isHidden)
                 }
             }
             #if DEBUG
@@ -395,14 +424,27 @@ private struct AppShellView: View {
                     shell.apply(.lockSettingChanged(lockApplies: setting.applies, relocksOnBackground: setting.relocks))
                 }
             }
+            // Nyx fase 2, ronda 2 (I-1): como `hidesBrandSlot`, el fin del arranque y del fundido del bloqueo llega a Nyx
+            // por un observable que solo lee la franja; al llegar, sale el aviso de Nyx pendiente si lo hay.
+            .onChange(of: shell.showsLaunch || shell.lockFading, initial: true) { _, launching in
+                NyxState.shared.shellSettled = !launching
+                if !launching { NotificationCenter.default.post(name: .nyxDidDecide, object: nil) }
+            }
+            // C-4: los avisos con la app delante no salen como banner mientras el bloqueo está puesto.
+            .onChange(of: shell.showsLock, initial: true) { _, isLocked in LockPresence.shared.showsLock = isLocked }
             .onChange(of: shell.showsLock) { _, isLocked in
                 if isLocked {
                     speaker.stop()
+                    briefing.resetConversation()
                     BankSync.ownerLeft()
                 } else {
                     BankSync.isUnlockedNow = true
                     if scenePhase == .active { BankSync.refreshOnOpen(isUnlocked: true) }
+                    runNyxOnOpenIfReady()
                 }
+            }
+            .onChange(of: model.needsOnboarding) { _, needs in
+                if !needs { runNyxOnOpenIfReady() }
             }
             // La marca de la barra de Inicio se esconde mientras vuela la del arranque (`LaunchAnchor.flying`, que ponen
             // y quitan las propias capas que vuelan). Respaldo: sin ninguna de esas capas, nunca se queda escondida.
@@ -447,6 +489,17 @@ private struct AppShellView: View {
                 exitGeometry = ExitGeometry(id: exit.id, from: from)
             }
         }
+
+    /// Despierta el motor de Nyx en el momento `.open` solo cuando la app está activa, desbloqueada y fuera de la bienvenida.
+    private func runNyxOnOpenIfReady() {
+        guard !shell.showsLock, !model.needsOnboarding, coverScene == .active else { return }
+        #if DEBUG
+        if DemoMode.isActive, DemoMode.nyxScenario == nil { return }
+        #endif
+        Task {
+            _ = await NyxEngine.shared.run(.open(appActive: true))
+        }
+    }
 
     /// SEC-08: desactiva el bloqueo a conciencia cuando el iPhone no tiene código ni Face ID.
     /// Actualiza el ajuste y prepara `ShellState` para aplicarlo en el `unlockSucceeded` inmediato que lanza `LockView`.

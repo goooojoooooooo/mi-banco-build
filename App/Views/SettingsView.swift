@@ -14,6 +14,8 @@ struct SettingsView: View {
     @Binding var openAccountsRequest: Bool
     /// Pedido desde un aviso de consentimiento, el resumen o el reverso de una tarjeta: abre ese banco en «Bancos».
     @Binding var openBankRequest: BankID?
+    /// Pedido desde Nyx («Abrir la guía»): abre la guía de avisos de ese banco en su último paso guardado.
+    @Binding var openGuideTrackRequest: GuideTrack?
     /// Copia de seguridad e importación: abren la hoja raíz y el selector de archivos único (U55).
     var present: (RootSheet) -> Void = { _ in }
     var requestImport: (ImportKind) -> Void = { _ in }
@@ -50,6 +52,7 @@ struct SettingsView: View {
     @State private var savingsScrollCovered = false
     private static let savingsRowID = "settings-savings-row"
     @State private var pushedBank: BankID?
+    @State private var pushedGuideTrack: GuideTrack?
     @State private var showConnectionGuide = false
     @FocusState private var focused: BankID?
     #if DEBUG
@@ -116,6 +119,7 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings-alerts-guide")
                         .listRowBackground(Theme.grouped)
+                        LockScreenPreviewsRow() // C-3: solo con previsualizaciones «Siempre».
                     } header: {
                         SettingsHeader("Avisos")
                     }
@@ -185,6 +189,7 @@ struct SettingsView: View {
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
                         }
+                        KeyFileReminderRow() // C-1: una vez, si la clave ya está y el .pem no se dio por borrado.
                     } header: {
                         SettingsHeader("Bancos")
                     } footer: {
@@ -268,7 +273,7 @@ struct SettingsView: View {
 
                 InvestmentsSection(portfolio: portfolio, importTradeRepublic: importTradeRepublic)
 
-                AssistantSettingsSection(briefing: briefing)
+                AssistantSettingsSection(briefing: briefing, present: present)
 
                 BackupSection(model: model, portfolio: portfolio, present: present, importBackup: importBackup)
 
@@ -298,6 +303,7 @@ struct SettingsView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .listSectionSpacing(.compact)
                 .background(Theme.canvas.ignoresSafeArea())
+                .nyxDockInset()
                 // Si una ficha la tapaba, la lista se desplaza al volver a verse (`onAppear` tras cerrarse la ficha).
                 .onAppear { scrollToSavingsQuestion(savingsProxy) }
                 .onChange(of: savingsScrollRequest) { _, _ in scrollToSavingsQuestion(savingsProxy) }
@@ -309,6 +315,9 @@ struct SettingsView: View {
             }
             .navigationDestination(item: $pushedBank) { bank in
                 BankLinkView(model: model, portfolio: portfolio, bank: bank, present: present, requestImport: requestImport)
+            }
+            .navigationDestination(item: $pushedGuideTrack) { track in
+                GuideStepView(track: track, model: model, resume: preferences.guideResume(track))
             }
             .navigationDestination(isPresented: $showConnectionGuide) {
                 ConnectionGuideView(model: model, requestImport: requestImport)
@@ -327,6 +336,7 @@ struct SettingsView: View {
             applyFocusRequest()
             applyAccountsRequest()
             applyBankRequest()
+            applyGuideTrackRequest()
             openSavingsQuestion()
             BankSyncStatus.shared.reloadRequiredPSUHeaders(cachedASPSPs: BankConnector.shared.cachedASPSPs)
             if BankSync.isEnabled,
@@ -349,6 +359,7 @@ struct SettingsView: View {
         .onChange(of: SavingsQuestionRoute.shared.pending) { _, _ in openSavingsQuestion() }
         .onChange(of: openAccountsRequest) { _, _ in applyAccountsRequest() }
         .onChange(of: openBankRequest) { _, _ in applyBankRequest() }
+        .onChange(of: openGuideTrackRequest) { _, _ in applyGuideTrackRequest() }
         // Un intent puede cambiar un saldo con Ajustes abierto: los campos sin tocar lo reflejan.
         .onChange(of: model.snapshot.balances) { _, _ in refreshUntouched() }
         .onChange(of: focused) { old, _ in
@@ -536,6 +547,12 @@ struct SettingsView: View {
         guard let bank = openBankRequest else { return }
         openBankRequest = nil
         pushedBank = bank
+    }
+
+    private func applyGuideTrackRequest() {
+        guard let track = openGuideTrackRequest else { return }
+        openGuideTrackRequest = nil
+        pushedGuideTrack = track
     }
 
     private func applyFocusRequest() {

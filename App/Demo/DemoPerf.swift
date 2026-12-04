@@ -45,6 +45,13 @@ extension DemoMode {
     @ObservationIgnored private var gaps: [Double] = []
     /// Dónde cae cada hueco: milisegundos desde el desbloqueo hasta el fotograma que lo cierra.
     @ObservationIgnored private var gapEnds: [Double] = []
+    /// Seguridad pro, ronda 2: cada hueco en tiempo absoluto (fotograma anterior, fotograma que lo cierra) y los tramos en
+    /// que el hilo principal de la app estuvo trabajando (de despertar el bucle a volver a dormir, incluida la confirmación
+    /// de Core Animation). Sirve para saber si en el peor hueco trabajaba la app o no.
+    @ObservationIgnored private var gapSpans: [(from: CFTimeInterval, to: CFTimeInterval)] = []
+    @ObservationIgnored private var busy: [(from: CFTimeInterval, to: CFTimeInterval)] = []
+    @ObservationIgnored private var busySince: CFTimeInterval?
+    @ObservationIgnored private var loopObservers: [CFRunLoopObserver] = []
     @ObservationIgnored private var builds: [(at: CFTimeInterval, mainMs: Double, totalMs: Double)] = []
     @ObservationIgnored private var launchBuilds = 0
     @ObservationIgnored private var launchMainMs = 0.0
@@ -84,11 +91,33 @@ extension DemoMode {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
+        // El primero en enterarse de que el bucle despierta y el último antes de que duerma (tras la confirmación de CA).
+        let wake = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, Int.min) { _, _ in
+            MainActor.assumeIsolated { PerfProbe.shared.loopWoke() }
+        }
+        let sleep = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { _, _ in
+            MainActor.assumeIsolated { PerfProbe.shared.loopSleeps() }
+        }
+        for observer in [wake, sleep].compactMap({ $0 }) {
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            loopObservers.append(observer)
+        }
+        busySince = CACurrentMediaTime()
         Task { [weak self] in
             // Con la carrera de la llegada se espera más: la relectura repetida tras la llegada acaba hacia los 3,8 s.
             try? await Task.sleep(for: .seconds(DemoMode.racesArrival ? 4.5 : Self.window + 0.2))
             self?.publish()
         }
+    }
+
+    private func loopWoke() {
+        if busySince == nil { busySince = CACurrentMediaTime() }
+    }
+
+    private func loopSleeps() {
+        guard let since = busySince else { return }
+        busy.append((since, CACurrentMediaTime()))
+        busySince = nil
     }
 
     private func frame(_ link: CADisplayLink) {
@@ -97,6 +126,7 @@ extension DemoMode {
         if let lastFrame, t - revealAt <= Self.window {
             gaps.append((t - lastFrame) * 1_000)
             gapEnds.append((t - revealAt) * 1_000)
+            gapSpans.append((lastFrame, t))
         }
         lastFrame = t
     }
@@ -106,6 +136,18 @@ extension DemoMode {
         published = true
         link?.invalidate()
         link = nil
+        for observer in loopObservers { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        loopObservers = []
+        if let since = busySince { busy.append((since, CACurrentMediaTime())); busySince = nil }
+        // Trabajo del hilo principal dentro del peor hueco y el tramo más largo de trabajo de toda la ventana.
+        let worstIndex = gaps.indices.max { gaps[$0] < gaps[$1] }
+        func overlap(_ a: CFTimeInterval, _ b: CFTimeInterval) -> Double {
+            busy.reduce(0.0) { $0 + max(0.0, min($1.to, b) - max($1.from, a)) } * 1_000
+        }
+        let mainInWorst = worstIndex.map { overlap(gapSpans[$0].from, gapSpans[$0].to) } ?? 0
+        let windowEnd = (revealAt ?? 0) + Self.window
+        let inWindow = busy.filter { $0.from >= (revealAt ?? 0) && $0.from <= windowEnd }
+        let longest = inWindow.max { ($0.to - $0.from) < ($1.to - $1.from) }
         let worst = gaps.max() ?? 0
         let frame = gaps.sorted().dropLast(gaps.count / 2).last ?? 0
         let limit = 2.5 * max(frame, 8)
@@ -126,6 +168,9 @@ extension DemoMode {
             "publicadasEn=\(publishedAt.isEmpty ? "-" : publishedAt)",
             "marcas=\(marks.isEmpty ? "-" : marks.joined(separator: ","))", "llegada=\(raceCheck?() ?? "-")",
             "arranqueReconstrucciones=\(launchBuilds)", "arranquePrincipalMs=\(r(launchMainMs))",
+            "principalEnPeorHuecoMs=\(r(mainInWorst))",
+            "bloqueMaxMs=\(longest.map { r(($0.to - $0.from) * 1_000) } ?? "-")",
+            "bloqueMaxEn=\(longest.map { r(($0.to - reveal) * 1_000) } ?? "-")",
         ].joined(separator: ";")
     }
 

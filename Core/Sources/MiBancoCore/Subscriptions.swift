@@ -9,9 +9,11 @@ public struct Subscription: Equatable, Sendable, Identifiable {
     public let previousAmountCents: Int?
     public let lastDate: Date
     public let nextDate: Date
+    /// Asistente y ojo: true si los cargos van a una persona (`hasPersonCounterparty`): con el ojo cerrado no se nombra.
+    public let isPerson: Bool
 
     public init(id: String, merchant: String, bank: BankID, amountCents: Int, previousAmountCents: Int?,
-                lastDate: Date, nextDate: Date) {
+                lastDate: Date, nextDate: Date, isPerson: Bool = false) {
         self.id = id
         self.merchant = merchant
         self.bank = bank
@@ -19,6 +21,7 @@ public struct Subscription: Equatable, Sendable, Identifiable {
         self.previousAmountCents = previousAmountCents
         self.lastDate = lastDate
         self.nextDate = nextDate
+        self.isPerson = isPerson
     }
 }
 
@@ -61,7 +64,7 @@ public func detectSubscriptions(in movements: [Movement], now: Date, calendar: C
         result.append(Subscription(
             id: key, merchant: last.merchant ?? key, bank: last.bank, amountCents: latest,
             previousAmountCents: previous == latest ? nil : previous, lastDate: last.date,
-            nextDate: nextDate))
+            nextDate: nextDate, isPerson: sorted[chainStart...].contains(where: hasPersonCounterparty)))
     }
     return result.sorted { a, b in
         if a.nextDate != b.nextDate { return a.nextDate < b.nextDate }

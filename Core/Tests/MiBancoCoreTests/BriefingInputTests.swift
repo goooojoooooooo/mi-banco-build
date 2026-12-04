@@ -474,7 +474,7 @@ private func subscription(_ bank: BankID, _ name: String, _ cents: Int, _ first:
         var state = LedgerState()
         state.balances[.rev] = ManualBalance(cents: 500, setAt: nov(20, 8), origin: .bank)
         let warnings = input(state).attention.compactMap { item -> String? in
-            if case .warning(let title, _) = item { return title }
+            if case .warning(let title, _, _) = item { return title }
             return nil
         }
         #expect(warnings == ["Saldo bajo en Revolut"])

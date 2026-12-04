@@ -9,14 +9,18 @@ public struct UpcomingCharge: Equatable, Sendable {
     /// (`date`) y se resta igual, y `dueDate` guarda cuándo debía cobrarse.
     public let overdue: Bool
     public let dueDate: Date?
+    /// Asistente y ojo: true si el cobro es un pago periódico a una persona: con el ojo cerrado no se nombra.
+    public let isPerson: Bool
 
-    public init(name: String, bank: BankID, cents: Int, date: Date, overdue: Bool = false, dueDate: Date? = nil) {
+    public init(name: String, bank: BankID, cents: Int, date: Date, overdue: Bool = false, dueDate: Date? = nil,
+                isPerson: Bool = false) {
         self.name = name
         self.bank = bank
         self.cents = cents
         self.date = date
         self.overdue = overdue
         self.dueDate = dueDate
+        self.isPerson = isPerson
     }
 }
 

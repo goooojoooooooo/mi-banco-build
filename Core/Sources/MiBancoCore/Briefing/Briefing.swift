@@ -203,6 +203,39 @@ func clippedName(_ name: String) -> String {
     name.count <= maxMerchantNameLength ? name : String(name.prefix(maxMerchantNameLength - 1)) + "…"
 }
 
+// MARK: Personas con el ojo cerrado
+
+// Asistente y ojo: con el ojo cerrado (o la pantalla grabándose) ninguna línea nombra a una PERSONA. La línea que la
+// nombra lleva su variante cerrada, sin el nombre y sin cifras, con el vocabulario de los avisos con el ojo cerrado
+// («Pago a una persona», `personHeadline`). La elige quien dibuja o lee (`BriefingLine.shownParts`). Las tiendas y
+// empresas conservan su nombre (sin variante cerrada: se tapan sus cifras, como siempre).
+
+/// «Ingreso de una persona en Revolut.» / «Pago a una persona con Revolut.», o nil si la contraparte no es una persona.
+func personClosedParts(_ isPerson: Bool, kind: MovementKind, bank: BankID) -> [BriefingPart]? {
+    guard isPerson else { return nil }
+    return [.text("\(personHeadline(kind: kind)) \(kind == .income ? "en" : "con") \(bank.displayName).")]
+}
+
+/// La variante cerrada de un movimiento que nombra a su contraparte (nil si no es una persona).
+func personClosedParts(for m: Movement) -> [BriefingPart]? {
+    personClosedParts(hasPersonCounterparty(m), kind: m.kind, bank: m.bank)
+}
+
+/// Un cobro próximo que es un pago periódico a una persona.
+func chargeToPersonClosedParts(bank: BankID) -> [BriefingPart] {
+    [.text("Próximo pago a una persona en \(bank.displayName).")]
+}
+
+/// Un ingreso previsto que viene de una persona.
+func expectedFromPersonClosedParts(bank: BankID) -> [BriefingPart] {
+    [.text("Ingreso previsto de una persona en \(bank.displayName).")]
+}
+
+/// Falta de saldo por un pago próximo a una persona (sin el nombre ni las cifras).
+func shortfallToPersonClosedParts(bank: BankID) -> [BriefingPart] {
+    [.text("Viene un pago a una persona en \(bank.displayName) y el saldo no llega.")]
+}
+
 // MARK: Secciones
 
 private func moneyLines(_ input: BriefingInput, quiet: Bool, fullLists: Bool = false) -> [BriefingLine] {
@@ -258,7 +291,8 @@ private func happenedLines(_ input: BriefingInput) -> [BriefingLine] {
         lines.append(BriefingLine(id: "in-\(item.id.uuidString)",
                                   parts: [.text("Entró \(clippedName(item.name)): "), .amount(item.cents),
                                           .text(" en \(item.bank.displayName)")],
-                                  action: .openMovement(item.id)))
+                                  action: .openMovement(item.id),
+                                  closedParts: personClosedParts(item.isPerson, kind: .income, bank: item.bank)))
     }
     if input.income.count > maxListedPerKind {
         let rest = input.income.dropFirst(maxListedPerKind)
@@ -269,7 +303,8 @@ private func happenedLines(_ input: BriefingInput) -> [BriefingLine] {
         lines.append(BriefingLine(id: "out-\(item.id.uuidString)",
                                   parts: [.text("\(clippedName(item.name)): "), .amount(item.cents),
                                           .text(" con \(item.bank.displayName)")],
-                                  action: .openMovement(item.id)))
+                                  action: .openMovement(item.id),
+                                  closedParts: personClosedParts(item.isPerson, kind: .payment, bank: item.bank)))
     }
     if input.payments.count > maxListedPerKind {
         let rest = input.payments.dropFirst(maxListedPerKind)
@@ -288,14 +323,16 @@ private func upcomingLines(_ input: BriefingInput, calendar: Calendar, quiet: Bo
     if !quiet, let expected = input.expected {
         let day = "\(weekdayName(expected.date, calendar)) \(calendar.component(.day, from: expected.date))"
         lines.append(BriefingLine(id: "expected", parts: [.text("Hacia el \(day): \(clippedName(expected.name)), unos "), .amount(expected.cents),
-                                                          .text(" en \(expected.bank.displayName)")]))
+                                                          .text(" en \(expected.bank.displayName)")],
+                                  closedParts: expected.isPerson ? expectedFromPersonClosedParts(bank: expected.bank) : nil))
     }
     for (i, charge) in input.upcoming.enumerated() {
         if quiet, !fullLists, dayDistance(from: input.now, to: charge.date, calendar) > 1 { continue }
         lines.append(BriefingLine(id: "upcoming-\(i)",
                                   parts: [.text("\(dayLabel(charge.date, now: input.now, calendar)): \(clippedName(charge.name)), "),
                                           .amount(charge.cents),
-                                          .text(" en \(charge.bank.displayName)" + (overdueNote(charge, calendar: calendar).map { " (\($0))" } ?? ""))]))
+                                          .text(" en \(charge.bank.displayName)" + (overdueNote(charge, calendar: calendar).map { " (\($0))" } ?? ""))],
+                                  closedParts: charge.isPerson ? chargeToPersonClosedParts(bank: charge.bank) : nil))
     }
     return lines
 }
@@ -323,8 +360,9 @@ private func attentionLines(_ input: BriefingInput, calendar: Calendar) -> [Brie
         case .budgetExceeded(let name, let spent, let limit):
             return BriefingLine(id: id, parts: [.text("Te has pasado en \(name): "), .amount(spent), .text(" de "), .amount(limit), .text(".")],
                                 action: .openBudgets)
-        case .warning(let title, let detail):
-            return BriefingLine(id: id, parts: [.text(detail.map { "\(title). \($0)" } ?? title)])
+        case .warning(let title, let detail, let closed):
+            return BriefingLine(id: id, parts: [.text(detail.map { "\(title). \($0)" } ?? title)],
+                                closedParts: closed.map { [.text($0)] })
         }
     }
 }
@@ -458,7 +496,8 @@ private func tipLine(_ input: BriefingInput, calendar: Calendar, shortfallOnly: 
             parts += [.text(". Pásale "), .amount(s.suggestedCents), .text(" antes.")]
         }
         return BriefingLine(id: "tip-shortfall", parts: parts,
-                            action: .moveMoney(from: s.suggestedFrom, to: s.bank, cents: s.suggestedCents))
+                            action: .moveMoney(from: s.suggestedFrom, to: s.bank, cents: s.suggestedCents),
+                            closedParts: s.charge.isPerson ? shortfallToPersonClosedParts(bank: s.bank) : nil)
     }
     if shortfallOnly { return nil }
     // Nunca «unos 0 € al día»: si lo que sale por día no llega a medio euro, esa línea no se escribe.

@@ -6,12 +6,15 @@ public struct ExpectedIncome: Equatable, Sendable {
     public let bank: BankID
     public let cents: Int
     public let date: Date
+    /// Asistente y ojo: true si el ingreso viene de una persona (`hasPersonCounterparty`): con el ojo cerrado no se nombra.
+    public let isPerson: Bool
 
-    public init(name: String, bank: BankID, cents: Int, date: Date) {
+    public init(name: String, bank: BankID, cents: Int, date: Date, isPerson: Bool = false) {
         self.name = name
         self.bank = bank
         self.cents = cents
         self.date = date
+        self.isPerson = isPerson
     }
 }
 
@@ -52,7 +55,7 @@ public func expectedIncome(in state: LedgerState, now: Date, calendar: Calendar)
         let next = nextAnchoredMonthlyDate(last: last.date, priorDates: matches.map(\.date), calendar: calendar, fixedHour: 12)
         guard next > now else { continue }
         let candidate = ExpectedIncome(name: last.merchant ?? last.bank.displayName, bank: last.bank,
-                                       cents: last.amountCents, date: next)
+                                       cents: last.amountCents, date: next, isPerson: hasPersonCounterparty(last))
         if let incumbent = best {
             if candidate.date < incumbent.date || (candidate.date == incumbent.date && candidate.cents > incumbent.cents) { best = candidate }
         } else {

@@ -269,6 +269,11 @@ private func resolveMonth(_ month: AssistantMonth, now: Date, calendar: Calendar
                          isCurrent: isCurrent, isFuture: isFuture, phrase: phrase, bareName: bareName)
 }
 
+/// El mes de una frase con el ojo cerrado: sin cifras («en octubre de 2025» → «ese mes»).
+private func closedMonthPhrase(_ month: ResolvedMonth) -> String {
+    month.phrase.contains(where: \.isNumber) ? "ese mes" : month.phrase
+}
+
 private func previousMonthName(before monthStart: Date, calendar: Calendar) -> String {
     let prev = calendar.date(byAdding: .month, value: -1, to: monthStart) ?? monthStart
     let idx = (calendar.component(.month, from: prev) - 1 + 12) % 12
@@ -402,6 +407,8 @@ private func spendingAnswer(month: AssistantMonth, category: SpendingCategory?, 
             rawDisplay = merchant
         }
         let display = clippedName(rawDisplay)
+        // Asistente y ojo: con el ojo cerrado no se repite el nombre de una persona (tampoco si lo trae la pregunta).
+        let closedPhrase = closedMonthPhrase(resolved)
         guard !matched.isEmpty else {
             // U2: si el comercio no existe en ningún movimiento del libro entero, no afirmar «no tienes pagos en X».
             let existsInLedger = state.movements.contains { m in
@@ -413,21 +420,37 @@ private func spendingAnswer(month: AssistantMonth, category: SpendingCategory?, 
                     AssistantChip(id: "cat-supermercado", label: "¿Cuánto llevo en Supermercado?"),
                     AssistantChip(id: "cat-comerFuera", label: "¿Cuánto llevo en Comer fuera?"),
                 ]
+                // El nombre sale de la pregunta y no está en el libro: no se sabe si es una persona. Con el ojo cerrado
+                // solo se repite si es una tienda que el directorio conoce sin ambigüedad.
+                let knownShop = subscriptionShopName(display, counterparty: nil) != nil
                 return ([BriefingLine(id: "spend-merchant-not-found",
-                                      parts: [.text("No encuentro pagos a nombre de «\(display)».")])], unknownChips)
+                                      parts: [.text("No encuentro pagos a nombre de «\(display)».")],
+                                      closedParts: knownShop ? nil : [.text("No encuentro pagos a ese nombre.")])],
+                        unknownChips)
             }
             let line = resolved.isCurrent
                 ? "Este mes no tienes pagos en \(display)\(bankSuffix)."
                 : "No tienes pagos en \(display)\(bankSuffix) \(resolved.phrase)."
-            return ([BriefingLine(id: "spend-merchant-empty", parts: [.text(line)])], [])
+            let isPerson = state.movements.contains { m in
+                m.kind == .payment && movementMatchesMerchant(m, queryKey: key, queryDomain: qDomain) && hasPersonCounterparty(m)
+            }
+            let closedLine = resolved.isCurrent
+                ? "Este mes no tienes pagos a esa persona\(bankSuffix)."
+                : "No tienes pagos a esa persona\(bankSuffix) \(closedPhrase)."
+            return ([BriefingLine(id: "spend-merchant-empty", parts: [.text(line)],
+                                  closedParts: isPerson ? [.text(closedLine)] : nil)], [])
         }
         let total = matched.reduce(0) { $0 + abs($1.amountCents) }
         let countText = "(\(matched.count) \(assistantPlural(matched.count, "pago", "pagos")))"
         let headParts: [BriefingPart] = resolved.isCurrent
             ? [.text("Este mes llevas "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
             : [.text("\(assistantCapitalized(resolved.phrase)) gastaste "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
+        let closedHead = resolved.isCurrent
+            ? "Este mes has hecho pagos a esa persona\(bankSuffix)."
+            : "\(assistantCapitalized(closedPhrase)) hiciste pagos a esa persona\(bankSuffix)."
         var lines = [BriefingLine(id: "spend-merchant", parts: headParts,
-                                  action: matched.count == 1 ? .openMovement(matched[0].id) : nil)]
+                                  action: matched.count == 1 ? .openMovement(matched[0].id) : nil,
+                                  closedParts: matched.contains(where: hasPersonCounterparty) ? [.text(closedHead)] : nil)]
         if matched.count > 1 {
             for m in matched.prefix(3) {
                 lines.append(BriefingLine(id: "spend-merchant-\(m.id.uuidString)",
@@ -539,7 +562,7 @@ private func biggestPaymentsAnswer(month: AssistantMonth, state: LedgerState, no
         lines.append(BriefingLine(id: "big-\(m.id.uuidString)",
                                   parts: [.text("\(name): "), .amount(abs(m.amountCents)),
                                           .text(" (\(assistantShortDate(m.date, calendar)) · \(m.bank.displayName))")],
-                                  action: .openMovement(m.id)))
+                                  action: .openMovement(m.id), closedParts: personClosedParts(for: m)))
     }
     return lines
 }
@@ -588,7 +611,8 @@ private func subscriptionsAnswer(state: LedgerState, now: Date, calendar: Calend
         }
         lines.append(BriefingLine(id: "sub-\(sub.bank.rawValue)-\(sub.id)",
                                   parts: [.text("\(clippedName(sub.merchant)): "), .amount(sub.amountCents),
-                                          .text(" en \(sub.bank.displayName) · \(whenText)")]))
+                                          .text(" en \(sub.bank.displayName) · \(whenText)")],
+                                  closedParts: sub.isPerson ? [.text("Pago mensual a una persona en \(sub.bank.displayName).")] : nil))
     }
     if subs.count > 5 {
         lines.append(BriefingLine(id: "sub-rest", parts: [.text("Y \(subs.count - 5) más.")]))
@@ -613,7 +637,8 @@ private func upcomingChargesAnswer(bank: BankID?, state: LedgerState, book: Acco
         let note = overdueNote(charge, calendar: calendar).map { " (\($0))" } ?? ""
         lines.append(BriefingLine(id: "up-charge-\(i)",
                                   parts: [.text("\(assistantDayOrShortDate(charge.date, now: now, calendar)): \(clippedName(charge.name)), "),
-                                          .amount(charge.cents), .text(" en \(charge.bank.displayName)\(note)")]))
+                                          .amount(charge.cents), .text(" en \(charge.bank.displayName)\(note)")],
+                                  closedParts: charge.isPerson ? chargeToPersonClosedParts(bank: charge.bank) : nil))
     }
     if charges.count > 5 {
         let rem = charges.count - 5
@@ -623,7 +648,8 @@ private func upcomingChargesAnswer(bank: BankID?, state: LedgerState, book: Acco
     for (i, inc) in expected.enumerated() {
         lines.append(BriefingLine(id: "up-expected-\(i)",
                                   parts: [.text("Hacia el \(assistantShortDate(inc.date, calendar)): \(clippedName(inc.name)), unos "),
-                                          .amount(inc.cents), .text(" en \(inc.bank.displayName)")]))
+                                          .amount(inc.cents), .text(" en \(inc.bank.displayName)")],
+                                  closedParts: inc.isPerson ? expectedFromPersonClosedParts(bank: inc.bank) : nil))
     }
 
     // Comprobación de faltas de saldo: pasamos los cobros de TODOS los bancos (C3) en el horizonte de 7 días
@@ -713,7 +739,8 @@ func shortfallLine(id: String, shortfall s: Shortfall, now: Date, calendar: Cale
     } else {
         parts += [.text(". Pásale "), .amount(s.suggestedCents), .text(" antes.")]
     }
-    return BriefingLine(id: id, parts: parts, action: .moveMoney(from: s.suggestedFrom, to: s.bank, cents: s.suggestedCents))
+    return BriefingLine(id: id, parts: parts, action: .moveMoney(from: s.suggestedFrom, to: s.bank, cents: s.suggestedCents),
+                        closedParts: s.charge.isPerson ? shortfallToPersonClosedParts(bank: s.bank) : nil)
 }
 
 // MARK: 6. Presupuestos
@@ -787,7 +814,7 @@ private func incomeAnswer(month: AssistantMonth, state: LedgerState, now: Date, 
         lines.append(BriefingLine(id: "inc-\(m.id.uuidString)",
                                   parts: [.text("\(name): "), .amount(m.amountCents),
                                           .text(" en \(m.bank.displayName) (\(assistantShortDate(m.date, calendar)))")],
-                                  action: .openMovement(m.id)))
+                                  action: .openMovement(m.id), closedParts: personClosedParts(for: m)))
     }
     if entries.count > 3 {
         let rest = entries.count - 3

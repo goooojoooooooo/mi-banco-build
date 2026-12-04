@@ -31,10 +31,10 @@ private func memoryWithPerson() -> NyxMemory {
     return mem
 }
 
-private func seen(privateMode: Bool) -> AssistantAnswer {
+private func seen() -> AssistantAnswer {
     var conv = NyxConversation()
     return nyxAnswer("¿Qué has visto?", conversation: &conv, modelIntent: nil, memory: memoryWithPerson(), health: [],
-                     state: state, portfolio: nil, book: AccountBook(), privateMode: privateMode,
+                     state: state, portfolio: nil, book: AccountBook(),
                      now: nov(24, 12), calendar: cal).answer
 }
 
@@ -43,10 +43,10 @@ private let healthObs = [
                    facts: NyxFacts(bank: .rev, day: nov(27), days: 3)),
 ]
 
-private func status(privateMode: Bool) -> AssistantAnswer {
+private func status() -> AssistantAnswer {
     var conv = NyxConversation()
     return nyxAnswer("¿Va todo bien con la app?", conversation: &conv, modelIntent: nil, memory: NyxMemory(),
-                     health: healthObs, state: state, portfolio: nil, book: AccountBook(), privateMode: privateMode,
+                     health: healthObs, state: state, portfolio: nil, book: AccountBook(),
                      now: nov(24, 12), calendar: cal).answer
 }
 
@@ -55,14 +55,16 @@ private func texts(_ answer: AssistantAnswer, hidden: Bool) -> [String] {
 }
 
 @Suite struct NyxOjoAlDibujarTests {
-    @Test func laRespuestaEsLaMismaPregunteConElOjoAbiertoOCerrado() {
-        // Lo que se guarda no depende del ojo del momento de preguntar: lo decide el dibujo.
-        #expect(seen(privateMode: true) == seen(privateMode: false))
-        #expect(status(privateMode: true) == status(privateMode: false))
+    @Test func laRespuestaLlevaLasDosVariantesSinSaberElOjo() {
+        // Asistente y ojo (m-1): `nyxAnswer` ya no recibe el ojo (no puede llegar tapada ni destapada); lo que se guarda
+        // lleva las dos variantes de la línea de la persona y lo decide el dibujo.
+        let person = seen().lines.first { render($0.parts, .plain).contains("Lucía Gómez") }
+        #expect(person?.closedParts != nil)
+        #expect(person.map { render($0.shownParts(hidden: true), .plain) } == "Pago grande con Revolut.")
     }
 
     @Test func conElOjoCerradoAlDibujarNoQuedaNiNombreNiCifra() {
-        let answer = seen(privateMode: false)
+        let answer = seen()
         let closed = texts(answer, hidden: true)
         #expect(closed.first == "Esto es lo que he visto desde el viernes:")
         #expect(closed.contains("Pago grande con Revolut."))
@@ -80,18 +82,18 @@ private func texts(_ answer: AssistantAnswer, hidden: Bool) -> [String] {
 
     @Test func alAbrirElOjoVuelveLoQueSeHabriaVisto() {
         // Preguntado con el ojo cerrado: al abrirlo, el dueño ve el nombre, el importe y la fecha.
-        let open = texts(seen(privateMode: true), hidden: false)
+        let open = texts(seen(), hidden: false)
         #expect(open.first == "Esto es lo que he visto desde el 20 nov:")
         #expect(open.contains { $0.contains("Lucía Gómez") && $0.contains("600,00") })
-        let health = texts(status(privateMode: true), hidden: false)
-        #expect(health == texts(status(privateMode: false), hidden: false))
-        for line in texts(status(privateMode: false), hidden: true) {
+        let health = texts(status(), hidden: false)
+        #expect(health == texts(status(), hidden: false))
+        for line in texts(status(), hidden: true) {
             #expect(!line.contains { $0.isNumber }, "Salud con cifra con el ojo cerrado: \(line)")
         }
     }
 
     @Test func laVozLeeLaVarianteDelOjoDelMomento() {
-        let answer = seen(privateMode: false)
+        let answer = seen()
         let closed = spokenAssistantAnswer(answer, privateMode: true)
         #expect(!closed.contains("Lucía") && !closed.contains("Gómez"), "\(closed)")
         #expect(!closed.contains { $0.isNumber }, "\(closed)")

@@ -62,8 +62,6 @@ struct BriefingSheet: View {
     @State private var briefingScroll = ScrollPosition(idType: Never.self)
     /// Ronda 3: aire mínimo entre la respuesta y la barra de abajo.
     static let answerClearance: CGFloat = 8
-    /// Animaciones 4: el hueco de las barras compactas de la escucha dentro del campo (7 barras de 3 pt, más aire).
-    static let listeningWaveWidth: CGFloat = 45
     @State private var didAutoRead = false
 
     init(
@@ -201,9 +199,6 @@ struct BriefingSheet: View {
                                 } action: {
                                     answerReveal.bar = $0
                                     scheduleAnswerRevealCheck()
-                                    #if DEBUG
-                                    AnimProbe.shared.nyxBarTop($0.top)
-                                    #endif
                                 }
                         }
                     }
@@ -218,9 +213,6 @@ struct BriefingSheet: View {
                     .scrollPosition($briefingScroll)
                     .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
                         answerReveal.offsetY = geometry.contentOffset.y
-                        #if DEBUG
-                        AnimProbe.shared.nyxListOffset(geometry.contentOffset.y)
-                        #endif
                         answerReveal.maxOffsetY = geometry.contentSize.height + geometry.contentInsets.bottom
                             - geometry.containerSize.height
                         scheduleAnswerRevealCheck()
@@ -847,27 +839,8 @@ struct BriefingSheet: View {
                     .submitLabel(.send)
                     .onSubmit { submitQuestion(scrollProxy: scrollProxy) }
                     .padding(.leading, 14)
-                    // Animaciones 4: mientras escucha, el texto dictado no pasa por debajo de las barras.
-                    .padding(.trailing, listener.isListening ? Self.listeningWaveWidth : 0)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("assistant-question-field")
-                    // Animaciones 4: mientras Nyx escucha, unas barras compactas junto al micrófono siguen la voz del
-                    // dueño. Dentro del alto de la fila: nada crece ni se mueve (ni la lista, ni la barra de abajo, ni
-                    // «Vale»); solo aparecen y se van fundiéndose. Hablando, las de siempre van encima de «Vale»: nunca
-                    // dos ondas a la vez. Solo la onda lee el nivel.
-                    .overlay(alignment: .trailing) {
-                        if NyxListener.isAvailable {
-                            let listening = listener.isListening && !speaker.isSpeaking
-                            VoiceWave(speaking: listening, height: 20, voice: listener.voiceLevel, bars: 7, barWidth: 3,
-                                      spacing: 3)
-                                .frame(width: Self.listeningWaveWidth - 6)
-                                .opacity(listening ? 1 : 0)
-                                .animation(motion.fade, value: listening)
-                                #if DEBUG
-                                .onChange(of: listening) { _, now in if now { AnimProbe.shared.listeningWaves += 1 } }
-                                #endif
-                        }
-                    }
 
                 if NyxListener.isAvailable {
                     Button {

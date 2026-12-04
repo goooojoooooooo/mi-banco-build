@@ -16,18 +16,6 @@ extension DemoMode {
 
     /// `-MiBancoDemoAnimNothingNew`: la vista previa de extracto de la demo (`-MiBancoDemoImport`) trae solo filas que se
     /// ignoran: «Nada nuevo que importar».
-    /// `-MiBancoDemoAnimBankArrival <s>`: s segundos después de abrir la pantalla de un banco llega un movimiento por el
-    /// camino de siempre (`demoSimulateArrival`: un pago de Cartera a imagin; con `-MiBancoDemoArrivalIncome`, un ingreso
-    /// en Revolut). Una sola vez por pantalla montada.
-    static var animBankArrivalAfter: Double? {
-        guard isActive else { return nil }
-        return value(after: "-MiBancoDemoAnimBankArrival").flatMap(Double.init)
-    }
-
-    /// `-MiBancoDemoAnimBankArrivalDocked` (con la anterior): el movimiento espera además a que la hoja esté acoplada (el
-    /// título pequeño a la vista) y llega 1 s después.
-    static var animBankArrivalWhenDocked: Bool { isActive && arguments.contains("-MiBancoDemoAnimBankArrivalDocked") }
-
     static var animNothingNewStatement: Bool { isActive && arguments.contains("-MiBancoDemoAnimNothingNew") }
 
     /// Un extracto de Revolut con dos filas que no se importan (otro producto y otra divisa): sin movimientos ni saldo.
@@ -61,33 +49,6 @@ extension DemoMode {
     var voiceLevel = 0.0
     var voicePeak = 0.0
     var voiceResets = 0
-    /// La pantalla de un banco: llegadas vistas a la vista, filas montadas como nuevas, fondos apagados tras el momento y
-    /// cambios del saldo del título pequeño mientras se ve.
-    var bankArrivals = 0
-    var bankFreshRows = 0
-    var bankFreshFaded = 0
-    var bankMiniRolls = 0
-    /// La hoja de Nyx: el borde de arriba de la barra de abajo y el desplazamiento de la lista (puntos, redondeados). Solo
-    /// con la sonda.
-    var nyxBar = 0
-    /// Veces que han aparecido las barras compactas de la escucha (junto al micrófono).
-    var listeningWaves = 0
-    var nyxOffset = 0
-
-    func nyxBarTop(_ top: CGFloat) {
-        guard DemoMode.exposesAnimProbe, top.isFinite else { return }
-        let value = Int(top.rounded())
-        if value != nyxBar { nyxBar = value }
-    }
-
-    func nyxListOffset(_ offset: CGFloat) {
-        guard DemoMode.exposesAnimProbe, offset.isFinite else { return }
-        let value = Int(offset.rounded())
-        if value != nyxOffset { nyxOffset = value }
-    }
-
-    /// La llegada de `-MiBancoDemoAnimBankArrival` ya está pedida (una por arranque, aunque se vuelva a abrir el banco).
-    @ObservationIgnored var bankArrivalScheduled = false
     /// Veces que se ha calculado el cuerpo de la hoja de Nyx (no se observa: se lee con lo demás).
     @ObservationIgnored var sheetBodies = 0
 
@@ -108,8 +69,6 @@ extension DemoMode {
             "nadaNuevo=\(nothingNewChecks)", "pulsaciones=\(presses)",
             "nivelesVoz=\(voicePublishes)", "nivelVoz=\(String(format: "%.2f", voiceLevel))",
             "picoVoz=\(String(format: "%.2f", voicePeak))", "cerosVoz=\(voiceResets)", "cuerposHoja=\(sheetBodies)",
-            "bancoLlegadas=\(bankArrivals)", "bancoNuevas=\(bankFreshRows)", "bancoApagadas=\(bankFreshFaded)",
-            "bancoTituloRuedas=\(bankMiniRolls)", "barraNyx=\(nyxBar)", "listaNyx=\(nyxOffset)", "ondasEscucha=\(listeningWaves)",
         ].joined(separator: ";")
     }
 }

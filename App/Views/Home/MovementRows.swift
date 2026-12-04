@@ -244,7 +244,7 @@ private struct RowNamedActions: ViewModifier {
 /// retira en dos tiempos, sin montarse nunca sobre el «€»: primero el ✓ se apaga en su sitio (0,2 s, al 60 %) y solo
 /// después el importe se desliza a su posición (0,25 s). El deslizamiento es un desplazamiento (`offset`) que compensa
 /// el hueco que deja el ✓ al salir: la maquetación cambia una sola vez, sin animar, cuando el ✓ ya no se ve.
-struct IncomeArrivalCheck: ViewModifier {
+private struct IncomeArrivalCheck: ViewModifier {
     let active: Bool
     @Environment(\.motion) private var motion
     @State private var inLayout: Bool
@@ -315,7 +315,7 @@ struct IncomeArrivalCheck: ViewModifier {
 /// La fila recién llegada: cae desde 22 pt más arriba (× el recorrido del nivel) al 96,5 % con el muelle de fila,
 /// aparece en 0,2 s y una luz la barre una vez (0,76 s; sin luz en Bajo consumo). Con Reducir movimiento solo se funde.
 /// Las filas de siempre (`isFresh` falso al montarse) no hacen nada.
-struct FreshDrop: ViewModifier {
+private struct FreshDrop: ViewModifier {
     let isFresh: Bool
     @Environment(\.motion) private var motion
     @State private var landed: Bool

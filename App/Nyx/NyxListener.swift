@@ -21,8 +21,13 @@ protocol NyxSpeechBackend: AnyObject {
     func requestMicrophone() async -> Bool
     func requestSpeech() async -> Bool
     /// Arranca la sesión de audio, el motor y el reconocedor en el dispositivo; false si no pudo (ya lo deja todo parado).
-    /// `onEvent(texto, esFinal, huboError)` llega en el actor principal.
-    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool
+    /// `onEvent(texto, esFinal, huboError)` llega en el actor principal. `onLevel` (animaciones, ronda «vídeos») recibe
+    /// el nivel 0…1 de la voz, calculado de los búferes que ya recibe la captura, desde el hilo de captura y como mucho
+    /// 30 veces por segundo.
+    func startRecognition(
+        onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void,
+        onLevel: @escaping @Sendable (Float) -> Void
+    ) -> Bool
     /// Para el motor, quita la captura, cancela el reconocedor y desactiva la sesión de audio. Se puede llamar siempre.
     func stopRecognition()
 }
@@ -119,6 +124,10 @@ final class NyxListener {
     @ObservationIgnored private var finishHandler: (@MainActor (String) -> Void)?
     /// Sube con cada `stop()` y cada arranque: un arranque que vuelve de una espera con otra generación no toca el audio.
     @ObservationIgnored private var generation = 0
+    /// Animaciones (ronda «vídeos»): el nivel de la voz mientras se escucha. Lo lee SOLO la onda de barras (la hoja pasa
+    /// la referencia sin leer el nivel). Solo se alimenta entre el arranque de la escucha y su parada, y `stop()` (por
+    /// donde pasan todas las paradas) lo pone a cero.
+    let voiceLevel = NyxVoiceLevel()
 
     init(backend: (any NyxSpeechBackend)? = nil) {
         self.backend = backend ?? Self.makeBackend()
@@ -156,6 +165,7 @@ final class NyxListener {
         finishHandler = nil
         backend.stopRecognition()
         isListening = false
+        voiceLevel.reset()
     }
 
     private func finishAndDeliver() {
@@ -233,7 +243,7 @@ final class NyxListener {
 
         updateHandler = onUpdate
         finishHandler = onFinish
-        let started = backend.startRecognition { [weak self] text, isFinal, hadError in
+        let started = backend.startRecognition(onEvent: { [weak self] text, isFinal, hadError in
             guard let self, self.isListening, myGeneration == self.generation else { return }
             if let text {
                 self.transcript = text
@@ -244,7 +254,14 @@ final class NyxListener {
             } else if isFinal {
                 self.finishAndDeliver()
             }
-        }
+        }, onLevel: { [weak self] value in
+            // Del hilo de captura al actor principal. Un nivel que llega tras una parada (otra generación) no se publica:
+            // el nivel se queda en el cero que dejó `stop()`.
+            Task { @MainActor [weak self] in
+                guard let self, self.isListening, myGeneration == self.generation else { return }
+                self.voiceLevel.publish(value)
+            }
+        })
         guard started else {
             stop()
             return
@@ -333,7 +350,10 @@ final class SystemSpeechBackend: NyxSpeechBackend {
         await Self.requestSpeechAuthorization() == .authorized
     }
 
-    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool {
+    func startRecognition(
+        onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void,
+        onLevel: @escaping @Sendable (Float) -> Void
+    ) -> Bool {
         guard let recognizer = SFSpeechRecognizer(locale: Self.spanishLocale), recognizer.supportsOnDeviceRecognition else {
             return false
         }
@@ -355,7 +375,8 @@ final class SystemSpeechBackend: NyxSpeechBackend {
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
-        Self.installAudioTap(on: inputNode, format: format, requestBox: SpeechRequestBox(request))
+        Self.installAudioTap(on: inputNode, format: format, requestBox: SpeechRequestBox(request),
+                             levelTap: VoiceLevelTap(onLevel: onLevel))
         tapInstalled = true
 
         audioEngine.prepare()
@@ -389,13 +410,20 @@ final class SystemSpeechBackend: NyxSpeechBackend {
         }
     }
 
+    /// El único toque de la captura: cada búfer va al reconocedor y, de paso, al medidor del nivel de la voz (solo su
+    /// RMS: ninguna muestra se guarda ni sale de aquí).
     private nonisolated static func installAudioTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
-        requestBox: SpeechRequestBox
+        requestBox: SpeechRequestBox,
+        levelTap: VoiceLevelTap
     ) {
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             requestBox.append(buffer)
+            if let channels = buffer.floatChannelData {
+                let samples = UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength))
+                levelTap.feed(samples, at: ProcessInfo.processInfo.systemUptime)
+            }
         }
     }
 
@@ -488,9 +516,39 @@ final class DemoSpeechBackend: NyxSpeechBackend {
 
     func requestSpeech() async -> Bool { true }
 
-    func startRecognition(onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void) -> Bool { true }
+    /// Animaciones (`-MiBancoDemoNyxVoiceLevel`): una voz simulada (2 s de silencio y luego habla) pasa por el mismo
+    /// medidor que la de verdad, un búfer cada 21 ms, hasta que se para la escucha.
+    private var demoVoice: Task<Void, Never>?
 
-    func stopRecognition() {}
+    func startRecognition(
+        onEvent: @escaping @MainActor @Sendable (String?, Bool, Bool) -> Void,
+        onLevel: @escaping @Sendable (Float) -> Void
+    ) -> Bool {
+        demoVoice?.cancel()
+        demoVoice = nil
+        if DemoMode.nyxDemoVoiceLevel {
+            let tap = VoiceLevelTap(onLevel: onLevel)
+            demoVoice = Task.detached {
+                var samples = [Float](repeating: 0, count: 1024)
+                let start = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let elapsed = now - start
+                    // Callado los dos primeros segundos; después, sílabas: amplitud que sube y baja cada 0,25 s.
+                    let amplitude: Float = elapsed < 2 ? 0 : (Int(elapsed * 4) % 2 == 0 ? 0.3 : 0.08)
+                    for i in samples.indices { samples[i] = i % 2 == 0 ? amplitude : -amplitude }
+                    samples.withUnsafeBufferPointer { tap.feed($0, at: now) }
+                    try? await Task.sleep(for: .milliseconds(21))
+                }
+            }
+        }
+        return true
+    }
+
+    func stopRecognition() {
+        demoVoice?.cancel()
+        demoVoice = nil
+    }
 }
 #endif
 

@@ -119,6 +119,7 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings-alerts-guide")
                         .listRowBackground(Theme.grouped)
+                        LockScreenPreviewsRow() // C-3: solo con previsualizaciones «Siempre».
                     } header: {
                         SettingsHeader("Avisos")
                     }
@@ -188,6 +189,7 @@ struct SettingsView: View {
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
                         }
+                        KeyFileReminderRow() // C-1: una vez, si la clave ya está y el .pem no se dio por borrado.
                     } header: {
                         SettingsHeader("Bancos")
                     } footer: {

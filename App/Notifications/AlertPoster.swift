@@ -10,9 +10,14 @@ enum AlertPoster {
         let center = UNUserNotificationCenter.current()
         center.delegate = ForegroundPresenter.shared
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        // C-3: con las previsualizaciones ocultas, las categorías con cifras dicen solo «Nuevo movimiento».
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [], options: []),
-            UNNotificationCategory(identifier: InsightNotifier.category, actions: [], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [],
+                                   hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: category) ?? "",
+                                   options: []),
+            UNNotificationCategory(identifier: InsightNotifier.category, actions: [], intentIdentifiers: [],
+                                   hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: InsightNotifier.category) ?? "",
+                                   options: []),
             UNNotificationCategory(identifier: MorningBriefingNotifier.category, actions: [], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: BankReminders.category, actions: [], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: NyxNotifier.category, actions: [], intentIdentifiers: [], options: []),
@@ -78,9 +83,12 @@ enum AlertPoster {
     }
 
     /// El ojo de la app ahora mismo (la fuente de verdad: el almacén de `AppPreferences`), para componer avisos.
+    /// Ronda 1 (I-1): el ojo EFECTIVO de lo que sale de la app: también cerrado mientras este proceso sabe que la pantalla
+    /// se graba o se duplica (`ScreenCapture`), sin tocar el ojo guardado. Lo leen los avisos, su carga, los avisos
+    /// programados y la Live Activity.
     static var eyeClosed: Bool {
         // N-3: la fuente de verdad de la app (no la copia de la suite). M-4: con la misma lectura que la app.
-        AppPreferences.storedPrivateMode
+        AppPreferences.storedPrivateMode || ScreenCapture.isActive
     }
 
     /// «Tienes avisos de <banco> por revisar»: sin importes ni texto del aviso, sin Live Activity y como mucho uno por

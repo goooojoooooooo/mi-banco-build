@@ -290,6 +290,12 @@ struct BriefingSheet: View {
                     .allowsHitTesting(false)
             }
         }
+        // Unión Nyx + seguridad (I-1): empezar y acabar una grabación simulada con la hoja abierta.
+        .overlay(alignment: .top) {
+            if DemoMode.showsCaptureSwitch {
+                DemoCaptureSwitch()
+            }
+        }
         .task {
             guard let seconds = DemoMode.briefingDelaySeconds else { return }
             try? await Task.sleep(for: .seconds(seconds))

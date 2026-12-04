@@ -177,7 +177,10 @@ private struct AppShellView: View {
                     LaunchProbeView()
                     if DemoMode.nyxScenario != nil { NyxEngineProbeView() }
                 }
+                if DemoMode.exposesSecurityProbe { SecurityProbeView() }
                 #endif
+                // C-6: mientras se graba o se duplica la pantalla, todo se dibuja con el ojo cerrado.
+                ScreenCaptureWatcher(preferences: preferences)
                 RootView(model: model, portfolio: portfolio, accountBook: accountBook,
                          briefing: briefing, speaker: speaker,
                          isLocked: shell.showsLock, revealToken: homeRevealToken,
@@ -427,6 +430,8 @@ private struct AppShellView: View {
                 NyxState.shared.shellSettled = !launching
                 if !launching { NotificationCenter.default.post(name: .nyxDidDecide, object: nil) }
             }
+            // C-4: los avisos con la app delante no salen como banner mientras el bloqueo está puesto.
+            .onChange(of: shell.showsLock, initial: true) { _, isLocked in LockPresence.shared.showsLock = isLocked }
             .onChange(of: shell.showsLock) { _, isLocked in
                 if isLocked {
                     speaker.stop()

@@ -448,6 +448,24 @@ enum DemoMode {
     /// `-MiBancoDemoLock`: arranca con el bloqueo puesto (sin Face ID) y ~4 s después ejecuta el desbloqueo real.
     static var holdsLock: Bool { isActive && arguments.contains("-MiBancoDemoLock") }
 
+    // Seguridad pro.
+    /// `-MiBancoDemoSecurityProbe`: la sonda `security-probe` (si un aviso saldría como banner y los dos ojos).
+    static var exposesSecurityProbe: Bool { isActive && arguments.contains("-MiBancoDemoSecurityProbe") }
+    /// `-MiBancoDemoCapture`: la pantalla «se está grabando» desde el arranque (C-6); `-MiBancoDemoCaptureEnds <s>`: deja
+    /// de grabarse a los s segundos.
+    static var simulatesCapture: Bool { isActive && arguments.contains("-MiBancoDemoCapture") }
+    static var captureEndsSeconds: Double? { value(after: "-MiBancoDemoCaptureEnds").flatMap(Double.init) }
+    /// `-MiBancoDemoCaptureSwitch` (unión Nyx + seguridad, I-1): la hoja de Nyx lleva un botón (`demo-capture-switch`)
+    /// que empieza y acaba una grabación simulada CON LA HOJA ABIERTA, por el rasgo de la escena (`DemoCaptureSwitch`).
+    static var showsCaptureSwitch: Bool { isActive && arguments.contains("-MiBancoDemoCaptureSwitch") }
+    /// `-MiBancoDemoPreviewsAlways`: las previsualizaciones de los avisos están en «Siempre» (C-3). Sin ella, la demo hace
+    /// como si estuvieran en «Si está desbloqueado» (nunca lee el ajuste del simulador).
+    static var previewsAlways: Bool { arguments.contains("-MiBancoDemoPreviewsAlways") }
+    /// `-MiBancoDemoKeyFileReminder`: Ajustes recuerda borrar el `.pem` (C-1). Sin ella, la demo no lo enseña.
+    static var showsKeyFileReminder: Bool { arguments.contains("-MiBancoDemoKeyFileReminder") }
+    /// El nombre del `.pem` de la demo (`-MiBancoDemoGuideKey`): un archivo inventado.
+    static let demoKeyFileName = "demo-clave.pem"
+
     /// `-MiBancoDemoOnlineLogo`: la demo añade un pago en tienda de una marca que el directorio no conoce.
     static var includesUnknownShop: Bool { arguments.contains("-MiBancoDemoOnlineLogo") }
 

@@ -250,6 +250,11 @@ final class AnimacionesUITests: XCTestCase {
         return mic
     }
 
+    /// Elementos con un importe en su etiqueta (menos la sonda). Uno nuevo en cada consulta: se envía al actor principal.
+    private func moneyShown() -> NSPredicate {
+        NSPredicate(format: "label MATCHES %@ AND NOT (identifier CONTAINS %@)", ".*[0-9]+,[0-9]{2}.*", "probe")
+    }
+
     private func level(_ key: String) -> Double { Double(probe()[key] ?? "") ?? -1 }
 
     /// Mientras Nyx escucha, el nivel sale de la voz (simulada por el mismo medidor): callado, 0; al hablar, sube. Se
@@ -294,13 +299,12 @@ final class AnimacionesUITests: XCTestCase {
 
     /// Con el ojo cerrado (el del dueño o el de la grabación) escuchar no enseña ninguna cifra de importe en la hoja.
     func testNyxListeningShowsNoAmountsWithTheEyeClosed() {
-        let money = NSPredicate(format: "label MATCHES %@ AND NOT (identifier CONTAINS %@)", ".*[0-9]+,[0-9]{2}.*", "probe")
         for eye in [["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
             launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoNyxVoiceLevel"] + eye)
             let mic = openNyxMic()
             mic.tap()
             XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "No escucha la voz (\(eye)): \(probe())")
-            let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map { $0.label }
+            let shown = app.descendants(matching: .any).matching(moneyShown()).allElementsBoundByIndex.map { $0.label }
             XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
             app.terminate()
         }
@@ -321,7 +325,6 @@ final class AnimacionesUITests: XCTestCase {
     /// respuesta, ni el micrófono; al parar, tampoco. Con el ojo cerrado (el del dueño o el de la grabación), igual y sin
     /// ninguna cifra a la vista.
     func testNyxListeningWaveMovesNothingWithAnAnswerShown() {
-        let money = NSPredicate(format: "label MATCHES %@ AND NOT (identifier CONTAINS %@)", ".*[0-9]+,[0-9]{2}.*", "probe")
         for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
             launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus", "-MiBancoDemoNyxVoiceLevel"] + eye)
             XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx (\(eye))")
@@ -363,7 +366,7 @@ final class AnimacionesUITests: XCTestCase {
             XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "Las barras no tienen voz que seguir (\(eye)): \(probe())")
             check("Escuchando")
             if !eye.isEmpty {
-                let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map { $0.label }
+                let shown = app.descendants(matching: .any).matching(moneyShown()).allElementsBoundByIndex.map { $0.label }
                 XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
             }
 

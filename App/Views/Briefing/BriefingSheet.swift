@@ -809,7 +809,7 @@ struct BriefingSheet: View {
                         .accessibilityHidden(true)
                 }
             }
-            BriefingLineView(parts: card.parts, role: .callout, color: Theme.label2)
+            BriefingLineView(parts: card.parts, role: .callout, color: Theme.label2, closedParts: card.closedParts)
             if let footer = card.footer {
                 // U89: la nota de inversiones es el pie de la tarjeta, no un prefijo del texto.
                 footnote(preferences.privateMode ? nyxWithoutDigits(footer) : footer)

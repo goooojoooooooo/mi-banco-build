@@ -610,8 +610,9 @@ enum DemoMode {
                                   source: .notification, date: transferDate.addingTimeInterval(60)))
 
         if addsCardPerson {
-            // Un Bizum mensual a una persona inventada (dos meses): el siguiente cae dentro de 4 días.
-            let nextBizum = calendar.date(byAdding: .day, value: 4, to: startOfToday)?.addingTimeInterval(10 * 3600) ?? now
+            // Un Bizum mensual a una persona inventada (dos meses): el siguiente cae pasado mañana, dentro de los 3 días en
+            // que la falta de saldo es urgente (tarjeta «Falta saldo para un cobro», que nombra el cobro).
+            let nextBizum = calendar.date(byAdding: .day, value: 2, to: startOfToday)?.addingTimeInterval(10 * 3600) ?? now
             for months in 1...2 {
                 movements.append(Movement(bank: .rev, amountCents: -45_000, merchant: "Nombre Inventado", kind: .payment,
                                           source: .notification, date: monthsAgo(months, from: nextBizum), isShop: false,

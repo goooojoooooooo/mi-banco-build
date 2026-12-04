@@ -4,11 +4,14 @@ import SwiftUI
 // Banderas y sonda de la ronda «Animaciones que aportan» (vídeos). Solo DEBUG: en Release no existe nada de esto.
 // Cada bandera usa `DemoMode.arguments` (`DemoMode.swift` no se toca).
 extension DemoMode {
-    /// `-MiBancoDemoAnimProbe`: publica la sonda `animaciones-probe` (recuentos, nunca importes ni textos).
-    static var exposesAnimProbe: Bool { isActive && arguments.contains("-MiBancoDemoAnimProbe") }
+    /// `-MiBancoDemoAnimProbe`: publica la sonda `animaciones-probe` (recuentos, nunca importes ni textos). Se lee en el
+    /// cuerpo de cada botón con estilo de pulsación (`PressProbeHook`): se calcula una sola vez al arrancar, como las
+    /// banderas que se leen en caliente en `DemoMode.swift` (`forcesReduceMotion`), y no en cada evaluación.
+    static let exposesAnimProbe: Bool = isActive && arguments.contains("-MiBancoDemoAnimProbe")
 
     /// `-MiBancoDemoAnimNoInsights`: Avisos sin novedades (el vacío con su sello).
-    static var animHidesInsights: Bool { isActive && arguments.contains("-MiBancoDemoAnimNoInsights") }
+    /// Se lee en el cuerpo de Avisos: una sola vez al arrancar.
+    static let animHidesInsights: Bool = isActive && arguments.contains("-MiBancoDemoAnimNoInsights")
 
     /// `-MiBancoDemoNyxVoiceLevel`: el oyente de la demo hace como que el dueño habla (2 s callado y luego sílabas) y
     /// esa voz pasa por el mismo medidor de nivel que la de verdad.

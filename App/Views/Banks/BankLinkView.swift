@@ -363,6 +363,21 @@ struct BankLinkView: View {
                     ? DemoMode.nothingNewRevolutStatementData() : DemoMode.sampleRevolutStatementData()
                 importPreview = try? model.previewImport(data, bank: .rev)
             }
+            if !AnimProbe.shared.bankArrivalScheduled, let wait = DemoMode.animBankArrivalAfter {
+                AnimProbe.shared.bankArrivalScheduled = true
+                Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if DemoMode.animBankArrivalWhenDocked {
+                        // Espera a que la hoja esté acoplada (con tope): así el título pequeño está a la vista.
+                        let limit = Date().addingTimeInterval(60)
+                        while scroll.progress < 0.99, Date() < limit, !Task.isCancelled {
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    model.demoSimulateArrival()
+                }
+            }
             #endif
             // Solo espera a la tarjeta si de verdad se pidió un vuelo hacia ESTE banco y aún no ha aterrizado. La
             // cabecera entra cuando la tarjeta aterriza (`CardFlight.landed`, lo pone `CardFlightLayer`); el plazo es

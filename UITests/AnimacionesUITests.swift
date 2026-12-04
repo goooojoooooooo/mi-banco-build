@@ -9,6 +9,7 @@ final class AnimacionesUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
     private func launch(_ extra: [String]) {
         app = XCUIApplication()
         app.launchArguments = ["-MiBancoDemo", "-MiBancoDemoAnimProbe"] + extra
@@ -21,10 +22,12 @@ final class AnimacionesUITests: XCTestCase {
         }
     }
 
+    @MainActor
     private func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    @MainActor
     private func waitUntil(_ timeout: TimeInterval = 8, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
@@ -35,6 +38,7 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// «remuneradaRuedas=0;…» → diccionario.
+    @MainActor
     private func probe() -> [String: String] {
         let value = element("animaciones-probe").value as? String ?? ""
         var out: [String: String] = [:]
@@ -45,17 +49,20 @@ final class AnimacionesUITests: XCTestCase {
         return out
     }
 
+    @MainActor
     private func count(_ key: String) -> Int { Int(probe()[key] ?? "") ?? -1 }
 
     // MARK: 1 · La pantalla de un banco: la llegada, como en Inicio
 
     /// Abre la pantalla de un banco tocando su fila en Ajustes › Bancos (la demo trae Revolut e imagin conectados). El
     /// pago de demo llega a imagin.
+    @MainActor
     private func openBank(_ id: String, _ extra: [String]) {
         launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoBanks"] + extra)
         tapBankRow(id)
     }
 
+    @MainActor
     private func tapBankRow(_ id: String) {
         let row = app.buttons["settings-bank-\(id)"]
         XCTAssertTrue(row.waitForExistence(timeout: 20), "Falta la fila del banco en Ajustes")
@@ -66,6 +73,7 @@ final class AnimacionesUITests: XCTestCase {
 
     /// Un movimiento que llega con la pantalla del banco a la vista cae en su lista con el fondo de «nuevo», que se apaga
     /// tras el momento (1,6 s), como en Inicio. Al abrir la pantalla nada cae, y al volver a abrirla tampoco.
+    @MainActor
     func testBankScreenArrivalDropsTheRowLikeHome() {
         openBank("ima", ["-MiBancoDemoAnimBankArrival", "3"])
         XCTAssertEqual(count("bancoNuevas"), 0, "Una fila cayó como nueva al abrir la pantalla: \(probe())")
@@ -81,6 +89,7 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// Despacio y soltando en parado: la hoja se acopla y el título pequeño entra en la barra.
+    @MainActor
     private func dockSheet() {
         let balance = element("bank-header-balance")
         XCTAssertTrue(waitUntil(10) { balance.exists && balance.isHittable }, "El saldo grande no está a la vista")
@@ -99,6 +108,7 @@ final class AnimacionesUITests: XCTestCase {
     /// Con la hoja acoplada, el saldo del título pequeño rueda cuando llega el movimiento (al aparecer, no). Con el ojo
     /// cerrado (el del dueño o el de la grabación) rueda por dentro, pero ni el título ni las filas enseñan una cifra.
     /// Y nunca se ven a la vez el saldo grande y el pequeño.
+    @MainActor
     func testBankMiniTitleRollsOnArrivalAndNeverShowsDigitsWithTheEyeClosed() {
         let money = ".*[0-9]+,[0-9]{2}.*"
         for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
@@ -136,6 +146,7 @@ final class AnimacionesUITests: XCTestCase {
     private let savingsBase = ["-MiBancoDemoSavings", "-MiBancoDemoToday", "2026-11-18"]
 
     /// La fila de la remunerada en Ajustes, desplazando hasta que se vea.
+    @MainActor
     private func savingsRow() -> XCUIElement {
         let row = app.buttons["settings-savings"]
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "La app no arrancó")
@@ -150,6 +161,7 @@ final class AnimacionesUITests: XCTestCase {
 
     /// Guardar un saldo nuevo en la hoja: la fila NO rueda mientras la hoja la tapa; rueda una vez cuando la hoja ya se ha
     /// ido, y traza su ✓ una vez. Al aparecer la fila no rueda nada.
+    @MainActor
     func testSavingsFigureRollsAfterTheSheetAndConfirmsOnce() {
         launch(savingsBase + ["-MiBancoDemoScreen", "ajustes"])
         let row = savingsRow()
@@ -175,6 +187,7 @@ final class AnimacionesUITests: XCTestCase {
 
     /// Responder «No, súmalo» con la fila a la vista: rueda en el acto. Con el ojo cerrado (el del dueño o el de la
     /// grabación de pantalla) rueda igual por dentro, pero ninguna cifra llega a verse, ni en un instante.
+    @MainActor
     func testSavingsFigureRollsAtSightAndNeverShowsDigitsWithTheEyeClosed() {
         for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
             launch(savingsBase + ["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoSavingsConfirm",
@@ -212,6 +225,7 @@ final class AnimacionesUITests: XCTestCase {
 
     /// Las filas de Ajustes que antes no respondían se hunden al tocarlas (`RowPressStyle`), y siguen abriendo lo suyo con
     /// sus identificadores de siempre.
+    @MainActor
     func testSettingsRowsSinkWhenPressed() {
         launch(savingsBase + ["-MiBancoDemoScreen", "ajustes"])
         let accounts = app.buttons["settings-accounts"]
@@ -239,6 +253,7 @@ final class AnimacionesUITests: XCTestCase {
     // MARK: 4 · Nyx escuchando: el nivel de la voz
 
     /// Abre Nyx desde Ajustes (así la sonda de Ajustes sigue a la vista al cerrar la hoja) y llega al micrófono.
+    @MainActor
     private func openNyxMic() -> XCUIElement {
         let nyx = app.buttons["nyx-button"]
         XCTAssertTrue(nyx.waitForExistence(timeout: 30), "Falta nyx-button")
@@ -251,15 +266,18 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// Elementos con un importe en su etiqueta (menos la sonda). Uno nuevo en cada consulta: se envía al actor principal.
+    @MainActor
     private func moneyShown() -> NSPredicate {
         NSPredicate(format: "label MATCHES %@ AND NOT (identifier CONTAINS %@)", ".*[0-9]+,[0-9]{2}.*", "probe")
     }
 
+    @MainActor
     private func level(_ key: String) -> Double { Double(probe()[key] ?? "") ?? -1 }
 
     /// Mientras Nyx escucha, el nivel sale de la voz (simulada por el mismo medidor): callado, 0; al hablar, sube. Se
     /// publica a menudo y la hoja NO se recalcula con cada nivel. Al parar (otro toque o al cerrar la hoja) vuelve a 0 y
     /// no se publica nada más.
+    @MainActor
     func testNyxVoiceLevelFollowsTheVoiceOnlyWhileListening() {
         launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoNyxVoiceLevel"])
         let mic = openNyxMic()
@@ -298,6 +316,7 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// Con el ojo cerrado (el del dueño o el de la grabación) escuchar no enseña ninguna cifra de importe en la hoja.
+    @MainActor
     func testNyxListeningShowsNoAmountsWithTheEyeClosed() {
         for eye in [["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
             launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoNyxVoiceLevel"] + eye)
@@ -311,6 +330,7 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// El mismo marco dos veces seguidas.
+    @MainActor
     private func waitUntilStill(_ el: XCUIElement, _ timeout: TimeInterval = 8) -> Bool {
         var last = CGRect.null
         return waitUntil(timeout) {
@@ -324,6 +344,7 @@ final class AnimacionesUITests: XCTestCase {
     /// barras compactas junto al micrófono y NADA se mueve ni crece: ni la lista, ni la barra de abajo, ni «Vale», ni la
     /// respuesta, ni el micrófono; al parar, tampoco. Con el ojo cerrado (el del dueño o el de la grabación), igual y sin
     /// ninguna cifra a la vista.
+    @MainActor
     func testNyxListeningWaveMovesNothingWithAnAnswerShown() {
         for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
             launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus", "-MiBancoDemoNyxVoiceLevel"] + eye)
@@ -382,6 +403,7 @@ final class AnimacionesUITests: XCTestCase {
     // MARK: 5 · Dos momentos raros
 
     /// Avisos sin novedades: el ✓ del sello se traza una vez al aparecer el vacío, y no otra vez al volver a la pestaña.
+    @MainActor
     func testEmptyAlertsSealDrawsOnceNotOnEveryTabSwitch() {
         launch(["-MiBancoDemoScreen", "avisos", "-MiBancoDemoAnimNoInsights"])
         let empty = app.staticTexts["Todo en orden. Aquí verás lo que merece tu atención."]
@@ -396,6 +418,7 @@ final class AnimacionesUITests: XCTestCase {
     }
 
     /// «Nada nuevo que importar» traza el mismo ✓ que una importación hecha, una vez, y sigue siendo un botón apagado.
+    @MainActor
     func testNothingNewToImportDrawsTheCheck() {
         launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoImport", "-MiBancoDemoAnimNothingNew"])
         let confirm = app.buttons["import-confirm"]

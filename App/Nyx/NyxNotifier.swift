@@ -11,7 +11,7 @@ struct NyxPostedAlert: Sendable {
 /// Publica los avisos locales propios de Nyx y programa el recordatorio único de caducidad de SideStore (`nyx.expiry`).
 /// Respeta siempre el ojo cerrado (`hidden`) y nunca registra datos.
 enum NyxNotifier {
-    static let category = "NYX"
+    static let category = AlertCategoryID.nyx
     static let expiryIdentifier = "nyx.expiry"
 
     /// Construye la petición local para una decisión `.notification` o `.silentNotification`; devuelve nil para el resto.

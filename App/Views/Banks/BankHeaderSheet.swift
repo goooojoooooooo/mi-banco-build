@@ -298,10 +298,11 @@ private struct BankSheetBackground: View {
 /// La sombra de la hoja, pintada: la de antes (negro al 60 %, difuminado de 20 pt, 10 pt hacia arriba) calculada una vez
 /// como una banda fija encima del borde de arriba de la hoja (y debajo de ella, donde solo se ve en las esquinas
 /// redondeadas). Se desvanece también hacia los lados, como la de antes en los bordes de la pantalla.
-/// Tirones 2, ronda 2: una imagen pintada una vez en la CPU por ancho y escala (`BankSheetShadowImage`). Como `Canvas`,
-/// cada pantalla del banco nueva volvía a pintarla en su capa al abrirse (dos degradados a pantalla completa, ~20 ms en
-/// el hueco de abrir el banco: `argb32_shade_axial` en las pilas de 47339233863); la imagen la pinta ya lo montado en
-/// reposo y al abrir el banco solo se pone.
+/// Tirones 2, ronda 2: una imagen pintada una vez en la CPU por escala (`BankSheetShadowImage`), que se estira por el
+/// centro (los lados, `edge` puntos, no se estiran: la sombra solo cambia ahí a lo ancho). Como `Canvas`, cada pantalla
+/// del banco nueva volvía a pintarla en su capa al abrirse (dos degradados a pantalla completa, ~20 ms en el hueco de
+/// abrir el banco: `argb32_shade_axial` en las pilas de 47339233863); pintada por ancho, la de la hoja a medio abrir
+/// (179 pt) aún se pintaba al abrirse (47366916497). Ahora la pinta la construcción en reposo y al abrir solo se pone.
 struct BankSheetShadow: View {
     /// Lo que la banda sube por encima del borde de la hoja y lo que baja por debajo (tapado por la hoja salvo en las
     /// esquinas).
@@ -313,9 +314,10 @@ struct BankSheetShadow: View {
     /// Ajustada contra la sombra de antes (`.shadow(radius: 20)`), con la hoja en 0, 0,5 y 0,9 del recorrido: la que
     /// menos cambia (runs 47155026458 y 47158303876).
     static let sigma: CGFloat = 20
+    /// A los lados, lo que la sombra tarda en llegar a la de en medio (3 σ).
+    static let edge: CGFloat = 3 * sigma
 
     @Environment(\.displayScale) private var scale
-    @State private var width: CGFloat = 0
 
     /// Lo que cubre la forma difuminada en `d` puntos más allá de su borde (positivo = fuera): 1 − Φ(d / σ).
     static func coverage(_ d: CGFloat) -> Double {
@@ -335,7 +337,6 @@ struct BankSheetShadow: View {
     /// A los lados, la hoja acaba en el borde de la pantalla: la sombra de antes ahí era la mitad.
     static func horizontalStops(width: CGFloat) -> [Gradient.Stop] {
         let cols = 12
-        let edge = 3 * sigma
         return (0...cols).map { i -> Gradient.Stop in
             let x = CGFloat(i) / CGFloat(cols) * edge
             return .init(color: .black.opacity(1 - coverage(x)), location: x / max(width, 1))
@@ -347,7 +348,6 @@ struct BankSheetShadow: View {
 
     var body: some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .frame(height: Self.above + Self.below)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -366,9 +366,10 @@ struct BankSheetShadow: View {
     }
 
     @ViewBuilder private var bitmap: some View {
-        if let image = BankSheetShadowImage.image(width: width, scale: scale) {
+        if let image = BankSheetShadowImage.image(scale: scale) {
             Image(uiImage: image)
-                .resizable()
+                .resizable(capInsets: EdgeInsets(top: 0, leading: Self.edge, bottom: 0, trailing: Self.edge),
+                           resizingMode: .stretch)
         } else {
             Color.clear
         }
@@ -391,26 +392,23 @@ struct BankSheetShadow: View {
     #endif
 }
 
-/// La sombra de la hoja como imagen: el degradado de arriba abajo y, encima con `destinationIn`, el de los lados. Se
-/// guarda por ancho y escala.
+/// La sombra de la hoja como imagen: el degradado de arriba abajo y, encima con `destinationIn`, el de los lados, pintada
+/// a un ancho fijo (los dos lados y 2 pt de centro, que se estira). Se guarda por escala.
 @MainActor private enum BankSheetShadowImage {
-    private struct Key: Hashable {
-        let width: CGFloat
-        let scale: CGFloat
-    }
+    /// El ancho al que se pinta: los dos lados y un centro que se estira.
+    static let width: CGFloat = 2 * BankSheetShadow.edge + 2
 
-    private static var cache: [Key: UIImage] = [:]
+    private static var cache: [CGFloat: UIImage] = [:]
     #if DEBUG
-    /// Para el recorrido: para qué ancho y escala la dejó pintada la construcción en reposo («-»: no la pintó).
+    /// Para el recorrido: para qué escala la dejó pintada la construcción en reposo («-»: no la pintó).
     private static var preparedFor = "-"
     #endif
 
-    static func image(width: CGFloat, scale: CGFloat) -> UIImage? {
-        guard width > 0, scale > 0 else { return nil }
-        let key = Key(width: width, scale: scale)
-        if let image = cache[key] { return image }
+    static func image(scale: CGFloat) -> UIImage? {
+        guard scale > 0 else { return nil }
+        if let image = cache[scale] { return image }
         #if DEBUG
-        PerfProbe.shared.journeyMark("pintaSombra\(Int(width))x\(Int(scale))de\(preparedFor)")
+        PerfProbe.shared.journeyMark("pintaSombra\(Int(scale))de\(preparedFor)")
         #endif
         let height = BankSheetShadow.above + BankSheetShadow.below
         let format = UIGraphicsImageRendererFormat()
@@ -430,19 +428,19 @@ struct BankSheetShadow: View {
             cg.setBlendMode(.destinationIn)
             cg.drawLinearGradient(horizontal, start: .zero, end: CGPoint(x: width, y: 0), options: pad)
         }
-        cache[key] = image
+        cache[scale] = image
         return image
     }
 
-    /// Tirones 2, ronda 2: la deja pintada para el ancho de la ventana (la hoja va de borde a borde), desde la
-    /// construcción en reposo (`IdleWarmup`, trozo `banco`): al abrir el banco ya solo se pone.
+    /// Tirones 2, ronda 2: la deja pintada para la escala de la ventana desde la construcción en reposo (`IdleWarmup`,
+    /// trozo `banco`): al abrir el banco ya solo se pone.
     static func prepareForWindow() {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
               let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else { return }
         #if DEBUG
-        preparedFor = "\(Int(window.bounds.width))x\(Int(window.traitCollection.displayScale))"
+        preparedFor = "\(Int(window.traitCollection.displayScale))"
         #endif
-        _ = image(width: window.bounds.width, scale: window.traitCollection.displayScale)
+        _ = image(scale: window.traitCollection.displayScale)
     }
 }
 

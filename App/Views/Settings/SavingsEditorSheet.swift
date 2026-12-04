@@ -135,6 +135,10 @@ struct SavingsEditorSheet: View {
                 Theme.canvas.ignoresSafeArea().accessibilityHidden(true)
             }
         }
+        #if DEBUG
+        // Con la hoja delante, la sonda de Ajustes queda tapada: la hoja lleva la suya (dicen lo mismo).
+        .overlay(alignment: .bottomLeading) { AnimProbeView() }
+        #endif
         .onAppear {
             SavingsEditorPresence.shared.appeared()
             load()

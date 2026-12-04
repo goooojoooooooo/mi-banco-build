@@ -323,11 +323,14 @@ struct SettingsView: View {
                 ConnectionGuideView(model: model, requestImport: requestImport)
             }
             #if DEBUG
-            .overlay(alignment: .bottomLeading) { AnimProbeView() }
             .navigationDestination(isPresented: $demoOpensGuide) { AlertsGuideView(model: model) }
             .task { if DemoMode.guideStart != nil || DemoMode.guideSeed != nil { demoOpensGuide = true } }
             #endif
         }
+        #if DEBUG
+        // La sonda de esta ronda va fuera de la pila: sigue a la vista con un banco o una importación encima.
+        .overlay(alignment: .bottomLeading) { AnimProbeView() }
+        #endif
         .onChange(of: tabEntrance.token) { _, _ in
             if !tabEntrance.suppressed { playEntrance() }
         }

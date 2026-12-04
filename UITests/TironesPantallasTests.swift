@@ -46,6 +46,13 @@ final class TironesPantallasTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// La ficha «Categoría» se toca cuando el dueño la ve: el grupo que la lleva empezó a verse (`detail-group-0`).
+    /// Mientras está tapado (el importe aún vuela) no recibe toques, y eso no es un fallo.
+    private func categoryGroupShows() -> Bool {
+        let group = element("detail-group-0")
+        return waitUntil(20) { ((group.value as? String) ?? "").hasPrefix("seVe=1") }
+    }
+
     private func waitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
@@ -190,6 +197,7 @@ final class TironesPantallasTests: XCTestCase {
         let sheet = measure("hoja del movimiento") { row.tap() }
         let chip = app.buttons["category-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "La hoja no tiene la fila de categoría")
+        XCTAssertTrue(categoryGroupShows(), "El grupo de «Categoría» no empezó a verse")
         // Tocar la categoría que ya tiene no cambia nada: se elige otra.
         let (raw, name) = chip.label.contains("Comer fuera") ? ("supermercado", "Supermercado") : ("comerFuera", "Comer fuera")
         measure("rejilla de categorías") { chip.tap() }
@@ -690,6 +698,7 @@ final class TironesPantallasTests: XCTestCase {
         row.tap()
         let chip = app.buttons["category-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "La hoja no tiene la fila de categoría")
+        XCTAssertTrue(categoryGroupShows(), "El grupo de «Categoría» no empezó a verse")
         let raw = chip.label.contains("Comer fuera") ? "supermercado" : "comerFuera"
         chip.tap()
         let tile = app.buttons["category-tile-\(raw)"]

@@ -518,7 +518,7 @@ private struct HeldUntilLanded: ViewModifier {
     let index: Int
     @Environment(\.motion) private var motion
     @State private var shown: Bool?
-    /// Ronda 2 (N-2): recibe toques solo cuando YA se ve (tras su retardo escalonado y su entrada), no en el instante de
+    /// Ronda 2 (N-2): recibe toques solo cuando YA se ve (tras su retardo escalonado, en cuanto empieza su entrada), no en el instante de
     /// soltarse. Lote final p2, ronda 1: lo decide una tarea ATADA a la vista (`.task(id: released)`), no una `Task`
     /// suelta: vuelve a correr cada vez que el grupo aparece o cambia `released`, así que con la hoja quieta y el grupo a
     /// la vista nunca se queda en `false` (batería 46005608063: la ficha «Categoría» a la vista no respondía).
@@ -549,14 +549,14 @@ private struct HeldUntilLanded: ViewModifier {
                 if shown != true {
                     let delay = motion.stagger(index, firstGap: DetailContent.linesGap, decay: DetailContent.linesDecay)
                     withAnimation(motion.animation(.enter).delay(delay)) { shown = true }
-                    // Se puede tocar cuando la entrada ya se ve (su retardo y el muelle `enter` posado a la vista).
-                    let settle = motion.reduce
-                        ? motion.fadeDuration
-                        : MotionMath.visibleSettle(MotionMath.scaled(SpringToken.enter.base, level: motion.level,
-                                                                     timeMultiplier: motion.timeMultiplier))
-                    try? await Task.sleep(for: .seconds(delay + settle))
-                    // Si la vista se fue a mitad, la tarea vuelve a correr al aparecer y entonces ya está a la vista.
-                    guard !Task.isCancelled else { return }
+                    // Se puede tocar en cuanto empieza a verse: pasado su retardo escalonado, cuando arranca su entrada.
+                    // Tirones 2, ronda 2 (rojo de 47210511389 y 47321972662): esperar también a que el muelle `enter`
+                    // se posara (~0,29 s) dejaba la ficha «Categoría» a la vista, entrando, sin responder al toque.
+                    if delay > 0 {
+                        try? await Task.sleep(for: .seconds(delay))
+                        // Si la vista se fue a mitad, la tarea vuelve a correr al aparecer y entonces ya está a la vista.
+                        guard !Task.isCancelled else { return }
+                    }
                 }
                 touchable = true
             }

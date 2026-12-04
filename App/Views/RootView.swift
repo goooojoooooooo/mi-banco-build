@@ -957,10 +957,13 @@ struct RootView: View {
             // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
             // Ronda 1 (segunda retomada): el botón de Nyx va en la franja de cada pestaña (`NyxDock`); su toque llega aquí.
             .onChange(of: NyxState.shared.dockTapCount) { _, _ in openNyx(.ask) }
-            .onChange(of: model.state) { _, state in
-                guard !isLocked, scenePhase == .active else { return }
-                briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
-                                                 book: accountBook.book, privateMode: preferences.privateMode)
+            // Tirones 2, ronda 2: lo escucha una pieza aparte, no `body`: leer `model.state` aquí volvía a evaluar la raíz
+            // (y con ella las pestañas) con cada cambio del libro, también al guardar un presupuesto.
+            .background {
+                LedgerChangeWatch(model: model, active: !isLocked && scenePhase == .active) { state in
+                    briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
+                                                     book: accountBook.book, privateMode: preferences.privateMode)
+                }
             }
             // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
             .onChange(of: sheet == nil) { _, closed in
@@ -1582,5 +1585,23 @@ extension View {
     /// La barra de pestañas no se encoge al desplazar mientras esta pantalla está a la vista.
     func keepsTabBarExpanded(_ keeps: Bool = true) -> some View {
         preference(key: KeepsTabBarExpandedKey.self, value: keeps)
+    }
+}
+
+/// Tirones 2, ronda 2: escucha los cambios del libro para la cuenta de abrir Nyx (ronda 1, I-5) sin que la raíz lea
+/// `model.state` en su `body`. Solo esta pieza vacía se vuelve a evaluar con cada cambio.
+private struct LedgerChangeWatch: View {
+    let model: LedgerModel
+    /// La app está activa y sin bloqueo.
+    let active: Bool
+    let changed: (LedgerState) -> Void
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: model.state) { _, state in
+                guard active else { return }
+                changed(state)
+            }
     }
 }

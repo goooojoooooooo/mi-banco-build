@@ -23,12 +23,29 @@ public struct BriefingLine: Equatable, Sendable, Identifiable {
     public let id: String
     public let parts: [BriefingPart]
     public let action: BriefingAction?
+    /// Unión Nyx + seguridad (I-1): lo que dice la línea con el ojo cerrado cuando no basta con tapar sus cifras (lleva el
+    /// nombre de una persona, una fecha o un recuento). nil: con el ojo cerrado se tapan las cifras de `parts`, como siempre.
+    public let closedParts: [BriefingPart]?
 
-    public init(id: String, parts: [BriefingPart], action: BriefingAction? = nil) {
+    public init(id: String, parts: [BriefingPart], action: BriefingAction? = nil, closedParts: [BriefingPart]? = nil) {
         self.id = id
         self.parts = parts
         self.action = action
+        self.closedParts = closedParts
     }
+
+    /// Lo que se dibuja o se lee de esta línea con el ojo de AHORA (ver `shownBriefingParts`).
+    public func shownParts(hidden: Bool) -> [BriefingPart] {
+        shownBriefingParts(parts, closed: closedParts, hidden: hidden)
+    }
+}
+
+/// Unión Nyx + seguridad (I-1): la única decisión de qué variante de una línea se enseña. Se toma AL DIBUJAR (o al leer en
+/// voz alta) con el ojo efectivo de ese momento, nunca al componer la línea: si el ojo se cierra con la línea en pantalla
+/// (también porque la pantalla empieza a grabarse), la variante cerrada sale en el mismo dibujo; si se abre, vuelve la
+/// abierta. Encima se tapan las cifras como siempre (`render(_:.masked)`).
+public func shownBriefingParts(_ parts: [BriefingPart], closed: [BriefingPart]?, hidden: Bool) -> [BriefingPart] {
+    hidden ? (closed ?? parts) : parts
 }
 
 public enum BriefingSectionKind: String, Sendable {

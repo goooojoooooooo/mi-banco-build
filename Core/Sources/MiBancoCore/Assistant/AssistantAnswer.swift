@@ -1228,7 +1228,9 @@ private func ensureSentenceEnd(_ text: String) -> String {
 /// Lo que lee la voz de una respuesta del asistente. En modo privado nunca lee ningún importe ni porcentaje.
 public func spokenAssistantAnswer(_ answer: AssistantAnswer, privateMode: Bool) -> String {
     // U89: la nota de inversiones no se lee en voz alta (la voz lee el dato).
+    // Unión Nyx + seguridad (I-1): cada línea se lee en la variante del ojo de ahora (`shownParts`).
     let lines = answer.lines.filter { $0.id != investmentDataOnlyLineID }
+        .map { BriefingLine(id: $0.id, parts: $0.shownParts(hidden: privateMode), action: $0.action) }
     if privateMode {
         let privacyLine = "Tienes el modo privado activado, así que no leo importes."
         if answer.isAdviceRefusal {

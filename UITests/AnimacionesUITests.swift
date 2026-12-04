@@ -47,6 +47,90 @@ final class AnimacionesUITests: XCTestCase {
 
     private func count(_ key: String) -> Int { Int(probe()[key] ?? "") ?? -1 }
 
+    // MARK: 1 · La pantalla de un banco: la llegada, como en Inicio
+
+    /// Abre la pantalla de un banco tocando su fila en Ajustes › Bancos (la demo trae Revolut e imagin conectados). El
+    /// pago de demo llega a imagin.
+    private func openBank(_ id: String, _ extra: [String]) {
+        launch(["-MiBancoDemoScreen", "ajustes", "-MiBancoDemoBanks"] + extra)
+        tapBankRow(id)
+    }
+
+    private func tapBankRow(_ id: String) {
+        let row = app.buttons["settings-bank-\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "Falta la fila del banco en Ajustes")
+        XCTAssertTrue(waitUntil(5) { row.isHittable }, "La fila del banco no se puede tocar")
+        row.tap()
+        XCTAssertTrue(element("bank-movements-title").waitForExistence(timeout: 10), "No se abrió la pantalla del banco")
+    }
+
+    /// Un movimiento que llega con la pantalla del banco a la vista cae en su lista con el fondo de «nuevo», que se apaga
+    /// tras el momento (1,6 s), como en Inicio. Al abrir la pantalla nada cae, y al volver a abrirla tampoco.
+    func testBankScreenArrivalDropsTheRowLikeHome() {
+        openBank("ima", ["-MiBancoDemoAnimBankArrival", "3"])
+        XCTAssertEqual(count("bancoNuevas"), 0, "Una fila cayó como nueva al abrir la pantalla: \(probe())")
+        XCTAssertTrue(waitUntil(15) { self.count("bancoLlegadas") == 1 }, "La pantalla no vio la llegada: \(probe())")
+        XCTAssertTrue(waitUntil(6) { self.count("bancoNuevas") == 1 }, "La fila nueva no cayó: \(probe())")
+        XCTAssertEqual(count("bancoApagadas"), 0, "El fondo se apagó en el acto: \(probe())")
+        XCTAssertTrue(waitUntil(6) { self.count("bancoApagadas") == 1 }, "El fondo de «nuevo» no se apagó: \(probe())")
+
+        // Volver y abrir otra vez: la fila ya está en la lista y no vuelve a caer.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapBankRow("ima")
+        XCTAssertFalse(waitUntil(2) { self.count("bancoNuevas") != 1 }, "Al volver a abrir, una fila cayó otra vez: \(probe())")
+    }
+
+    /// Despacio y soltando en parado: la hoja se acopla y el título pequeño entra en la barra.
+    private func dockSheet() {
+        let balance = element("bank-header-balance")
+        XCTAssertTrue(waitUntil(10) { balance.exists && balance.isHittable }, "El saldo grande no está a la vista")
+        let mini = element("bank-mini-title")
+        var tries = 0
+        while !mini.exists && tries < 3 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 70, thenHoldForDuration: 0.7)
+            _ = mini.waitForExistence(timeout: 4)
+            tries += 1
+        }
+        XCTAssertTrue(mini.exists, "La hoja no se acopló: falta el título pequeño")
+    }
+
+    /// Con la hoja acoplada, el saldo del título pequeño rueda cuando llega el movimiento (al aparecer, no). Con el ojo
+    /// cerrado (el del dueño o el de la grabación) rueda por dentro, pero ni el título ni las filas enseñan una cifra.
+    /// Y nunca se ven a la vez el saldo grande y el pequeño.
+    func testBankMiniTitleRollsOnArrivalAndNeverShowsDigitsWithTheEyeClosed() {
+        let money = ".*[0-9]+,[0-9]{2}.*"
+        for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
+            openBank("ima", ["-MiBancoDemoAnimBankArrival", "1", "-MiBancoDemoAnimBankArrivalDocked",
+                             "-MiBancoMotionScale", "4"] + eye)
+            dockSheet()
+            let mini = element("bank-mini-title")
+            let before = mini.label
+            XCTAssertEqual(count("bancoTituloRuedas"), 0, "El saldo pequeño rodó al aparecer (\(eye))")
+            XCTAssertTrue(waitUntil(20) { self.count("bancoLlegadas") == 1 }, "No llegó el movimiento (\(eye)): \(probe())")
+            XCTAssertTrue(waitUntil(6) { self.count("bancoTituloRuedas") == 1 }, "El saldo pequeño no rodó (\(eye)): \(probe())")
+            let big = element("bank-header-balance")
+            XCTAssertFalse(big.exists && big.isHittable, "Se ven a la vez los dos saldos (\(eye))")
+            if eye.isEmpty {
+                XCTAssertTrue(waitUntil(8) { mini.label != before }, "El título pequeño no enseña el saldo nuevo: \(mini.label)")
+            } else {
+                // A cámara lenta (×4) la rodada dura casi 2 s: se mira durante 3 s.
+                let end = Date().addingTimeInterval(3)
+                while Date() < end {
+                    XCTAssertFalse(mini.label.range(of: money, options: .regularExpression) != nil,
+                                   "Una cifra en el título pequeño con el ojo cerrado (\(eye)): \(mini.label)")
+                    XCTAssertTrue(mini.label.contains("importe oculto"), "El título no dice «importe oculto» (\(eye)): \(mini.label)")
+                    let rows = app.buttons.matching(identifier: "movementRow").allElementsBoundByIndex.map { $0.label }
+                    XCTAssertEqual(rows.filter { $0.range(of: money, options: .regularExpression) != nil }, [],
+                                   "Una fila enseña una cifra con el ojo cerrado (\(eye))")
+                    Thread.sleep(forTimeInterval: 0.3)
+                }
+            }
+            app.terminate()
+        }
+    }
+
     // MARK: 2 · La remunerada: la cifra rueda cuando cambia
 
     private let savingsBase = ["-MiBancoDemoSavings", "-MiBancoDemoToday", "2026-11-18"]

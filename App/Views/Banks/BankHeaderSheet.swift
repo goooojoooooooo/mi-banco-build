@@ -400,13 +400,17 @@ struct BankSheetShadow: View {
     }
 
     private static var cache: [Key: UIImage] = [:]
+    #if DEBUG
+    /// Para el recorrido: para qué ancho y escala la dejó pintada la construcción en reposo («-»: no la pintó).
+    private static var preparedFor = "-"
+    #endif
 
     static func image(width: CGFloat, scale: CGFloat) -> UIImage? {
         guard width > 0, scale > 0 else { return nil }
         let key = Key(width: width, scale: scale)
         if let image = cache[key] { return image }
         #if DEBUG
-        PerfProbe.shared.journeyMark("pintaSombra")
+        PerfProbe.shared.journeyMark("pintaSombra\(Int(width))x\(Int(scale))de\(preparedFor)")
         #endif
         let height = BankSheetShadow.above + BankSheetShadow.below
         let format = UIGraphicsImageRendererFormat()
@@ -435,6 +439,9 @@ struct BankSheetShadow: View {
     static func prepareForWindow() {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
               let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else { return }
+        #if DEBUG
+        preparedFor = "\(Int(window.bounds.width))x\(Int(window.traitCollection.displayScale))"
+        #endif
         _ = image(width: window.bounds.width, scale: window.traitCollection.displayScale)
     }
 }

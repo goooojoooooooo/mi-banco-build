@@ -109,6 +109,9 @@ struct RootView: View {
     private var router: AlertRouter { AlertRouter.shared }
 
     var body: some View {
+        #if DEBUG
+        let _ = PerfProbe.shared.journeyMark("raiz")
+        #endif
         // Tirones 2, ronda 2: solo los avisos (un presupuesto guardado no vuelve a evaluar la raíz ni, con ella, Inicio).
         let warnings = model.warningIDs
         let activeRevealToken = revealToken + onboardingRevealToken

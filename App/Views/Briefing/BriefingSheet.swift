@@ -199,6 +199,9 @@ struct BriefingSheet: View {
                                 } action: {
                                     answerReveal.bar = $0
                                     scheduleAnswerRevealCheck()
+                                    #if DEBUG
+                                    AnimProbe.shared.nyxBarTop($0.top)
+                                    #endif
                                 }
                         }
                     }
@@ -213,6 +216,9 @@ struct BriefingSheet: View {
                     .scrollPosition($briefingScroll)
                     .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
                         answerReveal.offsetY = geometry.contentOffset.y
+                        #if DEBUG
+                        AnimProbe.shared.nyxListOffset(geometry.contentOffset.y)
+                        #endif
                         answerReveal.maxOffsetY = geometry.contentSize.height + geometry.contentInsets.bottom
                             - geometry.containerSize.height
                         scheduleAnswerRevealCheck()

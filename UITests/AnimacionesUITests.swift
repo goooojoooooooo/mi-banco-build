@@ -329,6 +329,77 @@ final class AnimacionesUITests: XCTestCase {
         }
     }
 
+    /// El mismo marco dos veces seguidas.
+    @MainActor
+    private func waitUntilStill(_ el: XCUIElement, _ timeout: TimeInterval = 8) -> Bool {
+        var last = CGRect.null
+        return waitUntil(timeout) {
+            let now = el.exists ? el.frame : CGRect.null
+            defer { last = now }
+            return !now.isNull && !now.isEmpty && now == last
+        }
+    }
+
+    /// Con una respuesta ya enseñada junto a la barra de abajo (el montaje de `NyxRonda3UITests`), escuchar enseña unas
+    /// barras compactas junto al micrófono y NADA se mueve ni crece: ni la lista, ni la barra de abajo, ni «Vale», ni la
+    /// respuesta, ni el micrófono; al parar, tampoco. Con el ojo cerrado (el del dueño o el de la grabación), igual y sin
+    /// ninguna cifra a la vista.
+    @MainActor
+    func testNyxListeningWaveMovesNothingWithAnAnswerShown() {
+        for eye in [[], ["-MiBancoDemoPrivate"], ["-MiBancoDemoCapture"]] {
+            launch(["-MiBancoDemoBriefing", "busy", "-MiBancoDemoNyx", "daily-focus", "-MiBancoDemoNyxVoiceLevel"] + eye)
+            XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx (\(eye))")
+            let field = app.textFields["assistant-question-field"]
+            let scroller = app.scrollViews["briefing-scroll"]
+            for _ in 0..<8 where !(field.exists && field.isHittable) { scroller.swipeUp() }
+            XCTAssertTrue(field.waitForExistence(timeout: 8), "Falta el campo Pregúntame (\(eye))")
+            field.tap()
+            field.typeText("¿Cuánto llevo en Mercadona?")
+            app.buttons["assistant-send"].tap()
+
+            let card = element("assistant-answer-card")
+            let done = app.buttons["briefing-done"]
+            let mic = app.buttons["nyx-mic"]
+            XCTAssertTrue(card.waitForExistence(timeout: 10), "No llegó la respuesta (\(eye))")
+            XCTAssertTrue(waitUntil(8) { done.exists } && waitUntilStill(card), "La respuesta no se quedó quieta (\(eye))")
+            XCTAssertTrue(waitUntil(4) { card.frame.maxY <= done.frame.minY }, "La respuesta quedó debajo de «Vale» (\(eye))")
+            XCTAssertGreaterThan(card.frame.maxY, done.frame.minY - 80,
+                                 "La respuesta no quedó junto a la barra de abajo: la prueba no miraría nada (\(eye))")
+            XCTAssertTrue(mic.exists && mic.isHittable, "El micrófono no está a tiro junto a la respuesta (\(eye))")
+            XCTAssertTrue(waitUntilStill(mic), "El micrófono no se quedó quieto (\(eye))")
+
+            let before = (card: card.frame, mic: mic.frame, done: done.frame,
+                          bar: count("barraNyx"), list: count("listaNyx"))
+            XCTAssertNotEqual(before.bar, -1, "La sonda no dice dónde está la barra de abajo: \(probe())")
+            let check = { (when: String) in
+                XCTAssertEqual(self.count("barraNyx"), before.bar, "\(when): la barra de abajo cambió de alto (\(eye)): \(self.probe())")
+                XCTAssertEqual(self.count("listaNyx"), before.list, "\(when): la lista se movió (\(eye)): \(self.probe())")
+                XCTAssertEqual(card.frame.minY, before.card.minY, accuracy: 1, "\(when): la respuesta se movió (\(eye))")
+                XCTAssertEqual(card.frame.maxY, before.card.maxY, accuracy: 1, "\(when): la respuesta cambió de alto (\(eye))")
+                XCTAssertEqual(mic.frame.minY, before.mic.minY, accuracy: 1, "\(when): el micrófono se movió (\(eye))")
+                XCTAssertEqual(done.frame, before.done, "\(when): «Vale» se movió (\(eye))")
+                XCTAssertEqual(done.label, "Vale", "\(when): «Vale» perdió su texto (\(eye))")
+            }
+
+            mic.tap()
+            XCTAssertTrue(waitUntil(6) { (mic.value as? String) == "escuchando" }, "No empezó a escuchar (\(eye))")
+            XCTAssertTrue(waitUntil(6) { self.count("ondasEscucha") == 1 }, "No aparecieron las barras de la escucha: \(probe())")
+            XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "Las barras no tienen voz que seguir (\(eye)): \(probe())")
+            check("Escuchando")
+            if !eye.isEmpty {
+                let shown = app.descendants(matching: .any).matching(moneyShown()).allElementsBoundByIndex.map { $0.label }
+                XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
+            }
+
+            mic.tap()
+            XCTAssertTrue(waitUntil(6) { (mic.value as? String) != "escuchando" }, "No dejó de escuchar (\(eye))")
+            XCTAssertTrue(waitUntil(2) { self.level("nivelVoz") == 0 }, "El nivel no volvió a 0 al parar: \(probe())")
+            XCTAssertTrue(waitUntilStill(card), "La respuesta no se quedó quieta al parar (\(eye))")
+            check("Al parar")
+            app.terminate()
+        }
+    }
+
     // MARK: 5 · Dos momentos raros
 
     /// Avisos sin novedades: el ✓ del sello se traza una vez al aparecer el vacío, y no otra vez al volver a la pestaña.

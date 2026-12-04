@@ -447,7 +447,7 @@ struct UnreadRowView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.row)
 
             Button(action: onDelete) {
                 Image(systemName: "xmark")

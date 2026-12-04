@@ -82,7 +82,7 @@ struct SavingsEditorSheet: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("savings-no-rate")
             }
 
@@ -135,7 +135,12 @@ struct SavingsEditorSheet: View {
                 Theme.canvas.ignoresSafeArea().accessibilityHidden(true)
             }
         }
-        .onAppear(perform: load)
+        .onAppear {
+            SavingsEditorPresence.shared.appeared()
+            load()
+        }
+        // Llega cuando la hoja ya ha bajado del todo: la fila de Ajustes rueda entonces, a la vista.
+        .onDisappear { SavingsEditorPresence.shared.disappeared() }
         // Al sumar un traspaso por confirmar cambia el saldo que se ve: si el campo no se había tocado, sigue a la cifra
         // nueva (guardar sin tocar nada no debe poner una base nueva con la de antes).
         .onChange(of: model.snapshot.savings?.cents) { old, new in
@@ -189,7 +194,7 @@ struct SavingsEditorSheet: View {
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("savings-remove")
             }
         }
@@ -308,13 +313,36 @@ struct SavingsEditorSheet: View {
             }
             rate = parsed
         }
+        let shown = model.snapshot.savings?.cents
         do {
-            try model.setSavings(cents: cents, annualRateBasisPoints: rate, shownCents: model.snapshot.savings?.cents)
+            try model.setSavings(cents: cents, annualRateBasisPoints: rate, shownCents: shown)
             error = nil
+            SavingsEditorPresence.shared.saved(changedBalance: cents != shown)
             onClose()
         } catch {
             self.error = "No se pudo guardar. Inténtalo de nuevo."
             errorTick += 1
         }
     }
+}
+
+/// Animaciones (ronda «vídeos»): lo que la fila de la remunerada en Ajustes necesita saber de esta hoja. Mientras la hoja
+/// está montada, la fila retiene su cifra; al bajar del todo, rueda a la nueva y, si se guardó un saldo distinto del que
+/// se veía, lo confirma una vez con el ✓ trazado. No guarda importes: solo si la hoja está y si el saldo cambió.
+@MainActor @Observable final class SavingsEditorPresence {
+    static let shared = SavingsEditorPresence()
+
+    /// De `onAppear` a `onDisappear` (que llega cuando la hoja ya ha bajado).
+    private(set) var isUp = false
+    /// La hoja que se está cerrando guardó un saldo distinto del que se veía (o la puso por primera vez).
+    private(set) var savedChangedBalance = false
+
+    func appeared() {
+        savedChangedBalance = false
+        isUp = true
+    }
+
+    func saved(changedBalance: Bool) { savedChangedBalance = changedBalance }
+
+    func disappeared() { isUp = false }
 }

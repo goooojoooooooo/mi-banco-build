@@ -163,7 +163,7 @@ struct SettingsView: View {
                                 .motionEntrance(index)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.row)
                             .accessibilityIdentifier("settings-bank-\(bank.rawValue)")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
@@ -184,7 +184,7 @@ struct SettingsView: View {
                                 .motionEntrance(BankID.allCases.count)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.row)
                             .accessibilityIdentifier("settings-prepare-connection")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
@@ -229,7 +229,7 @@ struct SettingsView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.row)
                     .accessibilityIdentifier("settings-accounts")
                     .listRowBackground(Theme.grouped)
                     .listRowSeparatorTint(Theme.separator)
@@ -785,6 +785,15 @@ private struct SavingsRow: View {
     let onOpen: () -> Void
 
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.motion) private var motion
+    /// La hoja única de `RootView` tapa la fila: un cambio de saldo se guarda para rodar cuando se vea.
+    @Environment(\.singleSheetOpen) private var sheetOpen
+    /// Animaciones (ronda «vídeos»): la cifra que se enseña mientras una hoja tapa la fila (nil = la del libro). Al
+    /// destaparse se suelta y `RollingAmount` rueda de la vieja a la nueva, a la vista del dueño.
+    @State private var held: Int?
+    /// El ✓ trazado que confirma, una vez, un saldo nuevo guardado en la hoja.
+    @State private var confirmed = false
+    private var editor: SavingsEditorPresence { SavingsEditorPresence.shared }
 
     var body: some View {
         let hidden = preferences.privateMode
@@ -802,8 +811,14 @@ private struct SavingsRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Theme.Space.small)
+                if confirmed {
+                    SavedCheck()
+                        .transition(.opacity)
+                }
                 if let savings {
-                    MaskedText(cents: savings.cents, hidden: hidden)
+                    // Rueda solo cuando CAMBIA (no al aparecer: `countsUp` falso). Con el ojo cerrado (también el de la
+                    // grabación de pantalla, que `RollingAmount` lee de las preferencias) es la máscara de siempre.
+                    RollingAmount(cents: held ?? savings.cents, countsUp: false)
                         .titan(.option)
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.label)
@@ -820,11 +835,56 @@ private struct SavingsRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings-savings")
         .listRowBackground(highlighted ? Theme.raised : Theme.grouped)
         .listRowSeparatorTint(Theme.separator)
+        .onChange(of: savings?.cents) { old, new in
+            guard new != nil else {
+                held = nil
+                return
+            }
+            // Tapada por la hoja: se queda la cifra de antes (la primera vez que cambia) hasta que se vea la fila.
+            if sheetOpen || editor.isUp {
+                if held == nil, let old { held = old }
+            } else if held != nil {
+                release(confirm: false)
+            } else {
+                // A la vista: `RollingAmount` rueda ya de la cifra vieja a la nueva.
+                #if DEBUG
+                if old != nil { AnimProbe.shared.savingsRolls += 1 }
+                #endif
+            }
+        }
+        // La hoja de la remunerada avisa cuando ya ha bajado del todo (`onDisappear`); otra hoja, al cerrarse.
+        .onChange(of: editor.isUp) { _, up in
+            if !up { release(confirm: editor.savedChangedBalance) }
+        }
+        .onChange(of: sheetOpen) { _, open in
+            if !open && !editor.isUp { release(confirm: false) }
+        }
+    }
+
+    /// Suelta la cifra retenida (rueda hasta la del libro) y, si la hoja guardó un saldo distinto, traza el ✓ una vez:
+    /// se queda la pausa del ✓ de los saldos (1,4 s del kit) y se va con un fundido.
+    private func release(confirm: Bool) {
+        if let before = held {
+            held = nil
+            #if DEBUG
+            if before != savings?.cents { AnimProbe.shared.savingsRolls += 1 }
+            #endif
+        }
+        guard confirm, savings != nil else { return }
+        withAnimation(motion.fade) { confirmed = true }
+        #if DEBUG
+        AnimProbe.shared.savingsChecks += 1
+        #endif
+        let hold = motion.seconds(1.4)
+        Task {
+            try? await Task.sleep(for: .seconds(hold))
+            withAnimation(motion.fade) { confirmed = false }
+        }
     }
 }
 

@@ -713,7 +713,7 @@ struct BriefingSheet: View {
                 } label: {
                     interestCardHeaderAndBody(card, hasChevron: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("card-open-\(card.topic.rawValue)")
             } else {
                 interestCardHeaderAndBody(card, hasChevron: false)

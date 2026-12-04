@@ -43,7 +43,7 @@ struct CardSegments: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityAddTraits((selection ?? .all) == card ? [.isSelected] : [])
             }
         }
@@ -85,7 +85,7 @@ struct CardSegments: View {
                                 }
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .id(card)
                         .accessibilityAddTraits(selected ? [.isSelected] : [])
                     }

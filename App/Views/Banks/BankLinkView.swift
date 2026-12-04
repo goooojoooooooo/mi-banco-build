@@ -574,7 +574,7 @@ struct BankLinkView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         } else if let failed = failedMessageForThisBank {
             failedRows(failed)
@@ -633,7 +633,7 @@ struct BankLinkView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
         }
     }
 
@@ -773,7 +773,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
 
@@ -790,7 +790,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
                 }

@@ -72,7 +72,7 @@ struct PendingMoveBanner: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel(dismissLabel)
             }
         }

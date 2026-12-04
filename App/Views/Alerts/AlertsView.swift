@@ -471,12 +471,30 @@ func maskingAmounts(_ text: String, with replacement: String? = nil, everyNumber
 }
 
 private struct AlertsEmptyState: View {
+    #if DEBUG
+    @State private var counted = false
+    #endif
+
     var body: some View {
         VStack(spacing: Theme.Space.row) {
-            Image(systemName: "checkmark.seal")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(Theme.passive)
-                .accessibilityHidden(true)
+            // Animaciones (ronda «vídeos»): el sello se queda y su ✓ se traza una vez al aparecer este vacío (`DrawnCheck`:
+            // su técnica y sus tiempos del kit; con Reducir movimiento, entero). Cambiar de pestaña no lo vuelve a trazar:
+            // la vista sigue montada y el ✓ ya está dibujado. Un vacío nuevo (tras haber avisos) sí lo traza otra vez.
+            ZStack {
+                Image(systemName: "seal")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(Theme.passive)
+                DrawnCheck(color: Theme.passive)
+                    .frame(width: 18, height: 18)
+            }
+            .accessibilityHidden(true)
+            #if DEBUG
+            .onAppear {
+                guard !counted else { return }
+                counted = true
+                AnimProbe.shared.sealDraws += 1
+            }
+            #endif
             Text("Todo en orden. Aquí verás lo que merece tu atención.")
                 .titan(.callout)
                 .foregroundStyle(Theme.label2)

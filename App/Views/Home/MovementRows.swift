@@ -148,7 +148,7 @@ struct MovementRowView: View {
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.vertical, 10)
             .frame(minHeight: 64)
-            .background(Theme.fresh.opacity(isFresh ? 1 : 0))
+            .freshArrivalBackground(isFresh)
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(Theme.separator)

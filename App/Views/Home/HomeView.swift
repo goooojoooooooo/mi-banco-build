@@ -525,21 +525,13 @@ struct HomeView: View {
     /// carrusel se desliza hasta ella, y la lista vuelve arriba. Lo demás pasa cuando el movimiento ya está en el
     /// libro (`landArrival`).
     private func choreograph(_ arrival: Arrival) {
-        freshID = arrival.id
-        awaitedArrival = arrival
-        awaitedAt = AppClock.now
+        // La caducidad no depende de que el libro vuelva a cambiar: pasado el plazo sin aterrizar, la fila deja de
+        // estar marcada como nueva (nunca un fondo y un ✓ fijos horas después).
+        arrivalSteps.announce(arrival)
         #if DEBUG
         HomeProbe.shared.arrivalsAnnounced += 1
         #endif
         defer { landArrival() }
-        // La caducidad no depende de que el libro vuelva a cambiar: pasado el plazo sin aterrizar, la fila deja de
-        // estar marcada como nueva (nunca un fondo y un ✓ fijos horas después).
-        let id = arrival.id
-        let window = kit.pause(ArrivalWindow.lifetime)
-        Task {
-            try? await Task.sleep(for: .seconds(window))
-            if awaitedArrival?.id == id { expireArrival(id) }
-        }
         guard isVisible, scenePhase == .active else { return }
         if UIAccessibility.isVoiceOverRunning {
             let what = arrival.amountCents < 0 ? "pago de" : "ingreso de"
@@ -569,21 +561,7 @@ struct HomeView: View {
     /// `ArrivalHeroEffect`. Una llegada cuyo movimiento no aparece a tiempo caduca (`ArrivalWindow`): nunca aterriza
     /// minutos después con otro cambio del libro.
     private func landArrival() {
-        guard let arrival = awaitedArrival else { return }
-        guard ArrivalWindow.isOpen(announcedAt: awaitedAt, now: AppClock.now, timeMultiplier: kit.timeMultiplier) else {
-            expireArrival(arrival.id)
-            return
-        }
-        guard model.movement(arrival.id) != nil else { return }
-        awaitedArrival = nil
-        let id = arrival.id
-        let hold = kit.seconds(FreshArrival.hold)
-        let fade = kit.seconds(FreshArrival.fade)
-        Task {
-            try? await Task.sleep(for: .seconds(hold))
-            guard freshID == id else { return }
-            withAnimation(.easeOut(duration: fade)) { freshID = nil }
-        }
+        guard let arrival = arrivalSteps.land() else { return }
         guard isVisible, scenePhase == .active, !searching, !detailOpen, fan == nil else { return }
         // La tarjeta del banco si está delante; si no, «Todo» (si es la que está delante).
         let target = AccountCard(bank: arrival.bank)
@@ -592,12 +570,10 @@ struct HomeView: View {
         pulse = ArrivalPulse(token: pulse.token + 1, card: front, amountCents: arrival.amountCents)
     }
 
-    /// La llegada caduca sin aterrizar: ni insignia ni fila nueva; si la fila ya estaba marcada, se apaga en 0,3 s.
-    private func expireArrival(_ id: UUID) {
-        awaitedArrival = nil
-        if freshID == id {
-            withAnimation(.easeOut(duration: kit.seconds(FreshArrival.fade))) { freshID = nil }
-        }
+    /// Los pasos comunes de la llegada (anunciar, aterrizar, apagar, caducar), los mismos que en la pantalla de un
+    /// banco: ver `FreshArrivalSteps`. Una llegada que caduca sin aterrizar no deja ni insignia ni fila nueva.
+    private var arrivalSteps: FreshArrivalSteps {
+        FreshArrivalSteps(model: model, motion: kit, freshID: $freshID, awaited: $awaitedArrival, announcedAt: $awaitedAt)
     }
 
     // MARK: - Tirar para actualizar

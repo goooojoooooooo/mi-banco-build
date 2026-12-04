@@ -533,6 +533,11 @@ private struct HeldUntilLanded: ViewModifier {
             // I-2 (ronda 1): mientras espera no recibe toques (no se cambia nada que no se ve).
             .allowsHitTesting(touchable && !Self.demoStaysLocked)
             .offset(y: visible ? 0 : motion.distance(16))
+            #if DEBUG
+            // Tirones 2, ronda 2 (`-MiBancoDemoPerfJourneys`): si el primer grupo (el de «Categoría») ya se ve y si ya
+            // recibe toques, para que las pruebas toquen la ficha cuando la ve el dueño.
+            .background { HeldGroupProbe(index: index, visible: visible, touchable: touchable) }
+            #endif
             .onAppear {
                 if shown == nil { shown = released }
             }
@@ -567,3 +572,23 @@ private struct HeldUntilLanded: ViewModifier {
         #endif
     }
 }
+
+#if DEBUG
+/// Tirones 2, ronda 2: el elemento invisible `detail-group-0` («seVe=…;toca=…») del primer grupo del detalle.
+private struct HeldGroupProbe: View {
+    let index: Int
+    let visible: Bool
+    let touchable: Bool
+
+    var body: some View {
+        if index == 0, DemoMode.measuresJourneys {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("detail-group-0")
+                .accessibilityValue("seVe=\(visible ? 1 : 0);toca=\(touchable ? 1 : 0)")
+                .allowsHitTesting(false)
+        }
+    }
+}
+#endif

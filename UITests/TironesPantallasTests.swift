@@ -227,6 +227,23 @@ final class TironesPantallasTests: XCTestCase {
         saveBudget(launching: ["-MiBancoDemoHangSampler"], name: "presupuesto guardado, pilas", stacks: true)
     }
 
+    /// Referencia (sin tope), ronda 2: qué parte del hueco del guardado es guardar y qué parte es cambiar de campo. Tras
+    /// el primer guardado (Supermercado → mes), un segundo guardado (mes → Supermercado) y dos cambios de campo SIN
+    /// guardar (nada escrito), todos con pilas.
+    func testPresupuestoPorPartesComoReferencia() throws {
+        saveBudget(launching: ["-MiBancoDemoHangSampler"], name: "presupuesto, primer guardado", stacks: true)
+        let field = app.textFields["presupuestos.cat.supermercado"]
+        let month = app.textFields["presupuestos.mes"]
+        month.typeText("200")
+        XCTAssertTrue(waitUntil(5) { field.isHittable }, "Supermercado no se puede tocar")
+        measureWithStacks("presupuesto, segundo guardado") { field.tap() }
+        XCTAssertTrue(waitUntil(10) { ((month.value as? String) ?? "").contains("200") }, "El segundo presupuesto no se ve")
+        XCTAssertTrue(waitUntil(5) { month.isHittable }, "El mes no se puede tocar")
+        measureWithStacks("presupuesto, cambiar de campo sin guardar") { month.tap() }
+        XCTAssertTrue(waitUntil(5) { field.isHittable }, "Supermercado no se puede tocar")
+        measureWithStacks("presupuesto, cambiar de campo sin guardar otra vez") { field.tap() }
+    }
+
     /// Inicio → Gasto → Presupuestos; escribe 100 en Supermercado y pasa al campo del mes (eso guarda): las cifras del
     /// guardado. El primer foco va aparte (saca el teclado por primera vez; referencia sin tope).
     @discardableResult
@@ -260,14 +277,17 @@ final class TironesPantallasTests: XCTestCase {
     /// toque en cuanto su grupo empieza a verse. Hasta ahora el grupo solo recibía toques al acabar su entrada (su
     /// retardo y el muelle `enter` posado a la vista, ~0,29 s): un toque con la ficha ya a la vista, entrando, no hacía
     /// nada. Con la cámara lenta de la demo (`-MiBancoMotionScale 6`) esa entrada dura ~1,7 s: se toca la ficha en cuanto
-    /// «Te quedaban» dice su cifra (el importe se posó y el grupo empieza a entrar).
+    /// su grupo empieza a verse (`detail-group-0`: «seVe=1»).
     func testCategoriaRespondeEnCuantoSuGrupoSeVe() throws {
         launch(["-MiBancoMotionScale", "6"])
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 60), "Inicio no aparece")
         let row = app.buttons.matching(identifier: "movementRow").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20) && waitUntil(30, { row.isHittable }), "No hay filas que tocar")
         row.tap()
-        XCTAssertTrue(waitUntil(30) { self.amountLanded() }, "El importe no se posó")
+        let group = element("detail-group-0")
+        XCTAssertTrue(waitUntil(30) { ((group.value as? String) ?? "").hasPrefix("seVe=1") },
+                      "El grupo de «Categoría» no empezó a verse: \((group.value as? String) ?? "-")")
+        print("TIRONES2 grupo al tocar la ficha: \((group.value as? String) ?? "-")")
         let chip = app.buttons["category-chip"]
         XCTAssertTrue(chip.exists, "La hoja no tiene la fila de categoría")
         let raw = chip.label.contains("Comer fuera") ? "supermercado" : "comerFuera"
@@ -276,12 +296,6 @@ final class TironesPantallasTests: XCTestCase {
                       "La ficha «Categoría», ya a la vista, no respondió al primer toque")
     }
 
-    /// El importe de la hoja del movimiento se posó: «Te quedaban» dice su cifra (antes solo «Te quedaban»). Es cuando
-    /// sus grupos de debajo empiezan a entrar.
-    private func amountLanded() -> Bool {
-        let left = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Te quedaban")).firstMatch
-        return left.exists && left.label.hasSuffix(" euros")
-    }
 
     // MARK: 5. Día nuevo y 6. desbloqueo con la escena inactiva (sonda de Inicio, como `TironesHomeTests`)
 

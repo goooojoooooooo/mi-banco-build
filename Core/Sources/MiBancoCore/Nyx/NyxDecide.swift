@@ -220,9 +220,12 @@ public func nyxLearningObservations(memory: NyxMemory, alertSettings: AlertSetti
 
 extension NyxMemory {
     /// Registra las decisiones tomadas, anota las propuestas hechas y poda fechas antiguas o futuras.
-    public mutating func apply(_ decisions: [NyxDecision], now: Date) {
+    /// `holdingBanners`: un `.banner` se apunta en espera, como `.list`, sin gastar cupo; pasa a `.banner` con
+    /// `confirmBanner` solo si la interfaz llega a enseñarlo (ronda 1, I-2 e I-4).
+    public mutating func apply(_ decisions: [NyxDecision], now: Date, holdingBanners: Bool = false) {
         for decision in decisions {
-            record(decision.observation, delivery: decision.delivery, now: now)
+            let delivery: NyxDelivery = holdingBanners && decision.delivery == .banner ? .list : decision.delivery
+            record(decision.observation, delivery: delivery, now: now)
             switch decision.observation.situation {
             case .suggestMute:
                 if let merchant = decision.observation.facts.merchant {

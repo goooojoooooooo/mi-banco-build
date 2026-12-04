@@ -20,7 +20,12 @@ struct AlertsView: View {
 
     var body: some View {
         let snapshot = model.snapshot
+        #if DEBUG
+        // Animaciones (`-MiBancoDemoAnimNoInsights`): Avisos sin novedades, para ver el vacío con su sello.
+        let insights = DemoMode.animHidesInsights ? [] : snapshot.insights
+        #else
         let insights = snapshot.insights
+        #endif
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -68,11 +73,13 @@ struct AlertsView: View {
                 }
                 .scrollIndicators(.hidden)
                 .background(Theme.canvas.ignoresSafeArea())
+                .nyxDockInset()
                 .navigationTitle("Avisos")
                 .navigationDestination(for: AlertsAnchor.self) { _ in
                     MutedMerchantsView(model: model)
                 }
                 #if DEBUG
+                .overlay(alignment: .bottomLeading) { AnimProbeView() }
                 .task {
                     guard DemoMode.isActive, DemoMode.showsAlertRules else { return }
                     try? await Task.sleep(for: .seconds(1.2))

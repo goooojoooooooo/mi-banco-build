@@ -137,7 +137,7 @@ private func category(_ m: Movement, overrides: [String: SpendingCategory] = [:]
     @Test func tildesYMayusculas() {
         #expect(keywordCategory(for: "MARISQUERÍA O PORTO") == .comerFuera)
         #expect(keywordCategory(for: "pescaderia hermanos") == .supermercado)
-        #expect(keywordCategory(for: "PELUQUERÍA") == nil)
+        #expect(keywordCategory(for: "PELUQUERÍA") == .salud)
         #expect(keywordCategory(for: "Zapatería Ñandú") == .compras)
         #expect(keywordCategory(for: "HELADERÍA LA JIJONENCA") == .comerFuera)
         #expect(keywordCategory(for: "Tintorería Express") == .casa)
@@ -174,9 +174,10 @@ private func category(_ m: Movement, overrides: [String: SpendingCategory] = [:]
         #expect(category(pay("Envíos Express")) == .sinCategoria)
     }
 
-    @Test func peluqueriaYBarberiaNoSeFuerzan() {
-        #expect(category(pay("Peluquería Marisa")) == .sinCategoria)
-        #expect(category(pay("Barbería Kike")) == .sinCategoria)
+    @Test func peluqueriaYBarberiaSonSaludYCuidado() {
+        // Dictamen del controlador (Tabla, punto 7): «Salud y cuidado».
+        #expect(category(pay("Peluquería Marisa")) == .salud)
+        #expect(category(pay("Barbería Kike")) == .salud)
     }
 
     @Test func conceptosGenericosAmpliados() {

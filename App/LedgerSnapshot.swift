@@ -113,7 +113,7 @@ struct PaceLine: Equatable, Sendable {
 
 /// Valores derivados de `state`, calculados una sola vez por cambio de estado (o de día):
 /// las vistas solo leen; nada se ordena, filtra ni formatea en un `body`.
-struct LedgerSnapshot: Sendable {
+struct LedgerSnapshot: Equatable, Sendable {
     static let maxRows = 60
 
     var balances: [BankID: BalanceInfo] = [:]
@@ -189,7 +189,8 @@ struct LedgerSnapshot: Sendable {
         }
         savings = ledger.savingsBalance(now: now)
         savingsToConfirm = ledger.savingsTransfersToConfirm(now: now)
-        total = ledger.total(now: now)
+        // Lo mismo que `ledger.total(now:)`, con la remunerada ya calculada.
+        total = Ledger.total(banks: ledger.banksTotal(), savings: savings)
         let unconfirmedSet = unconfirmedCaptureIDs(in: state, now: now)
         unconfirmed = unconfirmedSet
         // Lo que no suma como gasto (traspasos entre tus cuentas, capturados sin confirmar y capturados con pareja probable

@@ -14,7 +14,8 @@ public enum SpendingCategory: String, Codable, CaseIterable, Sendable {
         case .suscripciones: "Suscripciones"
         case .ocio: "Ocio"
         case .viajes: "Viajes"
-        case .salud: "Salud"
+        // El identificador sigue siendo `salud` (lo guardado no cambia); el título incluye barberías y peluquerías.
+        case .salud: "Salud y cuidado"
         case .personas: "Personas"
         case .efectivo: "Efectivo"
         case .sinCategoria: "Sin categoría"
@@ -47,9 +48,9 @@ private struct KeywordRule: Sendable {
 /// Palabras clave -> categoría. Una regla casa si todas sus palabras aparecen seguidas y enteras en el comercio.
 /// Se escriben como quedan tras `normalizeMerchant` (minúsculas, sin tildes, «ñ» -> «n»). A igual número de palabras gana
 /// la lista que va antes. Fuera a propósito: «china»/«chino» solas (nombres y apodos), «taller» solo (también son
-/// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías), «pub»
-/// (abreviatura de «público» en conceptos: «TASA ADMON PUB») y peluquería, barbería o estética (ninguna categoría les
-/// va: se quedan sin categoría).
+/// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías) y «pub»
+/// (abreviatura de «público» en conceptos: «TASA ADMON PUB»). Barberías, peluquerías y estéticas van a «Salud y
+/// cuidado» (`.salud`); «barber» y «unas» solo en expresiones de tienda («Royal Barber», «Salón de uñas»).
 private let keywordRules: [KeywordRule] = {
     let lists: [(SpendingCategory, [String])] = [
         (.supermercado, ["super", "supermercado", "mercado", "alimentacion", "fruteria", "carniceria", "panaderia",
@@ -74,7 +75,13 @@ private let keywordRules: [KeywordRule] = {
         (.casa, ["luz", "agua", "iberdrola", "endesa", "naturgy", "alquiler", "comunidad", "seguro", "seguros",
                  "movistar", "vodafone", "fibra", "lavanderia", "tintoreria"]),
         (.salud, ["farmacia", "farmacias", "clinica", "dentista", "optica", "hospital", "fisio", "fisioterapia",
-                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria"]),
+                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria",
+                  // Cuidado personal (`careShopWords`). «barber» y «unas» solas no: «Barber» es apellido y «unas»,
+                  // artículo («Unas Entradas»). Solo en expresiones de tienda; «Uñas» con «ñ», ver `hasNailWord`.
+                  "barberia", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura",
+                  "barber shop", "barber studio", "barber club", "royal barber", "kings barber", "the barber",
+                  "classic barber", "urban barber", "vintage barber", "gentlemen barber", "old barber",
+                  "salon de unas", "centro de unas", "estudio de unas"]),
         (.viajes, ["hotel", "hostal", "airbnb", "booking", "vueling", "iberia", "ryanair", "aeropuerto"]),
         (.ocio, ["cine", "teatro", "concierto", "entradas", "gimnasio", "gym", "museo"]),
         (.efectivo, ["cajero", "retirada", "atm", "reintegro"]),
@@ -106,6 +113,8 @@ private let chainLineLists: [(SpendingCategory, [String])] = [
     (.casa, ["repsol luz", "repsol electricidad", "repsol gas", "repsol comercializadora"]),
     // «WL *STEAM PURCHASE»: una compra en la tienda de Steam (un juego), no una suscripción.
     (.compras, ["steam purchase"]),
+    // «UBER ONE»: la cuota de socio de Uber, no un viaje.
+    (.suscripciones, ["uber one"]),
 ]
 
 private let chainLineRules: [KeywordRule] = makeKeywordRules(chainLineLists)
@@ -125,6 +134,12 @@ private func makeKeywordRules(_ lists: [(SpendingCategory, [String])]) -> [Keywo
 /// La categoría de una línea de negocio de la cadena («CARREFOUR GASOLINERA» -> transporte); nil si no hay. `tokens`:
 /// el nombre limpio.
 private func chainLineCategory(tokens: [String]) -> SpendingCategory? {
+    chainLineMemo.value(for: tokens, compute: chainLineCategoryUncached)
+}
+
+private let chainLineMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+private func chainLineCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
     return chainLineRules.first { containsRun(tokens, $0.words) }?.category
 }
@@ -141,19 +156,38 @@ private func containsRun(_ tokens: [String], _ words: [String]) -> Bool {
 /// coleccionables). Ninguna palabra española o inglesa acaba así.
 private let gluedKeywordSuffixes: [(suffix: String, category: SpendingCategory)] = [("tcg", .compras)]
 
-/// Palabras de Supermercado que solo valen como PRIMERA palabra y sin nada de comer fuera en el nombre: «Market
-/// Lavenida» sí; «Time Out Market», «Black Market Pub», «Market Bar» no.
-private let leadingOnlyWords: Set<String> = ["market", "supermarket"]
+/// Palabras de Supermercado que solo valen sin nada de comer fuera en el nombre: «Market Lavenida», «Asia Market»,
+/// «Bio Supermarket» sí; «Time Out Market», «Black Market Pub», «Market Bar» no.
+private let eatingOutSensitiveWords: Set<String> = ["market", "supermarket"]
 
 /// Palabras de comer fuera que no son palabra clave por sí solas («pub»: ver `keywordRules`) pero quitan el «market».
 private let eatingOutHints: Set<String> = ["pub", "food", "foods", "street", "gastro"]
 
+/// Mercados que no son de comida para casa: «Black Market», «Night Market», «Flea Market», «Christmas Market».
+private let nonGroceryMarketWords: Set<String> = ["black", "night", "flea", "christmas", "navidad"]
+
+/// Lo mismo, de varias palabras: «Time Out Market» es un mercado de restaurantes.
+private let eatingOutHintRuns: [[String]] = [["time", "out"]]
+
 private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category == .comerFuera }
+
+/// Palabras de cuidado personal (barbería, peluquería, estética, uñas): en un pago a una persona no cuentan, como las de
+/// un local («Bizum a Ana Peluquería» es una amiga).
+private let careShopWords: Set<String> = [
+    "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
+]
+
+/// true si el texto ORIGINAL lleva la palabra «uñas» escrita con «ñ» («Uñas Bonitas», «UÑAS GLAM»): una tienda de
+/// manicura. Sin la «ñ» («Unas Entradas», «Unas Cañas») es el artículo y no cuenta.
+func hasNailWord(_ text: String) -> Bool {
+    text.lowercased().split(whereSeparator: { !$0.isLetter }).contains { $0 == "uñas" }
+}
 
 private func keywordRuleApplies(_ rule: KeywordRule, to tokens: [String]) -> Bool {
     guard containsRun(tokens, rule.words) else { return false }
-    guard rule.words.count == 1, leadingOnlyWords.contains(rule.words[0]) else { return true }
-    return tokens.first == rule.words[0] && !tokens.contains(where: { eatingOutHints.contains($0) })
+    guard rule.words.count == 1, eatingOutSensitiveWords.contains(rule.words[0]) else { return true }
+    return !tokens.contains(where: { eatingOutHints.contains($0) || nonGroceryMarketWords.contains($0) })
+        && !eatingOutHintRuns.contains(where: { containsRun(tokens, $0) })
         && !eatingOutRules.contains(where: { containsRun(tokens, $0.words) })
 }
 
@@ -164,6 +198,13 @@ public func keywordCategory(for merchant: String) -> SpendingCategory? {
 
 /// Igual, con el nombre limpio ya calculado.
 func keywordCategory(tokens: [String]) -> SpendingCategory? {
+    keywordMemo.value(for: tokens, compute: keywordCategoryUncached)
+}
+
+private let keywordMemo = PureMemo<[String], SpendingCategory?>(limit: 8_192)
+
+/// `keywordCategory(tokens:)` sin memoria (prueba cada regla contra el nombre limpio).
+func keywordCategoryUncached(tokens: [String]) -> SpendingCategory? {
     guard !tokens.isEmpty else { return nil }
     if let byWord = keywordRules.first(where: { keywordRuleApplies($0, to: tokens) })?.category { return byWord }
     for glued in gluedKeywordSuffixes
@@ -183,11 +224,18 @@ private let conceptWordsThatAreNames: Set<String> = ["luz"]
 
 /// La palabra clave de concepto o factura del comercio, para un pago a una persona; nil si no hay.
 func conceptKeywordCategory(for merchant: String) -> SpendingCategory? {
+    conceptKeywordMemo.value(for: merchant, compute: conceptKeywordCategoryUncached)
+}
+
+private let conceptKeywordMemo = PureMemo<String, SpendingCategory?>(limit: 8_192)
+
+private func conceptKeywordCategoryUncached(for merchant: String) -> SpendingCategory? {
     let tokens = foldedWords(merchant)
     guard !tokens.isEmpty else { return nil }
     return keywordRules.first { rule in
         conceptCategories.contains(rule.category)
             && !(rule.words.count == 1 && conceptWordsThatAreNames.contains(rule.words[0]))
+            && !rule.words.contains(where: { careShopWords.contains($0) })
             && containsRun(tokens, rule.words)
     }?.category
 }
@@ -223,7 +271,8 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
         return value
     }
     if !key.isEmpty {
-        var found = merchantDomain(for: merchant, cleaned: names.cleaned, isShop: movement.isShop)
+        var found = merchantDomain(for: merchant, cleaned: names.cleaned, unpeeled: names.unpeeled, isShop: movement.isShop,
+                                   hasMCC: cleanMCC(movement.merchantCategoryCode) != nil)
         if found == nil { found = shopContextDomain(of: movement, unpeeled: names.unpeeled, personPayment: personPayment) }
         if let domain = found {
             // La línea de negocio de la cadena (su gasolinera, su luz) manda sobre la categoría de la cadena.
@@ -239,6 +288,8 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
         return .personas
     }
     if !key.isEmpty, let byWord = keywordCategory(tokens: names.cleaned) { return byWord }
+    // «Uñas …» con «ñ» en el texto original (nunca en un pago a una persona: ese ya ha salido arriba).
+    if hasNailWord(merchant) { return .salud }
     return .sinCategoria
 }
 
@@ -248,7 +299,7 @@ public func spendingCategory(of movement: Movement, overrides: [String: Spending
 /// cubre lo que el directorio no casa por llevar detrás «la» de «La Vaguada». La señal de persona se mira primero.
 private func shopContextDomain(of movement: Movement, unpeeled: [String], personPayment: () -> Bool) -> String? {
     guard cleanMCC(movement.merchantCategoryCode) == nil, !personPayment() else { return nil }
-    return shopContextDomain(unpeeled: unpeeled)
+    return shopContextDomain(unpeeled: unpeeled, raw: movement.merchant ?? "")
 }
 
 /// Palabras de un pago A UNA PERSONA: Bizum, transferencia (y la abreviatura «transf» de los extractos), «enviado/a».
@@ -276,6 +327,17 @@ func foldedWords(_ text: String) -> [String] {
     normalizeMerchant(text).split(separator: " ").map(String.init)
 }
 
+/// Prefijos de lector de tarjetas: el texto que empieza así es el cobro de un comercio («SumUp *Bar Sol»).
+private let cardReaderPrefixes: Set<String> = ["sumup"]
+
+/// true si el texto empieza por un prefijo de lector de tarjetas y lleva algo detrás («SUMUP *LUCIA» sí; «Sumup» solo no).
+func opensWithCardReader(_ text: String?) -> Bool {
+    guard let text else { return false }
+    let words = foldedWords(text)
+    guard words.count > 1, let first = words.first else { return false }
+    return cardReaderPrefixes.contains(first)
+}
+
 /// true si el texto habla de una cuenta propia («Traspaso a hucha», «To EUR Savings»).
 func mentionsOwnAccount(_ text: String?) -> Bool {
     guard let text else { return false }
@@ -300,6 +362,8 @@ public func isPersonPayment(_ movement: Movement) -> Bool {
     guard movement.kind == .payment, !movement.isShop else { return false }
     // Un envío a tu hucha o cuenta de ahorro no es una persona, aunque una fuente lo marcara como envío.
     guard !mentionsOwnAccount(movement.merchant), !mentionsOwnAccount(movement.bankMerchant) else { return false }
+    // Un cobro por lector de tarjetas («SUMUP *…») es una tienda aunque detrás vaya un nombre suelto.
+    guard !opensWithCardReader(movement.merchant), !opensWithCardReader(movement.bankMerchant) else { return false }
     return movement.personPayment == true || saysPersonPayment(movement.merchant) || saysPersonPayment(movement.bankMerchant)
 }
 

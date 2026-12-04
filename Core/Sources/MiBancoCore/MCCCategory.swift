@@ -40,8 +40,9 @@ public func mccCategory(_ raw: String?) -> SpendingCategory? {
          7011, 7012, 7032, 7033, 7512:
         return .viajes
 
-    // Salud: veterinaria (0742), farmacias (5912), audífonos/ortopedia (5975, 5976) y médicos/dentistas/ópticas/clínicas/hospitales (8011–8099).
-    case 742, 5912, 5975, 5976, 8011...8099:
+    // Salud y cuidado: veterinaria (0742), farmacias (5912), audífonos/ortopedia (5975, 5976), médicos/dentistas/ópticas/clínicas/hospitales (8011–8099),
+    // y peluquerías/barberías/estética (7230), masajes (7297) y balnearios de salud y belleza (7298).
+    case 742, 5912, 5975, 5976, 7230, 7297, 7298, 8011...8099:
         return .salud
 
     // Ocio: cines, teatros/entradas, espectáculos, billares/boleras, deportes, atracciones/museos, parques, gimnasios/clubes y recreación.

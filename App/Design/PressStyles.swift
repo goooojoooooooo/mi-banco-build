@@ -12,6 +12,9 @@ struct PressableButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !motion.reduce ? scale : 1)
             .opacity(configuration.isPressed && motion.reduce ? 0.7 : 1)
             .animation(configuration.isPressed ? Theme.Motion.pressIn : motion.pressOut, value: configuration.isPressed)
+            #if DEBUG
+            .modifier(PressProbeHook(pressed: configuration.isPressed))
+            #endif
     }
 }
 
@@ -25,6 +28,9 @@ struct RowPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !motion.reduce ? 0.985 : 1)
             .background(background.opacity(configuration.isPressed ? 1 : 0))
             .animation(configuration.isPressed ? Theme.Motion.pressIn : motion.pressOut, value: configuration.isPressed)
+            #if DEBUG
+            .modifier(PressProbeHook(pressed: configuration.isPressed))
+            #endif
     }
 }
 

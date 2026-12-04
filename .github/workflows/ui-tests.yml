@@ -109,7 +109,7 @@ jobs:
             esac
             SELECT="-only-testing:MiBancoUITests/$TEST_CLASS"
           else
-            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests"
+            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests -skip-testing:MiBancoUITests/MotionTourNyxTests"
             # La bateria completa va en 2 simuladores salvo que se pida otro numero (experimento medido: mismas pruebas y
             # mismos resultados que en serie). Una clase sola sigue en serie, salvo que se pida `parallel_workers`.
             PARALLEL_WORKERS="${PARALLEL_WORKERS:-2}"
@@ -159,6 +159,9 @@ jobs:
           grep -E "^Test [Cc]ase .* (passed|failed)|exceeded execution time allowance|Restarting after unexpected exit" build/ui.log | tee build/summary.txt || true
           { echo "### Pruebas"; echo '```'; cat build/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # R31: lo que dejó la prueba de un solo toque por pestaña (rojo o verde): del log y, si no, del xcresult.
+          # Cierre, ronda 3: las cifras de los rótulos al posarse la tarjeta (las imprime PantallasUITests, pase o no).
+          echo "== Rótulos al posarse =="
+          grep -h "PANTALLAS-ROTULOS" build/ui.log | grep -v "print(" || true
           echo "== R24: Cambio de pestaña con un solo toque =="
           grep -h "Cambio de pestaña con un solo toque" build/ui.log | sort -u > build/r24.txt || true
           if [ ! -s build/r24.txt ] && [ -d build/ui.xcresult ]; then
@@ -180,6 +183,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
         with:
+          retention-days: 3
           name: ui-xcresult
           path: |
             build/ui.xcresult

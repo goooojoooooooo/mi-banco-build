@@ -83,6 +83,8 @@ public func movementNotificationUserInfo(
         SharedPrivacy.key: hidden,
     ]
     if let merchant = lockScreenMerchant(for: m, hidden: hidden) { info["merchant"] = merchant }
+    // Pantallas: el TIPO de contraparte (tienda, persona, sin saber), sin nombre, para lo que añade la vista ampliada.
+    info[AlertCounterparty.key] = AlertCounterparty(m).rawValue
     // La vista ampliada dice «Ingreso de una persona» / «Pago a una persona» sin el nombre.
     if hidden && hasPersonCounterparty(m) { info["person"] = true }
     if let merchantMonth, merchantMonth.countThisMonth > 0 {
@@ -143,4 +145,11 @@ public struct LiveActivityMoneyFields: Equatable, Sendable {
             hasBalance: (balanceCents != nil) || (hasBalance ?? false)
         )
     }
+}
+
+/// C-3: lo que dice el aviso cuando iOS oculta las previsualizaciones (pantalla bloqueada con «Si está desbloqueado» o
+/// «Nunca»): solo en las categorías que pueden llevar cifras, sin importe, saldo ni nombre. Las demás no llevan cifras y
+/// se quedan con el texto del sistema.
+public func hiddenPreviewsPlaceholder(forCategory id: String) -> String? {
+    sensitiveAlertCategories.contains(id) ? "Nuevo movimiento" : nil
 }

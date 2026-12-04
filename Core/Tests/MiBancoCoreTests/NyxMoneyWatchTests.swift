@@ -63,6 +63,19 @@ private func ledger(_ movements: [Movement], balances: [BankID: ManualBalance] =
         #expect(o.facts.day == cal.startOfDay(for: nov(27)) && o.facts.merchant == "Spotify")
     }
 
+    @Test func laCuentaRemuneradaNoCuentaParaUnCobroQueNoCabe() throws {
+        // Unión con plan-1: el saldo de la cuenta remunerada no es dinero disponible para un cobro de la cuenta corriente.
+        var s = ledger([pay(1099, "Spotify", date(9, 27)), pay(1099, "Spotify", date(10, 27))],
+                       balances: [.rev: ManualBalance(cents: 3000, setAt: nov(26, 9), fromBank: true)])
+        s.savings = SavingsAccount(baselineCents: 500_000, baselineAt: nov(20, 9), annualRateBasisPoints: 200)
+        var book = AccountBook()
+        book.floors[.rev] = 2500
+        let o = try #require(nyxMoneyObservations(state: s, book: book, newMovementIDs: [], moment: .open,
+                                                  now: nov(26, 12), calendar: cal).first { $0.situation == .shortfall })
+        #expect(o.facts.balanceCents == 3000 && o.facts.cents == 1099 && o.facts.suggestedCents == 1000)
+        #expect(o.facts.otherBank == nil)
+    }
+
     @Test func presupuestoQueSeVaDeRitmo() {
         func run(_ spent: Int, day: Int) -> Bool {
             let s = ledger([pay(spent, "Tienda", nov(day, 9))], budgets: Budgets(monthlyCents: 60_000))

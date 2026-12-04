@@ -5,6 +5,9 @@ import Foundation
 /// No entra en la copia de seguridad de Onyx y nunca registra nada.
 public final class NyxMemoryStore: Sendable {
     public let directory: URL
+    /// Ronda 1 (I-3): una sola vía de escritura. Toda escritura de la memoria (motor, hoja, olvidar) pasa por este cerrojo
+    /// del proceso y, en Darwin, además por `NSFileCoordinator` (otros procesos): leer, cambiar y guardar nunca se pisan.
+    private static let writeLock = NSLock()
 
     public init(directory: URL) {
         self.directory = directory
@@ -22,6 +25,7 @@ public final class NyxMemoryStore: Sendable {
         (try? load()) ?? NyxMemory()
     }
 
+    /// Escritura directa, sin volver a leer. Solo para preparar datos (demo y pruebas): la app escribe con `update`.
     public func save(_ m: NyxMemory) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var options: Data.WritingOptions = [.atomic]
@@ -33,6 +37,8 @@ public final class NyxMemoryStore: Sendable {
 
     /// Lee, aplica y guarda; en Darwin dentro de un `NSFileCoordinator`.
     public func update<T>(_ body: (inout NyxMemory) -> T) throws -> T {
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
         #if canImport(Darwin)
         var result: Result<T, Error>?
         var coordinationError: NSError?
@@ -48,6 +54,8 @@ public final class NyxMemoryStore: Sendable {
 
     /// Borra `nyx-memory.json` («Olvidar lo que he aprendido»). Si ya no existe, no falla.
     public func delete() throws {
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
         #if canImport(Darwin)
         var result: Result<Void, Error>?
         var coordinationError: NSError?

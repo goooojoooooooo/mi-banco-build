@@ -70,6 +70,8 @@ struct HomeView: View {
     @State private var openRow: UUID?
     /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
     @State private var fan: WalletFanRequest?
+    /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
+    @State private var fanRemoval: Task<Void, Never>?
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
@@ -265,6 +267,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()
+                    PerfProbeElement()
                 }
                 .allowsHitTesting(false)
             }
@@ -478,7 +481,13 @@ struct HomeView: View {
         guard !searching else { return }
         #if DEBUG
         HomeProbe.shared.assemblies += 1
+        // Tirones (`-MiBancoDemoPerfProbe`, `-MiBancoDemoOpenSync`): la medida empieza con el montaje.
+        PerfProbe.shared.markReveal()
+        model.demoSimulateOpen()
+        model.demoRaceArrival()
         #endif
+        // Lo ya leído del almacén (o el día nuevo) se publica ANTES de la entrada, nunca a mitad (ronda 1, I1).
+        model.prepareForEntrance()
         beginEntrance(.assembly)
         #if DEBUG
         // Solo demo (`-MiBancoDemoEyeOpensMidBuild`): el ojo se abre a mitad del montaje, como con el botón.
@@ -500,6 +509,12 @@ struct HomeView: View {
         let token = entrance.token + 1
         entrance = Entrance(token: token, active: true, scope: scope)
         let window = kit.seconds(1.4)
+        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada para
+        // publicarse (se lee igual, aparte). Con Reducir movimiento o solo fundidos no hay entrada por capas: no se espera.
+        if scope == .assembly {
+            let fadesOnly = kit.reduce || LaunchTimeline(kit).style == .fade
+            model.holdBackgroundUpdates(for: ReloadGate.entranceHold(entranceSeconds: window, fadesOnly: fadesOnly))
+        }
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }
@@ -625,6 +640,8 @@ struct HomeView: View {
     /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta.
     private func openFan() {
         guard fan == nil, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
+        fanRemoval?.cancel()
+        fanRemoval = nil
         openRow = nil
         flipped = nil
         fan = WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame)
@@ -633,10 +650,21 @@ struct HomeView: View {
     /// Una tarjeta del abanico: la de un banco abre su pantalla (el vuelo ya está apuntado); «Todo» e «Inversiones»
     /// se quedan delante en el carrusel.
     private func pickFromFan(_ card: AccountCard) {
-        fan = nil
         if let bank = card.bank {
             openBankSettings(bank)
+            // Con Reducir movimiento la pantalla del banco entra con un fundido: el abanico se queda debajo hasta que
+            // acaba (un fundido cruzado del abanico al banco; antes Inicio asomaba entre los dos).
+            guard kit.reduce else { fan = nil; return }
+            let wait = kit.fadeDuration
+            fanRemoval?.cancel()
+            fanRemoval = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                fan = nil
+                fanRemoval = nil
+            }
         } else {
+            fan = nil
             withAnimation(kit.reduce ? nil : kit.animation(.snap)) { selection = card }
         }
     }

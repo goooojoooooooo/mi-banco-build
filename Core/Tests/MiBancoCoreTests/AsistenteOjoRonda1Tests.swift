@@ -103,11 +103,13 @@ private func unusualState(_ make: (Int, String, Date) -> Movement, _ name: Strin
 @Suite struct AsistenteOjoTarjetasTests {
     @Test(arguments: [("persona", true), ("sin nombre seguro", false)])
     func lasTresTarjetasNoNombranConElOjoCerrado(caso: String, isPerson: Bool) {
-        let make: (Int, String, Date) -> Movement = isPerson ? person : bare
+        let make: (Int, String, Date) -> Movement
+        if isPerson { make = person } else { make = bare }
         let name = isPerson ? "Ana Inventada" : "Pedro Inventado"
-        for (topic, s) in [(AssistantTopic.shortfall, shortfallState(make, name)),
-                           (.subscriptionPriceChange, priceChangeState(make, name)),
-                           (.unusualPayment, unusualState(make, name))] {
+        let cases: [(AssistantTopic, LedgerState)] = [(.shortfall, shortfallState(make, name)),
+                                                      (.subscriptionPriceChange, priceChangeState(make, name)),
+                                                      (.unusualPayment, unusualState(make, name))]
+        for (topic, s) in cases {
             let card = cards(s).first { $0.topic == topic }
             #expect(card != nil, "\(caso): falta la tarjeta \(topic)")
             guard let card else { continue }
@@ -120,9 +122,10 @@ private func unusualState(_ make: (Int, String, Date) -> Movement, _ name: Strin
     }
 
     @Test func lasTarjetasDeUnaTiendaConservanElNombre() {
-        for (topic, s) in [(AssistantTopic.shortfall, shortfallState(shop, "Netflix")),
-                           (.subscriptionPriceChange, priceChangeState(shop, "Netflix")),
-                           (.unusualPayment, unusualState(shop, "Mercadona"))] {
+        let cases: [(AssistantTopic, LedgerState)] = [(.shortfall, shortfallState(shop, "Netflix")),
+                                                      (.subscriptionPriceChange, priceChangeState(shop, "Netflix")),
+                                                      (.unusualPayment, unusualState(shop, "Mercadona"))]
+        for (topic, s) in cases {
             let card = cards(s).first { $0.topic == topic }
             #expect(card != nil, "Falta la tarjeta \(topic)")
             guard let card else { continue }
@@ -199,12 +202,13 @@ private func unusualState(_ make: (Int, String, Date) -> Movement, _ name: Strin
 
     @Test func elResumenDeLaHojaLoQueVieneYElConsejo() {
         // «Lo que viene» y el consejo de falta de saldo del resumen de la hoja (no entran en «desde ayer»).
-        for (make, name, charge, expected, tip) in [
-            (person, "Ana Inventada", "Próximo pago a una persona en Revolut.", "Ingreso previsto de una persona en Revolut.",
-             "Viene un pago a una persona en Revolut y el saldo no llega."),
-            (bare, "Pedro Inventado", "Próximo pago en Revolut.", "Ingreso previsto en Revolut.",
-             "Viene un pago en Revolut y el saldo no llega."),
-        ] as [((Int, String, Date) -> Movement, String, String, String, String)] {
+        typealias Case = (make: (Int, String, Date) -> Movement, name: String, charge: String, expected: String, tip: String)
+        let personCase: Case = (person, "Ana Inventada", "Próximo pago a una persona en Revolut.",
+                                "Ingreso previsto de una persona en Revolut.",
+                                "Viene un pago a una persona en Revolut y el saldo no llega.")
+        let bareCase: Case = (bare, "Pedro Inventado", "Próximo pago en Revolut.", "Ingreso previsto en Revolut.",
+                              "Viene un pago en Revolut y el saldo no llega.")
+        for (make, name, charge, expected, tip) in [personCase, bareCase] {
             // Pago mensual el 22 (el próximo, pasado mañana), ingreso mensual el 25 y un pago de ayer (para que el día no
             // sea tranquilo y salga «Lo que viene» entero).
             let s = state([make(-45_000, name, at(9, 22)), make(-45_000, name, at(10, 22)),

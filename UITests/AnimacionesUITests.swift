@@ -121,7 +121,7 @@ final class AnimacionesUITests: XCTestCase {
                     XCTAssertFalse(mini.label.range(of: money, options: .regularExpression) != nil,
                                    "Una cifra en el título pequeño con el ojo cerrado (\(eye)): \(mini.label)")
                     XCTAssertTrue(mini.label.contains("importe oculto"), "El título no dice «importe oculto» (\(eye)): \(mini.label)")
-                    let rows = app.buttons.matching(identifier: "movementRow").allElementsBoundByIndex.map(\.label)
+                    let rows = app.buttons.matching(identifier: "movementRow").allElementsBoundByIndex.map { $0.label }
                     XCTAssertEqual(rows.filter { $0.range(of: money, options: .regularExpression) != nil }, [],
                                    "Una fila enseña una cifra con el ojo cerrado (\(eye))")
                     Thread.sleep(forTimeInterval: 0.3)
@@ -300,7 +300,7 @@ final class AnimacionesUITests: XCTestCase {
             let mic = openNyxMic()
             mic.tap()
             XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "No escucha la voz (\(eye)): \(probe())")
-            let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map(\.label)
+            let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map { $0.label }
             XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
             app.terminate()
         }
@@ -363,7 +363,7 @@ final class AnimacionesUITests: XCTestCase {
             XCTAssertTrue(waitUntil(6) { self.level("picoVoz") >= 0.5 }, "Las barras no tienen voz que seguir (\(eye)): \(probe())")
             check("Escuchando")
             if !eye.isEmpty {
-                let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map(\.label)
+                let shown = app.descendants(matching: .any).matching(money).allElementsBoundByIndex.map { $0.label }
                 XCTAssertEqual(shown, [], "Con el ojo cerrado se ven importes mientras Nyx escucha (\(eye))")
             }
 

@@ -153,7 +153,8 @@ import Testing
     @Test func sharedCategoryConstantsAndCustomCategorySetWork() {
         #expect(AlertCategoryID.movement == "MOVEMENT")
         #expect(AlertCategoryID.insight == "INSIGHT")
-        #expect(sensitiveAlertCategories == [AlertCategoryID.movement, AlertCategoryID.insight])
+        // Unión Nyx + seguridad (M-2): los avisos de Nyx también son sensibles.
+        #expect(sensitiveAlertCategories == [AlertCategoryID.movement, AlertCategoryID.insight, AlertCategoryID.nyx])
 
         let delivered = [
             DeliveredAlertDescriptor(identifier: "a", categoryIdentifier: "MOVEMENT"),

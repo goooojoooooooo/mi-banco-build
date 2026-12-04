@@ -371,7 +371,10 @@ extension DemoMode {
 
     /// Ronda 2: se evalúa el cuerpo de Inicio (dentro de un recorrido, se cuenta). Devuelve algo para poder ir en un `body`.
     @discardableResult func noteHomeBody() -> Int {
-        if journeyStart != nil { journeyHomeBodies += 1 }
+        if journeyStart != nil {
+            journeyHomeBodies += 1
+            journeyMark("inicio")
+        }
         return journeyHomeBodies
     }
 

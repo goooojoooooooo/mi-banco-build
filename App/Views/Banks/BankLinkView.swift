@@ -320,6 +320,10 @@ struct BankLinkView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        // Tirones 2, ronda 2: cuándo se evalúa la pantalla del banco dentro de un recorrido.
+        let _ = PerfProbe.shared.journeyMark("banco")
+        #endif
         // Hora de verdad al dibujar; `TimelineView` solo marca el redibujo de cada minuto (U80).
         TimelineView(.everyMinute) { _ in
             let lines = statusLines(now: AppClock.now)

@@ -22,6 +22,8 @@ struct SpendingView: View {
     @State private var tick = 0
     @State private var path: [SpendingRoute] = []
     @State private var activeBudgetPrefill: BudgetPrefillRequest?
+    /// Tirones 2, ronda 2: la instantánea que enseña la raíz de Gasto mientras una pantalla empujada la tapa.
+    @State private var coveredSnapshot = CoveredSnapshot()
     /// La hoja única de `RootView` está abierta y tapa Gasto: sus barras no avisan (necesidad del lote 2, ya en el kit).
     @Environment(\.singleSheetOpen) private var singleSheetOpen
     /// El cambio de pestaña que anuncia `RootView`: juega la entrada de Gasto.
@@ -36,7 +38,7 @@ struct SpendingView: View {
         // Tirones 2, ronda 2: cuándo se evalúa Gasto dentro de un recorrido (p. ej. al guardar un presupuesto encima).
         let _ = PerfProbe.shared.journeyMark(warmMount ? "gastoAdelantado" : "gasto")
         #endif
-        let snapshot = model.snapshot
+        let snapshot = shownSnapshot
         let months = snapshot.spendingMonths
         let index = selection.month.flatMap { months.firstIndex(of: $0) } ?? (months.count - 1)
         let page = index >= 0 ? months[index] : nil
@@ -230,6 +232,16 @@ struct SpendingView: View {
         }
     }
 
+    /// Tirones 2, ronda 2: con una pantalla empujada encima (Presupuestos, una categoría…), la raíz de Gasto no se ve y
+    /// no lee `model.snapshot`, así que un cambio del libro hecho arriba (guardar un presupuesto) no la vuelve a evaluar
+    /// en el mismo fotograma; enseña la de cuando se tapó. Al volver (`path` vacío) se evalúa y lee la de ahora.
+    private var shownSnapshot: LedgerSnapshot {
+        if !path.isEmpty, let held = coveredSnapshot.value { return held }
+        let now = model.snapshot
+        coveredSnapshot.value = now
+        return now
+    }
+
     /// Qué mitad se construye: entera en la app; montada por adelantado, la del trozo.
     private var parts: (top: Bool, bottom: Bool) {
         #if DEBUG
@@ -289,3 +301,8 @@ extension DemoMode {
     }
 }
 #endif
+
+/// Tirones 2, ronda 2: la última instantánea que leyó la raíz de Gasto (una caja: escribirla no evalúa nada).
+@MainActor private final class CoveredSnapshot {
+    var value: LedgerSnapshot?
+}

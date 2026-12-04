@@ -56,6 +56,10 @@ extension DemoMode {
     /// dentro de la gracia, el dueño abre el Centro de control: inactiva que NO va seguida de activa (ronda 3, N-2).
     static var nyxMicUserInactive: Bool { isActive && arguments.contains("-MiBancoDemoNyxMicUserInactive") }
 
+    /// `-MiBancoDemoNyxPerson` (con `seen-list`, unión Nyx + seguridad, I-1): la memoria lleva además un pago grande de
+    /// 600,00 € a una persona inventada («Nombre Inventado»), para probar que su nombre nunca queda con el ojo cerrado.
+    static var nyxAddsPersonPayment: Bool { isActive && arguments.contains("-MiBancoDemoNyxPerson") }
+
     /// `-MiBancoDemoHeadphones`: simula salida de audio privada (auriculares conectados) para lectura automática.
     static var nyxHeadphonesConnected: Bool { isActive && arguments.contains("-MiBancoDemoHeadphones") }
 
@@ -165,6 +169,17 @@ extension DemoMode {
             NyxEntry(observation: categoryObs, delivery: .list, status: .seen, statusAt: categoryObs.observedAt),
             NyxEntry(observation: largeObs, delivery: .viaAvisos, status: .seen, statusAt: largeObs.observedAt),
         ]
+        if nyxAddsPersonPayment {
+            let personObs = NyxObservation(
+                situation: .largePayment,
+                subject: "persona-demo",
+                priority: .normal,
+                observedAt: now.addingTimeInterval(-5_400),
+                facts: NyxFacts(merchant: "Nombre Inventado", bank: .rev, cents: 60_000, merchantIsShop: false)
+            )
+            memory.entries.append(NyxEntry(observation: personObs, delivery: .list, status: .seen,
+                                           statusAt: personObs.observedAt))
+        }
         return memory
     }
 }

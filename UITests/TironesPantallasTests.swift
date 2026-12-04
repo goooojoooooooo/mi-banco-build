@@ -671,8 +671,15 @@ final class TironesPantallasTests: XCTestCase {
         measure("abanico, pilas") { todo.tap() }
         let card = app.buttons["wallet-card-rev"]
         XCTAssertTrue(waitUntil(20) { card.exists && card.isHittable }, "La tarjeta de Revolut no se puede tocar")
+        let opening = journeyCount()
         measure("banco, pilas") {
             card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        }
+        let openHangs = (element("perf-hangs").value as? String) ?? ""
+        let openStack = openHangs.components(separatedBy: " || ").filter { $0.hasPrefix("\(opening + 1):") }
+            .joined(separator: " || ")
+        for (i, part) in openStack.components(separatedBy: " %% ").enumerated() {
+            print("TIRONES2 pila banco, recorrido [\(i)]: \(part)")
         }
         let header = element("bank-header-balance")
         XCTAssertTrue(waitUntil(20) { header.exists && header.isHittable }, "No se abrió la pantalla del banco")

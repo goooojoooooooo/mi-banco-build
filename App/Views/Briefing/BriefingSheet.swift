@@ -290,6 +290,12 @@ struct BriefingSheet: View {
                     .allowsHitTesting(false)
             }
         }
+        // Unión Nyx + seguridad (I-1): empezar y acabar una grabación simulada con la hoja abierta.
+        .overlay(alignment: .top) {
+            if DemoMode.showsCaptureSwitch {
+                DemoCaptureSwitch()
+            }
+        }
         .task {
             guard let seconds = DemoMode.briefingDelaySeconds else { return }
             try? await Task.sleep(for: .seconds(seconds))
@@ -489,7 +495,8 @@ struct BriefingSheet: View {
                 role: .row,
                 color: Theme.label,
                 countsFirstAmount: isHeroTotal || spokenNow,
-                snapCountImmediately: userSkippedEntrance && !spokenNow
+                snapCountImmediately: userSkippedEntrance && !spokenNow,
+                closedParts: line.closedParts
             )
             .id(spokenNow ? "leyendo-\(line.id)" : line.id)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -635,7 +642,8 @@ struct BriefingSheet: View {
                 BriefingLineView(
                     parts: tip.parts,
                     role: .callout,
-                    color: Theme.label
+                    color: Theme.label,
+                    closedParts: tip.closedParts
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -987,7 +995,7 @@ struct BriefingSheet: View {
             }
             if let note = answer.lines.first(where: { $0.id == investmentDataOnlyLineID }) {
                 footnote(preferences.privateMode
-                         ? BriefingLineView.maskedVisualText(for: note.parts)
+                         ? BriefingLineView.maskedVisualText(for: note.shownParts(hidden: true))
                          : BriefingLineView.accessibleText(for: note.parts, hidden: false))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
@@ -1194,7 +1202,8 @@ struct BriefingSheet: View {
             guard !Task.isCancelled else { return }
             // U85: se anuncia el dato pedido, no la nota fija ni la negativa.
             if let answer = briefingModel.lastAnswer, let announced = assistantAnnouncedLine(answer) {
-                let spoken = BriefingLineView.accessibleText(for: announced.parts, hidden: preferences.privateMode)
+                let hidden = preferences.privateMode
+                let spoken = BriefingLineView.accessibleText(for: announced.shownParts(hidden: hidden), hidden: hidden)
                 AccessibilityNotification.Announcement(spoken).post()
             }
             armAnswerReveal(.arrived)

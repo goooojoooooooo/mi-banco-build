@@ -30,6 +30,9 @@ struct BudgetsView: View {
     private static let scopes: [BudgetScope] = [.month] + SpendingCategory.allCases.filter { $0 != .sinCategoria }.map { .category($0) }
 
     var body: some View {
+        #if DEBUG
+        let _ = PerfProbe.shared.journeyMark("presupuestos")
+        #endif
         let snapshot = model.snapshot
         ScrollViewReader { proxy in
             ScrollView {

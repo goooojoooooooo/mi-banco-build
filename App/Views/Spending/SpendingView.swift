@@ -32,6 +32,10 @@ struct SpendingView: View {
     @Environment(\.warmSpendingPart) private var warmPart
 
     var body: some View {
+        #if DEBUG
+        // Tirones 2, ronda 2: cuándo se evalúa Gasto dentro de un recorrido (p. ej. al guardar un presupuesto encima).
+        let _ = PerfProbe.shared.journeyMark(warmMount ? "gastoAdelantado" : "gasto")
+        #endif
         let snapshot = model.snapshot
         let months = snapshot.spendingMonths
         let index = selection.month.flatMap { months.firstIndex(of: $0) } ?? (months.count - 1)

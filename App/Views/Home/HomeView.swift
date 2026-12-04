@@ -577,8 +577,8 @@ struct HomeView: View {
         guard model.movement(arrival.id) != nil else { return }
         awaitedArrival = nil
         let id = arrival.id
-        let hold = kit.seconds(FreshArrival.hold)
-        let fade = kit.seconds(FreshArrival.fade)
+        let hold = kit.seconds(1.6)
+        let fade = kit.seconds(0.3)
         Task {
             try? await Task.sleep(for: .seconds(hold))
             guard freshID == id else { return }
@@ -596,7 +596,7 @@ struct HomeView: View {
     private func expireArrival(_ id: UUID) {
         awaitedArrival = nil
         if freshID == id {
-            withAnimation(.easeOut(duration: kit.seconds(FreshArrival.fade))) { freshID = nil }
+            withAnimation(.easeOut(duration: kit.seconds(0.3))) { freshID = nil }
         }
     }
 

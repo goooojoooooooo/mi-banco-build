@@ -668,12 +668,14 @@ private struct IdleWarmPiece: View {
             }
         case .gastoArriba:
             // Gasto en su pila, en dos trozos (regla 9): la mitad de arriba aquí, la de abajo en `gasto`.
-            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false),
+                         budgetPrefillRequest: .constant(nil))
                 .environment(\.warmSpendingPart, .top)
         case .gastoAbajo:
             spendingBottom
         case .gasto:
-            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false))
+            SpendingView(model: model, accountBook: accountBook, isVisible: false, openBudgetsRequest: .constant(false),
+                         budgetPrefillRequest: .constant(nil))
                 .environment(\.warmSpendingPart, .bottom)
         case .campo:
             AmountField(id: BudgetScope.month, text: .constant("100,00"), focused: $focus, placeholder: "Sin límite",

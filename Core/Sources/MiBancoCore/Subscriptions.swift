@@ -9,9 +9,12 @@ public struct Subscription: Equatable, Sendable, Identifiable {
     public let previousAmountCents: Int?
     public let lastDate: Date
     public let nextDate: Date
+    /// Asistente y ojo: quién recibe los cargos con el ojo cerrado, con la regla de la pantalla de bloqueo
+    /// (`nameHidingCounterparty`): `.person` → «… una persona», `.unnamed` → sin nombre; nil = se nombra (una tienda).
+    public let counterparty: LockScreenCounterparty?
 
     public init(id: String, merchant: String, bank: BankID, amountCents: Int, previousAmountCents: Int?,
-                lastDate: Date, nextDate: Date) {
+                lastDate: Date, nextDate: Date, counterparty: LockScreenCounterparty? = nil) {
         self.id = id
         self.merchant = merchant
         self.bank = bank
@@ -19,6 +22,7 @@ public struct Subscription: Equatable, Sendable, Identifiable {
         self.previousAmountCents = previousAmountCents
         self.lastDate = lastDate
         self.nextDate = nextDate
+        self.counterparty = counterparty
     }
 }
 
@@ -61,7 +65,10 @@ public func detectSubscriptions(in movements: [Movement], now: Date, calendar: C
         result.append(Subscription(
             id: key, merchant: last.merchant ?? key, bank: last.bank, amountCents: latest,
             previousAmountCents: previous == latest ? nil : previous, lastDate: last.date,
-            nextDate: nextDate))
+            nextDate: nextDate,
+            // Persona si cualquiera de los cargos de la cadena lo es; si no, la regla con el último cargo.
+            counterparty: sorted[chainStart...].contains(where: hasPersonCounterparty)
+                ? .person : nameHidingCounterparty(for: last)))
     }
     return result.sorted { a, b in
         if a.nextDate != b.nextDate { return a.nextDate < b.nextDate }

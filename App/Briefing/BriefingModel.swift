@@ -465,7 +465,10 @@ final class BriefingModel {
     }
 
     /// Responde a una pregunta con hechos calculados por Core (`nyxAnswer`), recordando la última intención solo en
-    /// memoria mientras la hoja sigue abierta y respetando `privateMode` (`m-11`). Nunca guarda preguntas ni respuestas.
+    /// memoria mientras la hoja sigue abierta. Nunca guarda preguntas ni respuestas.
+    /// Asistente y ojo: `privateMode` no cambia la respuesta (`nyxAnswer` ya no lo recibe): la respuesta lleva sus dos
+    /// variantes y la hoja elige al dibujar con el ojo de ese momento. Se conserva en la firma solo para no tocar ahora la
+    /// llamada de `BriefingSheet` (la edita otro flujo); no hace nada.
     func ask(_ question: String, state: LedgerState, portfolio: Portfolio?, book: AccountBook,
              privateMode: Bool = false, now: Date = AppClock.now) async {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -514,7 +517,6 @@ final class BriefingModel {
             state: state,
             portfolio: portfolio,
             book: book,
-            privateMode: privateMode,
             now: now,
             calendar: cal
         )

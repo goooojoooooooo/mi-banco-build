@@ -14,6 +14,10 @@ struct VoiceWave: View {
     var height: CGFloat = 44
     /// El nivel de la voz mientras Nyx escucha; nil = Onyx habla (el sintetizador no da nivel: el dibujo de siempre).
     var voice: NyxVoiceLevel? = nil
+    /// La forma compacta (Nyx escuchando, junto al micrófono) usa menos barras y más finas; hablando, las 28 de siempre.
+    var bars: Int = VoiceWave.barCount
+    var barWidth: CGFloat = 4
+    var spacing: CGFloat = 4
     @Environment(\.motion) private var motion
 
     static let barCount = 28
@@ -22,11 +26,11 @@ struct VoiceWave: View {
         TimelineView(.animation(paused: !speaking || motion.reduce)) { context in
             let t = context.date.timeIntervalSinceReferenceDate / max(motion.timeMultiplier, 0.01)
             let heard = voice?.level
-            HStack(spacing: 4) {
-                ForEach(0..<Self.barCount, id: \.self) { i in
+            HStack(spacing: spacing) {
+                ForEach(0..<bars, id: \.self) { i in
                     Capsule()
                         .fill(Theme.label2)
-                        .frame(width: 4, height: height)
+                        .frame(width: barWidth, height: height)
                         .scaleEffect(x: 1, y: Self.level(bar: i, time: t, speaking: speaking, reduce: motion.reduce, voice: heard),
                                      anchor: .center)
                 }

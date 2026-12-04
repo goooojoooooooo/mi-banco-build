@@ -169,6 +169,46 @@ final class NyxAskUITests: XCTestCase {
         XCTAssertEqual(sheetElementsSaying("Laura"), 0, "Al acabar la grabación, algún elemento de la hoja nombra a la persona")
     }
 
+    /// La tarjeta «Falta saldo para un cobro» de la demo (`-MiBancoDemoCardPerson`): baja por la hoja hasta encontrarla y
+    /// devuelve su etiqueta y las de todo lo que lleva dentro (lo que ve la pantalla y lee VoiceOver).
+    @MainActor
+    private func shortfallCardText() -> String {
+        let card = element("card-open-shortfall")
+        let scroller = app.scrollViews["briefing-scroll"]
+        for _ in 0..<10 where !(card.exists && card.isHittable) {
+            scroller.swipeUp()
+        }
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "Falta la tarjeta de falta de saldo")
+        var labels = [card.label]
+        let children = card.descendants(matching: .any)
+        for i in 0..<children.count {
+            let child = children.element(boundBy: i)
+            labels.append(child.label)
+            if let value = child.value as? String { labels.append(value) }
+        }
+        return labels.joined(separator: " ")
+    }
+
+    /// Asistente y ojo, ronda 1 (C1): con el ojo abierto, la tarjeta «Te puede interesar» de un pago a una persona la nombra.
+    @MainActor
+    func testConElOjoAbiertoLaTarjetaDeFaltaDeSaldoNombraALaPersona() throws {
+        launch(["-MiBancoDemoCardPerson"])
+        openNyxFromButton()
+        let text = shortfallCardText()
+        XCTAssertTrue(text.contains("Inventado"), "Con el ojo abierto, la tarjeta no nombra a la persona: \(text)")
+    }
+
+    /// Asistente y ojo, ronda 1 (C1): con el ojo cerrado, ni la tarjeta ni ningún elemento de la hoja nombran a la persona.
+    @MainActor
+    func testConElOjoCerradoLaTarjetaDeFaltaDeSaldoNoNombraALaPersona() throws {
+        launch(["-MiBancoDemoCardPerson", "-MiBancoDemoPrivate"])
+        openNyxFromButton()
+        let text = shortfallCardText()
+        XCTAssertTrue(text.contains("una persona"), "Con el ojo cerrado, la tarjeta no dice «una persona»: \(text)")
+        XCTAssertFalse(text.contains("Inventado"), "Con el ojo cerrado, la tarjeta nombra a la persona: \(text)")
+        XCTAssertEqual(sheetElementsSaying("Inventado"), 0, "Con el ojo cerrado, algún elemento de la hoja nombra a la persona")
+    }
+
     /// N11: al cerrar y reabrir la hoja de Nyx, la conversación anterior se olvida («¿y el mes pasado?» no se une a Mercadona).
     func testLaConversacionSeOlvidaAlCerrar() throws {
         launch(["-MiBancoDemoToday", "2026-11-20"])

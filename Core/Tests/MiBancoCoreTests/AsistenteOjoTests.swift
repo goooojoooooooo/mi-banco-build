@@ -97,8 +97,10 @@ private func expectNoPersonClosed(_ a: AssistantAnswer, _ label: String) -> Int 
         #expect(line.map(open)?.contains("600,00") == true, "Con el ojo abierto: el nombre y la cifra")
         #expect(line.map(closed) == "Ingreso de una persona en Revolut.")
         #expect(expectNoPersonClosed(a, "ingresos") == 1)
-        // La nómina (no es una persona) sigue con su nombre con el ojo cerrado.
-        #expect(a.lines.contains { closed($0).contains("Nómina ACME") })
+        // Ronda 1 (regla de la pantalla de bloqueo): la nómina no es una persona, pero tampoco una tienda segura
+        // (`.unnamed`): con el ojo cerrado sale sin nombre, con la frase neutra.
+        #expect(a.lines.contains { closed($0) == "Ingreso en Revolut." })
+        #expect(!a.lines.contains { closed($0).contains("Nómina ACME") })
     }
 
     @Test func mayoresPagosConUnaPersonaYUnaTienda() {

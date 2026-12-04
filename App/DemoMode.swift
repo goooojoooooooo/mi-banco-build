@@ -467,6 +467,10 @@ enum DemoMode {
     /// El nombre del `.pem` de la demo (`-MiBancoDemoGuideKey`): un archivo inventado.
     static let demoKeyFileName = "demo-clave.pem"
 
+    /// `-MiBancoDemoCardPerson` (asistente y ojo, ronda 1): la demo añade un pago mensual de 450 € a una persona inventada
+    /// en Revolut que vuelve a cobrarse dentro de 4 días y no cabe en su saldo: sale la tarjeta «Falta saldo para un cobro».
+    static var addsCardPerson: Bool { isActive && arguments.contains("-MiBancoDemoCardPerson") }
+
     /// `-MiBancoDemoOnlineLogo`: la demo añade un pago en tienda de una marca que el directorio no conoce.
     static var includesUnknownShop: Bool { arguments.contains("-MiBancoDemoOnlineLogo") }
 
@@ -605,6 +609,15 @@ enum DemoMode {
         movements.append(Movement(bank: .ima, amountCents: 5_000, merchant: "Transferencia de Revolut", kind: .income,
                                   source: .notification, date: transferDate.addingTimeInterval(60)))
 
+        if addsCardPerson {
+            // Un Bizum mensual a una persona inventada (dos meses): el siguiente cae dentro de 4 días.
+            let nextBizum = calendar.date(byAdding: .day, value: 4, to: startOfToday)?.addingTimeInterval(10 * 3600) ?? now
+            for months in 1...2 {
+                movements.append(Movement(bank: .rev, amountCents: -45_000, merchant: "Nombre Inventado", kind: .payment,
+                                          source: .notification, date: monthsAgo(months, from: nextBizum), isShop: false,
+                                          personPayment: true))
+            }
+        }
         if includesUnknownShop {
             // Marca fuera del directorio (tesla.es / tesla.com): obliga a la descarga online de verdad.
             movements.append(movement(.ima, -3_900, "Tesla", day(0).addingTimeInterval(-120)))

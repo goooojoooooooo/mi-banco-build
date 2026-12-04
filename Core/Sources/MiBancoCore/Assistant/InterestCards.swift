@@ -196,15 +196,20 @@ public struct InterestCard: Equatable, Sendable, Identifiable {
     public let action: BriefingAction?
     /// Pie de la tarjeta en estilo secundario (U89: `investmentDataOnlyNote` en «Movimiento en inversiones»).
     public let footer: String?
+    /// Asistente y ojo: lo que dice la tarjeta con el ojo cerrado cuando nombra a una persona o un nombre sin señal de
+    /// tienda (la regla de la pantalla de bloqueo). nil: se tapan sus cifras, como siempre. Lo elige quien dibuja
+    /// (`shownBriefingParts`).
+    public let closedParts: [BriefingPart]?
 
     public init(id: String, topic: AssistantTopic, title: String, parts: [BriefingPart], action: BriefingAction? = nil,
-                footer: String? = nil) {
+                footer: String? = nil, closedParts: [BriefingPart]? = nil) {
         self.id = id
         self.topic = topic
         self.title = title
         self.parts = parts
         self.action = action
         self.footer = footer
+        self.closedParts = closedParts
     }
 }
 

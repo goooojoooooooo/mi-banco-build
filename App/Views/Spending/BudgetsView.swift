@@ -30,6 +30,9 @@ struct BudgetsView: View {
     private static let scopes: [BudgetScope] = [.month] + SpendingCategory.allCases.filter { $0 != .sinCategoria }.map { .category($0) }
 
     var body: some View {
+        #if DEBUG
+        let _ = PerfProbe.shared.journeyMark("presupuestos")
+        #endif
         let snapshot = model.snapshot
         ScrollViewReader { proxy in
             ScrollView {
@@ -92,7 +95,19 @@ struct BudgetsView: View {
             still.disablesAnimations = true
             withTransaction(still) { focused = nil }
         }
-        .onDisappear { for scope in dirty { commit(scope) } }
+        .onChange(of: model.lastAsideSaveFailure) { _, failure in
+            guard case .budget(let scope, let draft) = failure?.tag else { return }
+            savedFlash.remove(scope)
+            texts[scope] = draft
+            dirty.insert(scope)
+            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
+            errorTick += 1
+        }
+        .onDisappear {
+            // N-2: si ya falló al guardar en disco, su borrador queda en `model.budgetDrafts` para `restoreDrafts()`
+            // sin reintentar en silencio ni enseñar ✓ al salir.
+            for scope in dirty where errors[scope] != Self.saveFailedText { commit(scope) }
+        }
         .sensoryFeedback(.success, trigger: saveTick)
         .sensoryFeedback(.error, trigger: errorTick)
     }
@@ -129,9 +144,13 @@ struct BudgetsView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                let saved = savedFlash.contains(scope)
                 AmountField(id: scope, text: binding(scope), focused: $focused, placeholder: "Sin límite",
-                            label: barName, identifier: identifier(scope), saved: savedFlash.contains(scope),
+                            label: barName, identifier: identifier(scope), saved: saved,
                             stacked: stacked, onSubmit: { commit(scope) })
+                    // El ✓ entra rápido y se va en 0,3 s. Tirones 2, ronda 2: la curva va aquí, no en un `withAnimation`
+                    // aparte al guardar, que era otra pasada entera de esta pantalla en el mismo fotograma.
+                    .animation(saved ? Theme.Motion.quick : .easeOut(duration: 0.3), value: saved)
                     .padding(.leading, stacked ? 54 : 0)
             }
             if let error = errors[scope] {
@@ -202,9 +221,12 @@ struct BudgetsView: View {
         })
     }
 
+    /// Tirones 2, ronda 2: solo escribe lo que cambia (al guardar se refrescan los campos sin tocar; reescribir el
+    /// mismo texto en todos era otra pasada entera de esta pantalla en el fotograma del guardado).
     private func refresh(_ scope: BudgetScope) {
-        texts[scope] = limit(scope).map { formatEUR($0) } ?? ""
-        errors[scope] = nil
+        let shown = limit(scope).map { formatEUR($0) } ?? ""
+        if texts[scope] != shown { texts[scope] = shown }
+        if errors[scope] != nil { errors[scope] = nil }
     }
 
     /// Lo que quedó mal escrito la última vez vuelve a su campo, con su error, sin guardarse.
@@ -255,15 +277,16 @@ struct BudgetsView: View {
             model.budgetDrafts[scope] = text
             return
         }
-        model.budgetDrafts[scope] = nil
-        if cents == limit(scope) {
+        // N-2: si hay un fallo de guardado pendiente (o borrador), nunca descartar el reintento frente al valor optimista.
+        if cents == limit(scope), errors[scope] == nil, model.budgetDrafts[scope] == nil {
             dirty.remove(scope)
             return refresh(scope)
         }
+        model.budgetDrafts[scope] = nil
         do {
             switch scope {
-            case .month: try model.setMonthlyBudget(cents)
-            case .category(let c): try model.setBudget(cents, for: c)
+            case .month: try model.setMonthlyBudget(cents, draft: text)
+            case .category(let c): try model.setBudget(cents, for: c, draft: text)
             }
             dirty.remove(scope)
             refresh(scope)
@@ -278,11 +301,11 @@ struct BudgetsView: View {
 
     /// ✓ trazado 1,4 s junto al campo.
     private func flashSaved(_ scope: BudgetScope) {
-        withAnimation(Theme.Motion.quick) { _ = savedFlash.insert(scope) }
+        savedFlash.insert(scope)
         saveTick += 1
         Task {
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.3)) { _ = savedFlash.remove(scope) }
+            savedFlash.remove(scope)
         }
     }
 }

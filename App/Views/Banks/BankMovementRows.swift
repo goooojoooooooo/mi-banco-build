@@ -45,6 +45,7 @@ private struct BankMovementRow: View {
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.warmMount) private var warmMount
     @ScaledMetric(relativeTo: .body) private var tileSize: CGFloat = 40
 
     var body: some View {
@@ -104,6 +105,8 @@ private struct BankMovementRow: View {
         .onAppear { if isFresh { AnimProbe.shared.bankFreshRows += 1 } }
         #endif
         .task(id: movement.merchant) {
+            // Montada por la construcción adelantada (`IdleWarmup`): ninguna petición de red.
+            guard !warmMount else { return }
             logos.requestIfNeeded(for: movement, domain: logoDomain)
         }
         .accessibilityElement(children: .ignore)

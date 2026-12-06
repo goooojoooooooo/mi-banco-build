@@ -107,6 +107,27 @@ public struct ReloadGate: Equatable, Sendable {
         return startIfPossible()
     }
 
+    /// Tirones 2 (punto 4): un cambio del dueño se publica en el hilo principal en el acto (como `published`) y su
+    /// instantánea entera se hace aparte. Devuelve también la generación de ese cambio: esa instantánea solo se publica
+    /// si sigue siendo la última (`editBuildLands`).
+    public mutating func editPublished() -> (step: Step, token: Int) {
+        let step = published()
+        return (step, generation)
+    }
+
+    /// ¿Se puede publicar ya la instantánea entera del cambio `token`? Solo si nada se ha publicado después (otro cambio,
+    /// una relectura, una llegada anunciada o aterrizada) y no hay ninguna llegada esperando.
+    public func editBuildLands(_ token: Int) -> Bool {
+        token == generation && !arrivalStaged
+    }
+
+    /// La instantánea del cambio se publicó: como todo lo que se publica, sube la generación (una lectura empezada antes
+    /// se tira y se repite: nunca puede tapar lo publicado).
+    public mutating func editBuildLanded() -> Step {
+        generation += 1
+        return startIfPossible()
+    }
+
     /// Se anuncia una llegada: lo que se esté leyendo ya es viejo y nada se publica hasta que aterrice.
     public mutating func arrivalAnnounced() {
         generation += 1

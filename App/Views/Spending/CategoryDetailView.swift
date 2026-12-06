@@ -11,9 +11,11 @@ struct CategoryDetailView: View {
     let openDetail: (UUID) -> Void
 
     @Namespace private var zoom
+    @State private var rowActions = RowActions()
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
+        let _ = rowActions.update(open: openDetail, deleteUnread: { _ in }, flag: { _, _ in })
         let snapshot = model.snapshot
         let key = LedgerSnapshot.categoryKey(month: month, category: category)
         let header = snapshot.categoryHeaders[key]
@@ -83,7 +85,7 @@ struct CategoryDetailView: View {
                 } else {
                     ForEach(entries) { entry in
                         ListEntryView(entry: entry, logoDomain: logoDomain(of: entry, in: snapshot), isFresh: false, zoom: zoom,
-                                      onOpen: openDetail, onDeleteUnread: { _ in })
+                                      onOpen: { rowActions.open($0) }, onDeleteUnread: { _ in })
                             .motionEntrance(4 + order(of: entry))
                     }
                 }

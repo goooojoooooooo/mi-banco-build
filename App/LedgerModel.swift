@@ -41,16 +41,86 @@ struct ImportPreview: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Qué pantalla pidió una escritura aparte (`mutateAside`), para avisar justo a la que toca si falla en disco (I-1).
+enum AsideEditTag: Equatable, Sendable {
+    case budget(BudgetScope, draft: String)
+    case category(UUID)
+    case ownTransfer(UUID)
+}
+
+/// Aviso observable de una escritura aparte que falló en disco: lleva número único para que `.onChange` dispare siempre.
+struct AsideSaveFailure: Equatable, Sendable {
+    let id: Int
+    let tag: AsideEditTag
+}
+
 @MainActor @Observable
 final class LedgerModel {
-    private(set) var state = LedgerState()
+    /// Tirones 2, ronda 2 (punto 4): `state` y `snapshot` se observan como siempre, y al cambiar dejan al día lo único
+    /// que lee Inicio (`homeSnapshot`, `homeLinks`, `movementCount`), que solo se publica si de verdad cambia. Así un
+    /// cambio que Inicio no enseña (un presupuesto, un aviso) no vuelve a evaluar Inicio, oculto en otra pestaña.
+    @ObservationIgnored private var stateValue = LedgerState()
+    @ObservationIgnored private var snapshotValue = LedgerSnapshot()
+    private(set) var state: LedgerState {
+        get {
+            access(keyPath: \.state)
+            return stateValue
+        }
+        set {
+            withMutation(keyPath: \.state) { stateValue = newValue }
+            refreshStateInputs()
+        }
+    }
     private(set) var arrival: Arrival?
     /// Se reconstruye solo cuando `state` cambia (ver `publish`).
-    private(set) var snapshot = LedgerSnapshot()
+    private(set) var snapshot: LedgerSnapshot {
+        get {
+            access(keyPath: \.snapshot)
+            return snapshotValue
+        }
+        set {
+            withMutation(keyPath: \.snapshot) { snapshotValue = newValue }
+            refreshHomeSnapshot()
+        }
+    }
+    /// Lo que lee Inicio de la instantánea: la última, pero solo AVISA a quien la lee si cambió algo de lo que Inicio
+    /// enseña (`LedgerSnapshot.sameForHome`); si no, se cambia en silencio (mismos datos para Inicio).
+    @ObservationIgnored private var homeSnapshotValue = LedgerSnapshot()
+    private(set) var homeSnapshot: LedgerSnapshot {
+        get {
+            access(keyPath: \.homeSnapshot)
+            return homeSnapshotValue
+        }
+        set {
+            withMutation(keyPath: \.homeSnapshot) { homeSnapshotValue = newValue }
+        }
+    }
+    /// Sube cada vez que se avisa de un `homeSnapshot` nuevo: una comparación hecha aparte vale si no ha cambiado.
+    @ObservationIgnored private var homeVersion = 0
+    /// Lo que ya se sabe (comparado aparte, fuera del hilo principal) de la próxima instantánea que se asigne: con qué
+    /// `homeVersion` se comparó y si era igual para Inicio. Comparar dos libros enteros en el hilo principal costaba
+    /// ~100 ms con el libro grande.
+    @ObservationIgnored private var nextHomeVerdict: (version: Int, same: Bool)?
+    /// Los avisos (la insignia de Avisos): lo único de la instantánea que lee `RootView` al evaluarse.
+    private(set) var warningIDs: [String] = []
+    /// Las conexiones de los bancos (las tarjetas de Inicio) y cuántos movimientos hay (la llegada de Inicio).
+    private(set) var homeLinks: [BankID: BankLinkInfo] = [:]
+    private(set) var movementCount = 0
     /// Traspasos preparados con «Mover dinero» pendientes o recién confirmados (nunca llevan IBAN).
     private(set) var pendingMoves: [PendingMove] = []
     private(set) var pendingMoveStates: [UUID: MoveState] = [:]
     private let store: FileStore
+    /// Tirones 2, ronda 2 (punto 5): todo lo que se lee y escribe del libro va por una sola cola en serie; los cambios del
+    /// dueño más frecuentes se escriben en ella aparte (`mutateAside`), sin parar el hilo principal.
+    private let writer: LedgerWriteQueue
+    /// Qué escritura aparte se publica al acabar (solo la del último cambio pedido).
+    @ObservationIgnored private var landing = StoreWriteLanding()
+    /// Escrituras aparte que fallaron (se vuelve a lo guardado). Lo leen las pantallas para decir «No se pudo guardar».
+    private(set) var asideSaveFailures = 0
+    private(set) var lastAsideSaveFailure: AsideSaveFailure?
+    /// Tareas de segundo plano de iOS abiertas mientras se escribe cada cambio aparte (C-2).
+    @ObservationIgnored private var asideWriteTasks: [Int: UIBackgroundTaskIdentifier] = [:]
+    @ObservationIgnored private var backgroundDrainTaskID: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var observer: Task<Void, Never>?
     @ObservationIgnored private var syncObserver: Task<Void, Never>?
     /// Publicación aplazada de una llegada; cualquier publicación posterior la deja sin efecto.
@@ -59,6 +129,8 @@ final class LedgerModel {
     @ObservationIgnored private var resolvingMoves = false
     /// La instantánea de la llegada que se está haciendo aparte (se cancela con su llegada, ronda 1 m1).
     @ObservationIgnored private var stagedBuild: Task<LedgerSnapshot, Never>?
+    /// Tirones 2 (punto 4): la instantánea entera de un cambio del dueño, que se hace aparte (ver `publishEdit`).
+    @ObservationIgnored private var editBuild: Task<Void, Never>?
     /// Qué relecturas hechas aparte se pueden publicar (ronda 1, C1): ver `ReloadGate`.
     @ObservationIgnored private var gate = ReloadGate()
     /// Una relectura ya lista que espera a que acabe la entrada de Inicio para publicarse.
@@ -100,12 +172,20 @@ final class LedgerModel {
 
     init() {
         store = SharedStore.make()
+        writer = LedgerWriteQueue(store: store)
         #if DEBUG
         if DemoMode.isActive {
             let demoState = DemoMode.state()
             state = demoState
             if DemoMode.simulatesOpenSync { demoStore = try? JSONEncoder().encode(demoState) }
-            snapshot = buildSnapshotOnMain(demoState)
+            if DemoMode.startsWithYesterdaysSnapshot {
+                // Tirones 2 (`-MiBancoDemoNewDay`): la instantánea que tendría en memoria la app que vuelve pasada la
+                // medianoche. Como en el iPhone, la relectura empieza al volver, con el bloqueo aún puesto
+                // (`sceneWillEnterForeground`); con `-MiBancoDemoNewDay tarde`, no empieza hasta el desbloqueo.
+                snapshot = buildSnapshotOnMain(demoState, now: DemoMode.now.addingTimeInterval(-86_400))
+            } else {
+                snapshot = buildSnapshotOnMain(demoState)
+            }
             let decision = onboardingDecision(
                 load: .success(demoState),
                 onboardingDone: DemoMode.onboardingStep == nil
@@ -143,17 +223,18 @@ final class LedgerModel {
     }
 
     /// La instantánea de `state`, calculada aquí mismo (en el hilo principal).
-    private func buildSnapshotOnMain(_ state: LedgerState) -> LedgerSnapshot {
+    private func buildSnapshotOnMain(_ state: LedgerState, now: Date? = nil, caller: String = #function) -> LedgerSnapshot {
         #if DEBUG
         let signpost = PerfProbe.signposter.beginInterval("Instantánea")
         let start = CACurrentMediaTime()
         defer {
             let ms = (CACurrentMediaTime() - start) * 1_000
-            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms)
+            // Quién la pidió (sin paréntesis: la sonda separa con comas).
+            PerfProbe.shared.recordBuild(mainMs: ms, totalMs: ms, kind: "principal:" + caller.prefix { $0 != "(" })
             PerfProbe.signposter.endInterval("Instantánea", signpost)
         }
         #endif
-        return LedgerSnapshot(state: state, now: clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
+        return LedgerSnapshot(state: state, now: now ?? clock, cachedASPSPs: BankConnector.shared.cachedASPSPs)
     }
 
     /// La escena vuelve a primer plano (también tras desbloquear): se relee el libro del almacén, fuera del hilo
@@ -180,6 +261,9 @@ final class LedgerModel {
             snapshot = buildSnapshotOnMain(state)
             start(gate.published())
         }
+        #if DEBUG
+        PerfProbe.shared.mountedToday = Calendar.current.isDate(snapshot.day, inSameDayAs: clock)
+        #endif
     }
 
     /// Inicio se está montando: lo que se lea aparte mientras tanto se publica cuando acabe la entrada (`seconds`; 0 con
@@ -189,6 +273,85 @@ final class LedgerModel {
         let until = ContinuousClock.now + .milliseconds(Int(seconds * 1_000))
         quietUntil = max(quietUntil ?? until, until)
     }
+
+    /// Tirones 2, ronda 2: la entrada por capas de Inicio ya terminó (la construcción adelantada espera a eso). Se lee en
+    /// una acción (no en un `body`).
+    var homeEntranceOver: Bool {
+        guard let quietUntil else { return true }
+        return ContinuousClock.now >= quietUntil
+    }
+
+    /// Deja al día lo que lee Inicio, solo si cambia (ver `homeSnapshot`).
+    private func refreshHomeSnapshot() {
+        let verdict = nextHomeVerdict
+        nextHomeVerdict = nil
+        let same: Bool
+        if let verdict, verdict.version == homeVersion {
+            same = verdict.same
+        } else {
+            #if DEBUG
+            let compareStart = CACurrentMediaTime()
+            #endif
+            same = snapshotValue.sameForHome(as: homeSnapshotValue)
+            #if DEBUG
+            PerfProbe.shared.noteHomeCompare(ms: (CACurrentMediaTime() - compareStart) * 1_000)
+            #endif
+        }
+        if same {
+            // Lo mismo para Inicio: sin avisar (y compartiendo memoria con la nueva, la próxima comparación es corta).
+            homeSnapshotValue = snapshotValue
+        } else {
+            homeSnapshot = snapshotValue
+            homeVersion += 1
+        }
+        if snapshotValue.warningInsightIDs != warningIDs { warningIDs = snapshotValue.warningInsightIDs }
+    }
+
+    private func refreshStateInputs() {
+        if stateValue.links != homeLinks { homeLinks = stateValue.links }
+        if stateValue.movements.count != movementCount { movementCount = stateValue.movements.count }
+    }
+
+    /// Para comparar aparte la instantánea que se está haciendo con lo que ve Inicio ahora.
+    private var homeBaseline: (snapshot: LedgerSnapshot, version: Int) { (homeSnapshotValue, homeVersion) }
+
+    #if DEBUG
+    /// Tirones 2, ronda 2 (`-MiBancoDemoStoreTiming`): lo que costaría este cambio en el iPhone con el almacén de verdad:
+    /// un `FileStore` en una carpeta temporal con el libro de antes del cambio (escrito sin medir) y `store.update` con el
+    /// mismo cambio, en el hilo principal y medido (leer, decodificar, cambiar, codificar y escribir `ledger.json`).
+    private func timeRealStore(before: LedgerState, _ body: (inout Ledger) -> Void) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("medida-almacen", isDirectory: true)
+        let timed = FileStore(directory: directory)
+        guard (try? timed.save(before)) != nil else { return }
+        let start = CACurrentMediaTime()
+        _ = try? timed.update { ledger in body(&ledger) }
+        PerfProbe.shared.noteStore(ms: (CACurrentMediaTime() - start) * 1_000)
+    }
+
+    /// Lo mismo con la escritura aparte (`mutateAside`): en el hilo principal solo queda pedirla (`almacenPedirMs`); lo que
+    /// tarda la cola, aparte (`almacenAparteMs`). El libro de antes se pone en la cola, también aparte y sin medir.
+    private func timeRealStoreAside(before: LedgerState, _ body: @escaping @Sendable (inout Ledger) -> Void) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("medida-almacen-aparte", isDirectory: true)
+        let timed = Self.timedWriter ?? LedgerWriteQueue(store: FileStore(directory: directory))
+        Self.timedWriter = timed
+        let started = StoreTimingBox()
+        timed.enqueue({ ledger in ledger = Ledger(state: before) }) { _ in started.mark() }
+        let start = CACurrentMediaTime()
+        timed.enqueue(body) { _ in
+            let asideMs = started.msSinceMark()
+            Task { @MainActor in PerfProbe.shared.noteStoreAside(ms: asideMs) }
+        }
+        PerfProbe.shared.noteStoreAsk(ms: (CACurrentMediaTime() - start) * 1_000)
+    }
+
+    private static var timedWriter: LedgerWriteQueue?
+
+    /// Tirones 2, ronda 2: lo que la construcción adelantada no puede tocar (la generación del libro, los avisos sin
+    /// leer y los movimientos). Lo compara la prueba antes y después.
+    var warmInertness: String {
+        "generacion=\(gate.generation)/sinLeer=\(stateValue.unread.count)/movimientos=\(stateValue.movements.count)"
+    }
+    #endif
 
     /// Relee el libro y rehace la instantánea FUERA del hilo principal, y publica las dos cosas a la vez (Tirones: con
     /// meses de historial, rehacerla en el hilo principal en plena entrada de Inicio congelaba fotogramas). Cuándo se lee
@@ -213,6 +376,7 @@ final class LedgerModel {
         let now = clock
         let day = snapshot.day
         let current = snapshot
+        let home = homeBaseline
         let load = backgroundLoader()
         let forceRebuild = request.afterSync
         let aspsps = BankConnector.shared.cachedASPSPs
@@ -231,13 +395,15 @@ final class LedgerModel {
                 let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
                 // Igual que la que hay (lo normal tras una consulta que solo cambia su hora): no se vuelve a asignar.
                 let same = built == current
+                let sameForHome = (home.version, built.sameForHome(as: home.snapshot))
                 #if DEBUG
                 PerfProbe.signposter.endInterval("Instantánea aparte", signpost)
                 return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same, buildMs: (CACurrentMediaTime() - start) * 1_000)
+                                        sameSnapshot: same, homeVerdict: sameForHome,
+                                        buildMs: (CACurrentMediaTime() - start) * 1_000)
                 #else
                 return BackgroundReload(request: request, loaded: loaded, changed: changed, snapshot: built,
-                                        sameSnapshot: same)
+                                        sameSnapshot: same, homeVerdict: sameForHome)
                 #endif
             }.value
             await self?.readCompleted(result)
@@ -280,16 +446,21 @@ final class LedgerModel {
                 if result.changed, let loaded = result.loaded {
                     state = loaded
                     // Una instantánea igual a la que hay no se vuelve a asignar: asignarla redibuja todo lo que la lee.
-                    if !result.sameSnapshot { snapshot = built }
+                    if !result.sameSnapshot {
+                        nextHomeVerdict = result.homeVerdict
+                        snapshot = built
+                    }
                     reschedule(loaded)
                 } else if !result.sameSnapshot {
+                    nextHomeVerdict = result.homeVerdict
                     snapshot = built
                 }
             }
             resolvePendingMoves()
             #if DEBUG
             if let ms = result.buildMs {
-                PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms)
+                PerfProbe.shared.recordBuild(mainMs: (CACurrentMediaTime() - applyStart) * 1_000, totalMs: ms,
+                                             kind: result.request.afterSync ? "lecturaConsulta" : "lectura")
             }
             #endif
         }
@@ -317,8 +488,8 @@ final class LedgerModel {
             return { nil }
         }
         #endif
-        let store = self.store
-        return { try? store.load() }
+        let writer = self.writer
+        return { try? writer.load() }
     }
 
     /// La primera lectura buena tras un arranque que no pudo leer el libro (U56).
@@ -382,20 +553,22 @@ final class LedgerModel {
             return demoIncoming
         }
         #endif
-        return try? store.load()
+        return try? writer.load()
     }
 
     /// Publica en el hilo principal lo que acaba de leerse del almacén (un cambio del dueño, una relectura síncrona). Deja
     /// sin efecto la llegada que esperaba (ya va en `next`, que se leyó después) y cualquier relectura aparte en marcha.
-    private func publish(_ next: LedgerState) {
+    private func publish(_ next: LedgerState, caller: String = #function) {
         let step = gate.published()
         cancelStagedArrival()
+        editBuild?.cancel()
+        editBuild = nil
         #if DEBUG
         // Demo con «almacén» (`-MiBancoDemoOpenSync`): lo publicado queda escrito en él, como en `ledger.json` (ronda 1, m2).
         if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
         #endif
         state = next
-        snapshot = buildSnapshotOnMain(next)
+        snapshot = buildSnapshotOnMain(next, caller: caller)
         reschedule(next)
         resolvePendingMoves()
         start(step)
@@ -479,8 +652,9 @@ final class LedgerModel {
         if removedExpired {
             PendingMoves.save(kept)
         }
-        pendingMoves = kept
-        pendingMoveStates = states
+        // Solo si cambian: cada escritura vuelve a evaluar a quien los lee (Inicio), aunque sea lo mismo.
+        if kept != pendingMoves { pendingMoves = kept }
+        if states != pendingMoveStates { pendingMoveStates = states }
 
         for movementID in ownTransfersToMark {
             try? setOwnTransfer(true, for: movementID)
@@ -528,6 +702,8 @@ final class LedgerModel {
             let animation: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : Theme.Motion.roll
             withAnimation(animation) {
                 self.state = next
+                // Una llegada cambia lo que enseña Inicio: no hace falta comparar.
+                self.nextHomeVerdict = (self.homeVersion, false)
                 self.snapshot = built
             }
             self.staged = nil
@@ -588,6 +764,15 @@ final class LedgerModel {
     #endif
 
     #if DEBUG
+    /// Demo (`-MiBancoDemoNewDay`, Tirones 2 punto 5): como en el iPhone al volver pasada la medianoche, la relectura
+    /// empieza con el bloqueo aún puesto (`sceneWillEnterForeground`, antes de Face ID). Con `-MiBancoDemoNewDay tarde`,
+    /// no: no empieza hasta el desbloqueo. Lo llama la carcasa al aparecer (nunca desde `init`: el `init` de un
+    /// `@State` se evalúa dentro del cuerpo de la escena, que observaría lo que lee).
+    func demoReturnOnNewDay() {
+        guard DemoMode.startsWithYesterdaysSnapshot, DemoMode.value(after: "-MiBancoDemoNewDay") != "tarde" else { return }
+        sceneWillEnterForeground()
+    }
+
     /// Demo (`-MiBancoDemoOpenSync`): lo que pasa en el iPhone al desbloquear con bancos conectados. La escena vuelve a
     /// primer plano (`sceneDidBecomeActive`, como `MiBancoApp`) y, mientras Inicio se monta, dos consultas a bancos
     /// escriben el almacén fuera del hilo principal (como el actor `BankSync`) y avisan con `ledgerDidSyncFromBank`.
@@ -703,7 +888,7 @@ final class LedgerModel {
     /// ¿La última consulta buena de Revolut es posterior a la base de la remunerada? Lee el libro guardado, donde escribe
     /// BankSync: si una consulta que ya iba acabó después de poner la base, vale esa y no hace falta otra.
     private func revolutSyncCoversSavingsBase() -> Bool {
-        guard let saved = try? store.load(), let base = saved.savings?.baselineAt,
+        guard let saved = try? writer.load(), let base = saved.savings?.baselineAt,
               let syncedAt = saved.links[.rev]?.lastSuccessAt else { return false }
         return syncedAt >= base
     }
@@ -738,12 +923,12 @@ final class LedgerModel {
 
     /// Categoría de un pago; con `applyToMerchant` se recuerda para todo el comercio. nil devuelve la que decide la app.
     func setCategory(_ category: SpendingCategory?, for id: UUID, applyToMerchant: Bool) throws {
-        try mutate { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
+        try mutateAside(tag: .category(id)) { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
     }
 
     /// «Volver a la categoría automática» (ver `Ledger.resetCategoryToAutomatic`).
     func resetCategory(for id: UUID) throws {
-        try mutate { $0.resetCategoryToAutomatic(for: id) }
+        try mutateAside(tag: .category(id)) { $0.resetCategoryToAutomatic(for: id) }
     }
 
     /// true si la categoría del pago la eligió el dueño (en el pago o para su comercio).
@@ -758,19 +943,19 @@ final class LedgerModel {
 
     /// true = traspaso entre tus cuentas; false = no lo es (aunque lo parezca); nil = que lo decida la app.
     func setOwnTransfer(_ value: Bool?, for id: UUID) throws {
-        try mutate { $0.setOwnTransfer(value, for: id) }
+        try mutateAside(tag: .ownTransfer(id)) { $0.setOwnTransfer(value, for: id) }
     }
 
-    func setMonthlyBudget(_ cents: Int?) throws {
-        try mutate { $0.setMonthlyBudget(cents) }
+    func setMonthlyBudget(_ cents: Int?, draft: String = "") throws {
+        try mutateAside(tag: .budget(.month, draft: draft)) { $0.setMonthlyBudget(cents) }
     }
 
     func setSubscriptionDismissed(_ dismissed: Bool, id: String) throws {
         try mutate { $0.setSubscriptionDismissed(dismissed, id: id) }
     }
 
-    func setBudget(_ cents: Int?, for category: SpendingCategory) throws {
-        try mutate { $0.setBudget(cents, for: category) }
+    func setBudget(_ cents: Int?, for category: SpendingCategory, draft: String = "") throws {
+        try mutateAside(tag: .budget(.category(category), draft: draft)) { $0.setBudget(cents, for: category) }
     }
 
     func previewImport(_ data: Data, bank: BankID, now: Date? = nil) throws -> ImportPreview {
@@ -812,7 +997,7 @@ final class LedgerModel {
             return report
         }
         #endif
-        let report = try store.update { ledger -> ReconcileReport in
+        let report = try writer.update { ledger -> ReconcileReport in
             ledger.importStatement(preview.statement, now: now, calendar: cal)
         }
         reload()
@@ -832,11 +1017,12 @@ final class LedgerModel {
             return
         }
         #endif
+        writer.drain()
         try store.restoreKeepingCopy(file.ledger, copyName: Self.safetyCopyName)
         // Se publica lo que quedó en disco aunque coincida con lo anterior: así se rehacen siempre el snapshot y los
         // recordatorios (`reschedule`) con los datos restaurados.
         let reloaded: LedgerState
-        do { reloaded = try store.load() } catch { throw RestoreError.reloadFailed }
+        do { reloaded = try writer.load() } catch { throw RestoreError.reloadFailed }
         publish(reloaded)
         restoreCount += 1
     }
@@ -870,19 +1056,216 @@ final class LedgerModel {
     }
 
     /// En la demo, los cambios se quedan en memoria (las capturas nunca escriben en el almacén).
+    /// Tirones 2 (punto 4): el cambio se publica con `publishEdit` (lo que se ve, en el acto; la instantánea entera,
+    /// aparte). Lo que se guardó es lo que devuelve `store.update`: ya no se vuelve a leer y decodificar `ledger.json`
+    /// en el hilo principal para saberlo (`reload()` hacía eso mismo).
     private func mutate(_ body: (inout Ledger) -> Void) throws {
         #if DEBUG
         if DemoMode.isActive {
+            let before = state
             var ledger = Ledger(state: state)
             body(&ledger)
-            publish(ledger.state)
+            publishEdit(ledger.state)
+            if DemoMode.timesStore { timeRealStore(before: before, body) }
             return
         }
         #endif
-        try store.update { body(&$0) }
-        reload()
+        let saved = try writer.update { ledger -> LedgerState in
+            body(&ledger)
+            return ledger.state
+        }
+        if !startupLoadSucceeded { noteFirstSuccessfulLoad(saved) }
+        if saved != state || !Calendar.current.isDate(snapshot.day, inSameDayAs: clock) {
+            publishEdit(saved)
+        } else {
+            resolvePendingMoves()
+        }
+    }
+
+    /// Tirones 2, ronda 2 (punto 5): los cambios del dueño de las pantallas (categoría, traspaso, presupuestos) se ven en
+    /// el acto, como siempre (`publishEdit`, en el mismo fotograma), y se ESCRIBEN aparte: la cola en serie lee
+    /// `ledger.json`, aplica el MISMO cambio una sola vez sobre lo que haya guardado (si la extensión de avisos escribió
+    /// entre medias, lo guardado lleva las dos cosas) y lo escribe. Al acabar la escritura del último cambio pedido, si lo
+    /// guardado no es lo que se ve (escribió la extensión), se relee por la puerta (`ReloadGate`): nunca se publica nada
+    /// más viejo que lo que se ve. Si la escritura falla, se vuelve a lo guardado y sube `asideSaveFailures`.
+    /// Antes, `store.update` (leer, decodificar, codificar y escribir el libro entero) iba en el hilo principal.
+    private func mutateAside(tag: AsideEditTag, _ body: @escaping @Sendable (inout Ledger) -> Void) throws {
+        #if DEBUG
+        if DemoMode.isActive {
+            let before = state
+            var ledger = Ledger(state: state)
+            body(&ledger)
+            publishEdit(ledger.state)
+            if DemoMode.timesStore {
+                // Antes (en el hilo principal) y ahora (aparte), con el mismo cambio, cada uno en su fichero.
+                timeRealStore(before: before, body)
+                timeRealStoreAside(before: before, body)
+            }
+            return
+        }
+        #endif
+        // Sin una lectura buena del libro (U56) no hay nada en memoria sobre lo que adelantar: como siempre.
+        guard startupLoadSucceeded else { return try mutate(body) }
+        var ledger = Ledger(state: state)
+        body(&ledger)
+        // C-1 y C-2: la escritura se encola (con tarea de segundo plano) ANTES de `publishEdit`, así cualquier
+        // `writer.load()` que lance `start(step)` ve ya este cambio en la cola serie y nunca lee el disco viejo bajo
+        // la generación nueva; y si el dueño sale o bloquea justo al guardar, iOS mantiene el proceso hasta escribir.
+        let ticket = landing.submit()
+        beginAsideWriteTask(ticket: ticket)
+        writer.enqueue(body) { result in
+            Task { @MainActor [weak self] in self?.asideWriteFinished(ticket, tag: tag, result) }
+        }
+        publishEdit(ledger.state)
+    }
+
+    private func beginAsideWriteTask(ticket: Int) {
+        let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.\(ticket)") { [weak self] in
+            // N-1: UIKit exige cerrar la tarea síncronamente antes de volver del cierre de expiración (hilo principal).
+            self?.endAsideWriteTask(ticket: ticket)
+        }
+        if id != .invalid { asideWriteTasks[ticket] = id }
+    }
+
+    private func endAsideWriteTask(ticket: Int) {
+        guard let id = asideWriteTasks.removeValue(forKey: ticket), id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// C-2: al pasar a segundo plano, mantiene vivo el proceso en una cola aparte hasta drenar las escrituras pendientes.
+    func flushPendingWritesForBackground() {
+        guard landing.hasPending, backgroundDrainTaskID == .invalid else { return }
+        let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.fondo") { [weak self] in
+            self?.endBackgroundDrainTask(expected: nil)
+        }
+        guard id != .invalid else { return }
+        backgroundDrainTaskID = id
+        let writer = self.writer
+        Task { [weak self] in
+            await Task.detached(priority: .userInitiated) {
+                writer.drain()
+            }.value
+            self?.endBackgroundDrainTask(expected: id)
+        }
+    }
+
+    private func endBackgroundDrainTask(expected: UIBackgroundTaskIdentifier?) {
+        guard backgroundDrainTaskID != .invalid else { return }
+        if let expected, backgroundDrainTaskID != expected { return }
+        let id = backgroundDrainTaskID
+        backgroundDrainTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// Terminó una escritura aparte. Solo cuenta la del último cambio pedido (las anteriores van dentro de esa).
+    private func asideWriteFinished(_ ticket: Int, tag: AsideEditTag, _ result: Result<LedgerState, Error>) {
+        endAsideWriteTask(ticket: ticket)
+        switch result {
+        case .success(let saved):
+            guard landing.finish(ticket) else { return }
+            if saved != state { requestReload(ReloadRequest(scene: true)) }
+        case .failure:
+            asideSaveFailures += 1
+            if case .budget(let scope, let draft) = tag {
+                budgetDrafts[scope] = draft
+            }
+            lastAsideSaveFailure = AsideSaveFailure(id: asideSaveFailures, tag: tag)
+            // Lo que se ve lleva un cambio que no se guardó: se vuelve a lo guardado.
+            guard landing.finish(ticket) || !landing.hasPending else { return }
+            requestReload(ReloadRequest(scene: true))
+        }
+    }
+
+    /// Tirones 2 (punto 4): un cambio del dueño (categoría, nota, «No es mío», traspaso, silenciar, borrar, presupuestos,
+    /// avisos, suscripciones, saldos, remunerada) se ve EN EL ACTO y su instantánea entera se rehace fuera del hilo
+    /// principal. En el mismo pase que el estado se publica lo que se ve del cambio (`LedgerSnapshot.patchedForEdit`:
+    /// la categoría del pago, sus filas, el interruptor tocado), así la fila y la hoja cambian en el mismo fotograma que
+    /// el toque; la instantánea entera (totales, Gasto, presupuestos) llega un instante después, por la puerta: solo si
+    /// nada más nuevo se ha publicado entre medias (`ReloadGate.editBuildLands`). Antes, `publish` la rehacía entera en el
+    /// hilo principal con cada cambio.
+    private func publishEdit(_ next: LedgerState) {
+        let previous = state
+        let (step, token) = gate.editPublished()
+        cancelStagedArrival()
+        editBuild?.cancel()
+        #if DEBUG
+        if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
+        let patchStart = CACurrentMediaTime()
+        #endif
+        let now = clock
+        state = next
+        let patch = snapshot.patchedForEdit(from: previous, to: next, now: now)
+        snapshot = patch.snapshot
+        #if DEBUG
+        let patchMs = (CACurrentMediaTime() - patchStart) * 1_000
+        PerfProbe.shared.journeyMark("cambio")
+        #endif
+        reschedule(next)
+        resolvePendingMoves()
+        // M-4: si `resolvePendingMoves()` publicó otro cambio encima, esta instantánea ya nació caducada.
+        guard gate.editBuildLands(token) else {
+            start(step)
+            return
+        }
+        let aspsps = BankConnector.shared.cachedASPSPs
+        let home = homeBaseline
+        editBuild = Task { [weak self] in
+            #if DEBUG
+            let buildStart = CACurrentMediaTime()
+            #endif
+            let (built, sameForHome, differences) = await Task.detached(priority: .userInitiated) {
+                () -> (LedgerSnapshot, Bool, [String]) in
+                let built = LedgerSnapshot(state: next, now: now, cachedASPSPs: aspsps)
+                // Si es la misma para Inicio que la que ve, aquí aparte (no en el hilo principal).
+                let sameForHome = built.sameForHome(as: home.snapshot)
+                // Demo: lo adelantado frente a la instantánea entera, aquí aparte (no ocupa el hilo principal).
+                #if DEBUG
+                return (built, sameForHome, patch.snapshot.patchDifferences(from: built, claims: patch.claims))
+                #else
+                return (built, sameForHome, [])
+                #endif
+            }.value
+            guard let self, !Task.isCancelled, self.gate.editBuildLands(token) else { return }
+            #if DEBUG
+            PerfProbe.shared.notePatch(differences)
+            PerfProbe.shared.journeyMark("entera")
+            let landStart = CACurrentMediaTime()
+            #else
+            _ = differences
+            #endif
+            self.nextHomeVerdict = (home.version, sameForHome)
+            self.snapshot = built
+            self.editBuild = nil
+            let after = self.gate.editBuildLanded()
+            #if DEBUG
+            PerfProbe.shared.recordBuild(mainMs: patchMs + (CACurrentMediaTime() - landStart) * 1_000,
+                                         totalMs: (CACurrentMediaTime() - buildStart) * 1_000, kind: "cambio")
+            #endif
+            self.start(after)
+        }
+        start(step)
     }
 }
+
+#if DEBUG
+/// Cuándo empezó la escritura medida (en la cola de la medida).
+private final class StoreTimingBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at: CFTimeInterval?
+
+    func mark() {
+        lock.lock()
+        at = CACurrentMediaTime()
+        lock.unlock()
+    }
+
+    func msSinceMark() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return at.map { (CACurrentMediaTime() - $0) * 1_000 } ?? -1
+    }
+}
+#endif
 
 /// El resultado de una relectura hecha fuera del hilo principal.
 private struct BackgroundReload: Sendable {
@@ -892,5 +1275,7 @@ private struct BackgroundReload: Sendable {
     var changed: Bool
     var snapshot: LedgerSnapshot?
     var sameSnapshot = false
+    /// Si la instantánea es la misma para Inicio que la que veía (y con qué `homeVersion` se comparó).
+    var homeVerdict: (version: Int, same: Bool)?
     var buildMs: Double?
 }

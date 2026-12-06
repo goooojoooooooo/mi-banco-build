@@ -181,6 +181,7 @@ private struct FlipPeek: ViewModifier {
         let spring = Spring(response: spec.response, dampingRatio: spec.dampingFraction)
         let back = spec.response * 2.2
         content.keyframeAnimator(initialValue: Values(), trigger: trigger) { view, value in
+            let _ = ScreenMotion.note(.animation, when: value.angle != 0)
             view.rotation3DEffect(.degrees(value.angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
         } keyframes: { _ in
             KeyframeTrack(\.angle) {

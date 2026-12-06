@@ -126,6 +126,7 @@ struct NyxBanner: View {
                 onDismiss()
             }
         } else {
+            IdleWarmup.shared.transition(motion.pause(0.22))
             withAnimation(.easeIn(duration: motion.pause(0.22))) { shown = false }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(motion.pause(0.22)))
@@ -146,9 +147,13 @@ struct NyxBanner: View {
             onFinished()
             return
         }
+        // Tirones 2, ronda 2 (regla 7): la caída y la subida del aviso son transiciones: ningún trozo de la construcción
+        // adelantada corre mientras se mueve.
+        IdleWarmup.shared.transition(motion.seconds(MotionEntranceWindow.seconds))
         withAnimation(motion.animation(.release)) { shown = true }
         try? await Task.sleep(for: .seconds(motion.pause(6.0)))
         guard !Task.isCancelled, !dismissedByUser else { return }
+        IdleWarmup.shared.transition(motion.pause(0.32))
         withAnimation(.easeIn(duration: motion.pause(0.32))) { shown = false }
         try? await Task.sleep(for: .seconds(motion.pause(0.32)))
         guard !Task.isCancelled, !dismissedByUser else { return }

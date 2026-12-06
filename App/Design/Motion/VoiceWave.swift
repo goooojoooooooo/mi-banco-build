@@ -24,6 +24,7 @@ struct VoiceWave: View {
 
     var body: some View {
         TimelineView(.animation(paused: !speaking || motion.reduce)) { context in
+            let _ = ScreenMotion.note(.animation, when: speaking && !motion.reduce)
             let t = context.date.timeIntervalSinceReferenceDate / max(motion.timeMultiplier, 0.01)
             let heard = voice?.level
             HStack(spacing: spacing) {

@@ -354,14 +354,33 @@ final class AnimacionesUITests: XCTestCase {
             XCTAssertTrue(element("nyx-sheet-title").waitForExistence(timeout: 20), "No se abrió la hoja de Nyx (\(eye))")
             let field = app.textFields["assistant-question-field"]
             let scroller = app.scrollViews["briefing-scroll"]
-            for _ in 0..<8 where !(field.exists && field.isHittable) { scroller.swipeUp() }
+            let done = app.buttons["briefing-done"]
+            let clearOfBar = { (el: XCUIElement) -> Bool in
+                guard el.exists, el.isHittable, !el.frame.isEmpty else { return false }
+                let bottom = (done.exists && !done.frame.isEmpty) ? done.frame.minY - 16 : self.app.windows.firstMatch.frame.height - 140
+                return el.frame.minY > 110 && el.frame.maxY < bottom
+            }
+            for _ in 0..<10 where !clearOfBar(field) {
+                if field.exists && !field.frame.isEmpty && field.frame.minY <= 110 {
+                    scroller.swipeDown()
+                } else if field.exists && field.isHittable {
+                    let start = scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+                    let end = scroller.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+                    start.press(forDuration: 0.05, thenDragTo: end)
+                } else {
+                    scroller.swipeUp()
+                }
+            }
             XCTAssertTrue(field.waitForExistence(timeout: 8), "Falta el campo Pregúntame (\(eye))")
             field.tap()
+            if !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+                field.tap()
+                _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+            }
             field.typeText("¿Cuánto llevo en Mercadona?")
             app.buttons["assistant-send"].tap()
 
             let card = element("assistant-answer-card")
-            let done = app.buttons["briefing-done"]
             let mic = app.buttons["nyx-mic"]
             XCTAssertTrue(card.waitForExistence(timeout: 10), "No llegó la respuesta (\(eye))")
             XCTAssertTrue(waitUntil(8) { done.exists } && waitUntilStill(card), "La respuesta no se quedó quieta (\(eye))")

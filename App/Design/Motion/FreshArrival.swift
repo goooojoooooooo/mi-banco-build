@@ -106,23 +106,27 @@ private struct BankFreshArrival: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     /// Una hoja de `RootView` encima tapa la pantalla: lo que llegue entonces no se ve llegar.
     @Environment(\.singleSheetOpen) private var sheetOpen
+    /// Montada por la construcción adelantada (`IdleWarmup`): inerte, nunca anuncia ni aterriza llegadas.
+    @Environment(\.warmMount) private var warmMount
     @State private var visible = false
     @State private var awaited: Arrival?
     @State private var announcedAt = Date.distantPast
 
     func body(content: Content) -> some View {
         content
-            .onAppear { visible = true }
+            .onAppear { if !warmMount { visible = true } }
             .onDisappear {
                 visible = false
                 awaited = nil
                 if freshID != nil { freshID = nil }
             }
             .onChange(of: model.arrival) { _, new in
-                if let new { announce(new) }
+                if !warmMount, let new { announce(new) }
             }
             // El modelo publica el movimiento un instante después de anunciarlo: entonces la fila cae.
-            .onChange(of: model.state.movements.count) { _, _ in land() }
+            .onChange(of: model.state.movements.count) { _, _ in
+                if !warmMount { land() }
+            }
     }
 
     private var steps: FreshArrivalSteps {

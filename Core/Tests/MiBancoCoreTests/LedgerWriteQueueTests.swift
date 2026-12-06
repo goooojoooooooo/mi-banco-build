@@ -177,7 +177,8 @@ import Testing
         let failed: Bool
         if case .failure = finished[0].1 { failed = true } else { failed = false }
         #expect(failed, "la escritura sobre una carpeta debe fallar")
-        #expect(landing.finish(ticket))
+        let landed = landing.finish(ticket)
+        #expect(landed)
         #expect(!landing.hasPending)
     }
 }

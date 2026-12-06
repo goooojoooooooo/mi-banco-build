@@ -185,7 +185,7 @@ actor BankSync {
 
     func refresh(trigger: SyncTrigger, only bank: BankID? = nil, isUnlocked: Bool = true) async -> [BankID: SyncOutcome] {
         #if DEBUG
-        IdleWarmup.sideEffects.refreshes += 1
+        IdleWarmup.noteSideEffect(.refresh)
         #endif
         guard Self.isEnabled else { return [:] }
         let banks = bank.map { [$0] } ?? BankID.allCases

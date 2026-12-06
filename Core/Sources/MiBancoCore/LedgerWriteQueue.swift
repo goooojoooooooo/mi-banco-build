@@ -42,7 +42,7 @@ public final class LedgerWriteQueue: Sendable {
         try queue.sync { try store.update(body) }
     }
 
-    /// Espera a que se escriban los cambios en cola (para las pruebas).
+    /// Espera a que se escriban los cambios en cola (al pasar a segundo plano y en las pruebas).
     public func drain() {
         queue.sync {}
     }

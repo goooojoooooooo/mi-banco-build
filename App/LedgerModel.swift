@@ -41,6 +41,19 @@ struct ImportPreview: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Qué pantalla pidió una escritura aparte (`mutateAside`), para avisar justo a la que toca si falla en disco (I-1).
+enum AsideEditTag: Equatable, Sendable {
+    case budget(BudgetScope, draft: String)
+    case category(UUID)
+    case ownTransfer(UUID)
+}
+
+/// Aviso observable de una escritura aparte que falló en disco: lleva número único para que `.onChange` dispare siempre.
+struct AsideSaveFailure: Equatable, Sendable {
+    let id: Int
+    let tag: AsideEditTag
+}
+
 @MainActor @Observable
 final class LedgerModel {
     /// Tirones 2, ronda 2 (punto 4): `state` y `snapshot` se observan como siempre, y al cambiar dejan al día lo único
@@ -104,6 +117,10 @@ final class LedgerModel {
     @ObservationIgnored private var landing = StoreWriteLanding()
     /// Escrituras aparte que fallaron (se vuelve a lo guardado). Lo leen las pantallas para decir «No se pudo guardar».
     private(set) var asideSaveFailures = 0
+    private(set) var lastAsideSaveFailure: AsideSaveFailure?
+    /// Tareas de segundo plano de iOS abiertas mientras se escribe cada cambio aparte (C-2).
+    @ObservationIgnored private var asideWriteTasks: [Int: UIBackgroundTaskIdentifier] = [:]
+    @ObservationIgnored private var backgroundDrainTaskID: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var observer: Task<Void, Never>?
     @ObservationIgnored private var syncObserver: Task<Void, Never>?
     /// Publicación aplazada de una llegada; cualquier publicación posterior la deja sin efecto.
@@ -544,6 +561,8 @@ final class LedgerModel {
     private func publish(_ next: LedgerState, caller: String = #function) {
         let step = gate.published()
         cancelStagedArrival()
+        editBuild?.cancel()
+        editBuild = nil
         #if DEBUG
         // Demo con «almacén» (`-MiBancoDemoOpenSync`): lo publicado queda escrito en él, como en `ledger.json` (ronda 1, m2).
         if demoStore != nil { demoStore = try? JSONEncoder().encode(next) }
@@ -904,12 +923,12 @@ final class LedgerModel {
 
     /// Categoría de un pago; con `applyToMerchant` se recuerda para todo el comercio. nil devuelve la que decide la app.
     func setCategory(_ category: SpendingCategory?, for id: UUID, applyToMerchant: Bool) throws {
-        try mutateAside { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
+        try mutateAside(tag: .category(id)) { $0.setCategory(category, for: id, applyToMerchant: applyToMerchant) }
     }
 
     /// «Volver a la categoría automática» (ver `Ledger.resetCategoryToAutomatic`).
     func resetCategory(for id: UUID) throws {
-        try mutateAside { $0.resetCategoryToAutomatic(for: id) }
+        try mutateAside(tag: .category(id)) { $0.resetCategoryToAutomatic(for: id) }
     }
 
     /// true si la categoría del pago la eligió el dueño (en el pago o para su comercio).
@@ -924,19 +943,19 @@ final class LedgerModel {
 
     /// true = traspaso entre tus cuentas; false = no lo es (aunque lo parezca); nil = que lo decida la app.
     func setOwnTransfer(_ value: Bool?, for id: UUID) throws {
-        try mutateAside { $0.setOwnTransfer(value, for: id) }
+        try mutateAside(tag: .ownTransfer(id)) { $0.setOwnTransfer(value, for: id) }
     }
 
-    func setMonthlyBudget(_ cents: Int?) throws {
-        try mutateAside { $0.setMonthlyBudget(cents) }
+    func setMonthlyBudget(_ cents: Int?, draft: String = "") throws {
+        try mutateAside(tag: .budget(.month, draft: draft)) { $0.setMonthlyBudget(cents) }
     }
 
     func setSubscriptionDismissed(_ dismissed: Bool, id: String) throws {
         try mutate { $0.setSubscriptionDismissed(dismissed, id: id) }
     }
 
-    func setBudget(_ cents: Int?, for category: SpendingCategory) throws {
-        try mutateAside { $0.setBudget(cents, for: category) }
+    func setBudget(_ cents: Int?, for category: SpendingCategory, draft: String = "") throws {
+        try mutateAside(tag: .budget(.category(category), draft: draft)) { $0.setBudget(cents, for: category) }
     }
 
     func previewImport(_ data: Data, bank: BankID, now: Date? = nil) throws -> ImportPreview {
@@ -1070,7 +1089,7 @@ final class LedgerModel {
     /// guardado no es lo que se ve (escribió la extensión), se relee por la puerta (`ReloadGate`): nunca se publica nada
     /// más viejo que lo que se ve. Si la escritura falla, se vuelve a lo guardado y sube `asideSaveFailures`.
     /// Antes, `store.update` (leer, decodificar, codificar y escribir el libro entero) iba en el hilo principal.
-    private func mutateAside(_ body: @escaping @Sendable (inout Ledger) -> Void) throws {
+    private func mutateAside(tag: AsideEditTag, _ body: @escaping @Sendable (inout Ledger) -> Void) throws {
         #if DEBUG
         if DemoMode.isActive {
             let before = state
@@ -1089,21 +1108,64 @@ final class LedgerModel {
         guard startupLoadSucceeded else { return try mutate(body) }
         var ledger = Ledger(state: state)
         body(&ledger)
-        publishEdit(ledger.state)
+        // C-1 y C-2: la escritura se encola (con tarea de segundo plano) ANTES de `publishEdit`, así cualquier
+        // `writer.load()` que lance `start(step)` ve ya este cambio en la cola serie y nunca lee el disco viejo bajo
+        // la generación nueva; y si el dueño sale o bloquea justo al guardar, iOS mantiene el proceso hasta escribir.
         let ticket = landing.submit()
+        beginAsideWriteTask(ticket: ticket)
         writer.enqueue(body) { result in
-            Task { @MainActor [weak self] in self?.asideWriteFinished(ticket, result) }
+            Task { @MainActor [weak self] in self?.asideWriteFinished(ticket, tag: tag, result) }
+        }
+        publishEdit(ledger.state)
+    }
+
+    private func beginAsideWriteTask(ticket: Int) {
+        let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.\(ticket)") { [weak self] in
+            Task { @MainActor [weak self] in self?.endAsideWriteTask(ticket: ticket) }
+        }
+        if id != .invalid { asideWriteTasks[ticket] = id }
+    }
+
+    private func endAsideWriteTask(ticket: Int) {
+        guard let id = asideWriteTasks.removeValue(forKey: ticket), id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// C-2: al pasar a segundo plano, mantiene vivo el proceso en una cola aparte hasta drenar las escrituras pendientes.
+    func flushPendingWritesForBackground() {
+        guard landing.hasPending, backgroundDrainTaskID == .invalid else { return }
+        let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.fondo") { [weak self] in
+            Task { @MainActor [weak self] in self?.endBackgroundDrainTask() }
+        }
+        guard id != .invalid else { return }
+        backgroundDrainTaskID = id
+        let writer = self.writer
+        Task.detached(priority: .userInitiated) { [weak self] in
+            writer.drain()
+            await MainActor.run { self?.endBackgroundDrainTask() }
         }
     }
 
+    private func endBackgroundDrainTask() {
+        guard backgroundDrainTaskID != .invalid else { return }
+        let id = backgroundDrainTaskID
+        backgroundDrainTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
     /// Terminó una escritura aparte. Solo cuenta la del último cambio pedido (las anteriores van dentro de esa).
-    private func asideWriteFinished(_ ticket: Int, _ result: Result<LedgerState, Error>) {
+    private func asideWriteFinished(_ ticket: Int, tag: AsideEditTag, _ result: Result<LedgerState, Error>) {
+        endAsideWriteTask(ticket: ticket)
         switch result {
         case .success(let saved):
             guard landing.finish(ticket) else { return }
             if saved != state { requestReload(ReloadRequest(scene: true)) }
         case .failure:
             asideSaveFailures += 1
+            if case .budget(let scope, let draft) = tag {
+                budgetDrafts[scope] = draft
+            }
+            lastAsideSaveFailure = AsideSaveFailure(id: asideSaveFailures, tag: tag)
             // Lo que se ve lleva un cambio que no se guardó: se vuelve a lo guardado.
             guard landing.finish(ticket) || !landing.hasPending else { return }
             requestReload(ReloadRequest(scene: true))
@@ -1136,6 +1198,11 @@ final class LedgerModel {
         #endif
         reschedule(next)
         resolvePendingMoves()
+        // M-4: si `resolvePendingMoves()` publicó otro cambio encima, esta instantánea ya nació caducada.
+        guard gate.editBuildLands(token) else {
+            start(step)
+            return
+        }
         let aspsps = BankConnector.shared.cachedASPSPs
         let home = homeBaseline
         editBuild = Task { [weak self] in

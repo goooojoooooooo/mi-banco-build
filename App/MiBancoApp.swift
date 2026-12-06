@@ -385,6 +385,7 @@ private struct AppShellView: View {
                         if !isDemo { Task { await AlertPoster.removeDeliveredSensitiveNotifications() } }
                     }
                 case .background:
+                    model.flushPendingWritesForBackground()
                     speaker.stop()
                     briefing.resetConversation()
                     BackgroundRefresh.schedule() // tarea 10

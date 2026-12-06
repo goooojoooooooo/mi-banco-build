@@ -95,6 +95,14 @@ struct BudgetsView: View {
             still.disablesAnimations = true
             withTransaction(still) { focused = nil }
         }
+        .onChange(of: model.lastAsideSaveFailure) { _, failure in
+            guard case .budget(let scope, let draft) = failure?.tag else { return }
+            savedFlash.remove(scope)
+            texts[scope] = draft
+            dirty.insert(scope)
+            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
+            errorTick += 1
+        }
         .onDisappear { for scope in dirty { commit(scope) } }
         .sensoryFeedback(.success, trigger: saveTick)
         .sensoryFeedback(.error, trigger: errorTick)
@@ -272,8 +280,8 @@ struct BudgetsView: View {
         }
         do {
             switch scope {
-            case .month: try model.setMonthlyBudget(cents)
-            case .category(let c): try model.setBudget(cents, for: c)
+            case .month: try model.setMonthlyBudget(cents, draft: text)
+            case .category(let c): try model.setBudget(cents, for: c, draft: text)
             }
             dirty.remove(scope)
             refresh(scope)

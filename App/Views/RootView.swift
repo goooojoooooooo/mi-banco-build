@@ -115,7 +115,9 @@ struct RootView: View {
         // Tirones 2, ronda 2: solo los avisos (un presupuesto guardado no vuelve a evaluar la raíz ni, con ella, Inicio).
         let warnings = model.warningIDs
         let activeRevealToken = revealToken + onboardingRevealToken
-        let _ = homeFront.update(openDetail: { openDetail($0, zooms: true) }, openPosition: openPosition,
+        let _ = homeFront.update(openDetail: { openDetail($0, zooms: true) },
+                                 openDetailPlain: { openDetail($0) },
+                                 openPosition: openPosition,
                                  openMoveMoney: openMoveMoney, openBriefing: openManualBriefing, shareText: shareText,
                                  openSettings: openSettings, openBankSettings: openBankSettings,
                                  openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts)
@@ -395,7 +397,7 @@ struct RootView: View {
                     .transition(.opacity)
             } else if !tabsHiddenForDemo {
                 // Tirones 2, ronda 2: DEBAJO de las pestañas, la construcción adelantada (en reposo, inerte, tapada).
-                IdleWarmupHost(model: model, portfolio: portfolio, accountBook: accountBook)
+                IdleWarmupHost(model: model, portfolio: portfolio, accountBook: accountBook, tabChanges: tabChanges)
                     .zIndex(-1)
                 // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra
                 // vuelve a la de verdad: `refuseTab`). Cierre, ronda 2: tampoco con el bloqueo delante (M-1), y una
@@ -425,14 +427,14 @@ struct RootView: View {
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
-                                     openDetail: { openDetail($0) }, openMoveMoney: openMoveMoney,
+                                     openDetail: { homeFront.openDetailPlain($0) }, openMoveMoney: openMoveMoney,
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .spending)
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
-                        AlertsView(model: model, onOpen: { openDetail($0) },
+                        AlertsView(model: model, onOpen: { homeFront.openDetailPlain($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .alerts)

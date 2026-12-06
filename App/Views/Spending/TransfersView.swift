@@ -8,8 +8,10 @@ struct TransfersView: View {
     let openDetail: (UUID) -> Void
 
     @Namespace private var zoom
+    @State private var rowActions = RowActions()
 
     var body: some View {
+        let _ = rowActions.update(open: openDetail, deleteUnread: { _ in }, flag: { _, _ in })
         let snapshot = model.snapshot
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -22,7 +24,7 @@ struct TransfersView: View {
                     .accessibilityIdentifier("traspasos.explicacion")
                 ForEach(snapshot.transferEntries) { entry in
                     ListEntryView(entry: entry, logoDomain: domain(entry, snapshot), isFresh: false, zoom: zoom,
-                                  onOpen: openDetail, onDeleteUnread: { _ in })
+                                  onOpen: { rowActions.open($0) }, onDeleteUnread: { _ in })
                         .motionEntrance(1 + entry.order)
                 }
             }

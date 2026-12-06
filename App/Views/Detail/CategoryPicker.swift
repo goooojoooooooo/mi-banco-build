@@ -114,6 +114,12 @@ struct CategoryPickerRow: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 16)
         }
+        .onChange(of: model.lastAsideSaveFailure) { _, failure in
+            guard case .category(let id) = failure?.tag, id == movement.id else { return }
+            foldTask?.cancel()
+            errorTick += 1
+            withAnimation(fold) { failed = true }
+        }
         .onDisappear { foldTask?.cancel() }
         .sensoryFeedback(Haptics.detent, trigger: selectTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -356,6 +362,11 @@ struct OwnTransferRow: View {
         .padding(.top, 4)
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 16)
+        }
+        .onChange(of: model.lastAsideSaveFailure) { _, failure in
+            guard case .ownTransfer(let id) = failure?.tag, id == movement.id else { return }
+            errorTick += 1
+            withAnimation(Theme.Motion.quick) { failed = true }
         }
         .sensoryFeedback(Haptics.toggle, trigger: tick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)

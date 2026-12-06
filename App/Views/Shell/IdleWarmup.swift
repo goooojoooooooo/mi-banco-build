@@ -1,6 +1,9 @@
 import MiBancoCore
 import QuartzCore
 import SwiftUI
+#if DEBUG
+import Synchronization
+#endif
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
@@ -124,6 +127,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         case .mount(let piece):
             mounted = [piece]
             containerUp = true
+            // I-4: la sombra de la hoja del banco se pinta aquí (en Release y DEBUG), en reposo, no al abrir el banco.
+            if piece == .banco { BankSheetShadow.prepareForWindow() }
             #if DEBUG
             sliceStarted(piece, at: now)
             if movedNow { slicesWhileMoving += 1 }
@@ -136,6 +141,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
             #if DEBUG
             sliceMounted(at: now)
             #endif
+            if !shellSettled { link?.isPaused = true }
         case .wait:
             break
         case .finished:
@@ -158,16 +164,30 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
             let count = ScreenMotion.count(kind)
             if let seen = motionSeen[kind], seen != count {
                 moved = true
-                if !ownFrame { motionAt[kind] = now }
+                // M-1: lo montado por adelantado nunca lee `CMMotionManager`, así que `.tilt` siempre es del dueño.
+                if !ownFrame || kind == .tilt { motionAt[kind] = now }
             }
             motionSeen[kind] = count
         }
         return moved
     }
 
+    func setShellSettled(_ settled: Bool) {
+        shellSettled = settled
+        if settled {
+            link?.isPaused = false
+        } else if sequence.mounted == nil {
+            link?.isPaused = true
+        }
+    }
+
     private func stop() {
         link?.invalidate()
         link = nil
+        if let watcher {
+            watcher.view?.removeGestureRecognizer(watcher)
+            self.watcher = nil
+        }
     }
 
     /// Lo de `IdleWarmPolicy`, con lo de ahora. Lo caro (recorrer las listas de la ventana) solo si todo lo demás deja.
@@ -239,8 +259,21 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// Lo que la prueba compara antes y después (lo pone `IdleWarmupHost` con el modelo).
     @ObservationIgnored var modelInertness: @MainActor () -> String = { "-" }
     /// Efectos que no pueden pasar por montar una pieza: refrescos de bancos, conexiones, reinicios del conector y
-    /// peticiones de red (logos). Los cuentan sus sitios, siempre (la prueba mira que no cambien).
-    nonisolated(unsafe) static var sideEffects = (refreshes: 0, connects: 0, resets: 0, network: 0)
+    /// peticiones de red (logos). Atómicos (M-6): `BankSync` corre en su propio actor y la lectura va en el principal.
+    enum SideEffect: Sendable { case refresh, connect, reset, network }
+    private nonisolated static let refreshesCount = Atomic<Int>(0)
+    private nonisolated static let connectsCount = Atomic<Int>(0)
+    private nonisolated static let resetsCount = Atomic<Int>(0)
+    private nonisolated static let networkCount = Atomic<Int>(0)
+
+    nonisolated static func noteSideEffect(_ effect: SideEffect) {
+        switch effect {
+        case .refresh: _ = refreshesCount.add(1, ordering: .relaxed)
+        case .connect: _ = connectsCount.add(1, ordering: .relaxed)
+        case .reset: _ = resetsCount.add(1, ordering: .relaxed)
+        case .network: _ = networkCount.add(1, ordering: .relaxed)
+        }
+    }
 
     /// `-MiBancoDemoWarmSplit`: pasada la pieza dicha, se espera al toque número n (la prueba toca con trozos pendientes).
     private var splitHolds: Bool {
@@ -272,8 +305,6 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         slicePiece = piece
         sliceAt = now
         PerfProbe.shared.noteWarmSlice(piece.rawValue)
-        // La sombra de la hoja del banco, pintada aquí (en reposo, dentro de este trozo), no al abrir el banco.
-        if piece == .banco { BankSheetShadow.prepareForWindow() }
     }
 
     private func sliceMounted(at now: CFTimeInterval) {
@@ -311,8 +342,11 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     }
 
     private func debugInertnessNow() -> String {
-        let e = Self.sideEffects
-        return modelInertness() + "/refrescos=\(e.refreshes)/conexiones=\(e.connects)/reinicios=\(e.resets)/red=\(e.network)"
+        let refreshes = Self.refreshesCount.load(ordering: .relaxed)
+        let connects = Self.connectsCount.load(ordering: .relaxed)
+        let resets = Self.resetsCount.load(ordering: .relaxed)
+        let network = Self.networkCount.load(ordering: .relaxed)
+        return modelInertness() + "/refrescos=\(refreshes)/conexiones=\(connects)/reinicios=\(resets)/red=\(network)"
     }
     #endif
 }
@@ -349,15 +383,15 @@ extension DemoMode {
     /// `-MiBancoDemoWarmSplit <pieza|-> <n>` (Tirones 2, ronda 2): la construcción adelantada corre hasta esa pieza
     /// incluida («-»: ninguna) y espera a que empiece el toque número n: así la prueba toca con trozos aún pendientes
     /// (los de esa pieza en adelante) y los ve correr después, en reposo.
-    static var warmSplit: (after: IdleWarmup.Piece?, touch: Int)? {
+    @MainActor static let warmSplit: (after: IdleWarmup.Piece?, touch: Int)? = {
         guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoWarmSplit"), i + 2 < arguments.count,
               let touch = Int(arguments[i + 2]) else { return nil }
         return (IdleWarmup.Piece(rawValue: arguments[i + 1]), touch)
-    }
+    }()
 
     /// `-MiBancoDemoWarmHold`: todas las piezas montadas a la vez y quietas (para comprobar que no se ven, no se tocan y
     /// no duplican ningún identificador).
-    static var holdsWarmup: Bool { isActive && arguments.contains("-MiBancoDemoWarmHold") }
+    static let holdsWarmup: Bool = isActive && arguments.contains("-MiBancoDemoWarmHold")
 }
 
 /// El elemento invisible con lo que midió la construcción adelantada (`perf-warm`).
@@ -424,11 +458,13 @@ struct IdleWarmupHost: View {
     let model: LedgerModel
     let portfolio: PortfolioModel
     let accountBook: AccountBookModel
+    /// I-3: contador real de cambios de pestaña de `RootView` (antes leía `tabEntrance.token`, que fuera de cada
+    /// pestaña nunca cambiaba).
+    let tabChanges: Int
 
     @Environment(\.shellSettled) private var shellSettled
     @Environment(\.shellReveal) private var reveal
     @Environment(\.singleSheetOpen) private var sheetOpen
-    @Environment(\.tabEntrance) private var tabEntrance
     @Environment(\.cardFlight) private var flight
     @Environment(\.motion) private var motion
     /// Todo el entorno de aquí: lo de dentro va en su propio controlador (`WarmIsolated`) y no lo hereda solo.
@@ -479,7 +515,7 @@ struct IdleWarmupHost: View {
             warm.installWatcher()
         }
         .onChange(of: shellSettled, initial: true) { _, settled in
-            warm.shellSettled = settled
+            warm.setShellSettled(settled)
             armIfReady()
         }
         .onChange(of: reveal.token, initial: true) { _, _ in
@@ -491,7 +527,7 @@ struct IdleWarmupHost: View {
             warm.sheetOpen = open
             warm.transition(motion.seconds(MotionEntranceWindow.seconds))
         }
-        .onChange(of: tabEntrance.token) { _, _ in
+        .onChange(of: tabChanges) { _, _ in
             warm.transition(motion.seconds(MotionEntranceWindow.seconds))
         }
         .onChange(of: flight?.landed ?? false) { _, landed in

@@ -198,8 +198,8 @@ struct MonthChart: View {
 
 #if DEBUG
 extension DemoMode {
-    /// `-MiBancoDemoNoChart`: Gasto sin el gráfico del mes (solo para medir lo que cuesta).
-    static var hidesMonthChart: Bool { isActive && arguments.contains("-MiBancoDemoNoChart") }
+    /// `-MiBancoDemoNoChart`: Gasto sin el gráfico del mes (solo para medir lo que cuesta). Una vez al arrancar (M-7).
+    static let hidesMonthChart: Bool = isActive && arguments.contains("-MiBancoDemoNoChart")
 }
 #endif
 

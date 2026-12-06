@@ -148,14 +148,7 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
         }
         // Si la cabecera cambia de alto con la hoja parada (pasos → «conectado»), la hoja puede quedar entre medias sin
         // que el desplazamiento cambie de fase: se asienta también entonces (nota diferida 3).
-        .onChange(of: scroll.dock) { _, dock in
-            #if DEBUG
-            // `-MiBancoDemoSheetAt <fracción>` (solo para comparar el aspecto): la hoja parada en ese punto del recorrido.
-            if let at = DemoMode.sheetAt {
-                position.scrollTo(y: at * dock)
-                return
-            }
-            #endif
+        .onChange(of: scroll.dock) { _, _ in
             if scrollIdle { settle() }
         }
         .background { BankHeaderBackdrop() }
@@ -199,9 +192,6 @@ struct BankHeaderSheet<Header: View, Sheet: View>: View {
     /// La hoja quedó parada entre abajo y acoplada: va a la más cercana con el muelle de la hoja del kit. Con Reducir
     /// movimiento no viaja: salta a su sitio y la cabecera, la barra y el título pequeño se funden (ver sus `fade`).
     private func settle() {
-        #if DEBUG
-        if DemoMode.sheetAt != nil { return }
-        #endif
         guard let target = BankHeaderMath.settleTarget(offset: scroll.offset, dock: scroll.dock) else { return }
         let move = {
             if target > 0 {
@@ -347,22 +337,10 @@ struct BankSheetShadow: View {
     }
 
     var body: some View {
-        content
+        bitmap
             .frame(height: Self.above + Self.below)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var content: some View {
-        #if DEBUG
-        if DemoMode.shadowCanvas {
-            canvas
-        } else {
-            bitmap
-        }
-        #else
-        bitmap
-        #endif
     }
 
     @ViewBuilder private var bitmap: some View {
@@ -374,22 +352,6 @@ struct BankSheetShadow: View {
             Color.clear
         }
     }
-
-    #if DEBUG
-    /// Solo DEBUG (`-MiBancoDemoShadowCanvas`, para comparar el aspecto): la sombra de antes, un `Canvas`.
-    private var canvas: some View {
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size)
-            context.drawLayer { layer in
-                layer.fill(Path(rect), with: .linearGradient(Gradient(stops: Self.verticalStops(height: size.height)),
-                                                             startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-                layer.blendMode = .destinationIn
-                layer.fill(Path(rect), with: .linearGradient(Gradient(stops: Self.horizontalStops(width: size.width)),
-                                                             startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
-            }
-        }
-    }
-    #endif
 }
 
 /// La sombra de la hoja como imagen: el degradado de arriba abajo y, encima con `destinationIn`, el de los lados, pintada
@@ -706,17 +668,3 @@ extension View {
     /// Dentro de la hoja de `BankHeaderSheet`: se apaga en el último 10 % del recorrido (el asa).
     func fadesNearDock() -> some View { modifier(FadesNearDock()) }
 }
-
-#if DEBUG
-extension DemoMode {
-    /// `-MiBancoDemoShadowCanvas`: la sombra de la hoja del banco pintada como antes, un `Canvas` (para comparar el
-    /// aspecto).
-    static var shadowCanvas: Bool { isActive && arguments.contains("-MiBancoDemoShadowCanvas") }
-    /// `-MiBancoDemoSheetAt <fracción>`: la hoja parada en esa fracción del recorrido (0 abajo, 1 acoplada).
-    static var sheetAt: CGFloat? {
-        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSheetAt"), i + 1 < arguments.count,
-              let v = Double(arguments[i + 1]) else { return nil }
-        return CGFloat(v)
-    }
-}
-#endif

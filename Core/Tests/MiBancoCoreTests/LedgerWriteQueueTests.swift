@@ -156,6 +156,30 @@ import Testing
             #expect(Self.marks(saved.movements.first { $0.id == b }?.note) == (0..<theirs).map { "e\($0)" })
         }
     }
+
+    /// Si falla la escritura en disco (por ejemplo, la ruta del libro bloqueada por una carpeta), `enqueue` devuelve
+    /// `.failure` y `StoreWriteLanding` queda libre tras cerrarlo, para poder volver a leer lo guardado y avisar.
+    @Test func falloAlEscribirAvisaYLimpiaLaCola() throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("ledger.json"), withIntermediateDirectories: true)
+        let store = FileStore(directory: dir)
+        let writer = LedgerWriteQueue(store: store)
+        var landing = StoreWriteLanding()
+        let ticket = landing.submit()
+        let results = Results()
+        writer.enqueue({ $0.setMonthlyBudget(50_000) }) { result in
+            results.add(ticket, result)
+        }
+        writer.drain()
+        let finished = results.all
+        #expect(finished.count == 1)
+        let failed: Bool
+        if case .failure = finished[0].1 { failed = true } else { failed = false }
+        #expect(failed, "la escritura sobre una carpeta debe fallar")
+        #expect(landing.finish(ticket))
+        #expect(!landing.hasPending)
+    }
 }
 
 /// Lo que devuelve cada escritura, en el orden en que terminan.

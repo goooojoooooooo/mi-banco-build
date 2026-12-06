@@ -103,7 +103,7 @@ final class BankConnector {
 
     func connect(_ bank: BankID, aspsp: EBASPSP? = nil) async {
         #if DEBUG
-        IdleWarmup.sideEffects.connects += 1
+        IdleWarmup.noteSideEffect(.connect)
         if DemoMode.isActive {
             guard !isActive else { return }
             _ = flow.handle(.start(bank))
@@ -204,7 +204,7 @@ final class BankConnector {
     /// Sale de `.needsResume` o `.failed` («Dejarlo» o al salir de la pantalla, U50).
     func resetTransientPhase() {
         #if DEBUG
-        IdleWarmup.sideEffects.resets += 1
+        IdleWarmup.noteSideEffect(.reset)
         #endif
         run(flow.handle(.reset))
     }

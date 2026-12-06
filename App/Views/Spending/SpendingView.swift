@@ -283,9 +283,10 @@ private struct Selection: Equatable {
 extension DemoMode {
     /// `-MiBancoDemoSpendingPart arriba|abajo|nada` (Tirones 2, ronda 2, solo para medir): Gasto solo con su mitad de
     /// arriba (selector, total, frases y gráfico), solo con la de abajo (presupuesto, categorías y enlaces) o sin ninguna.
-    static var spendingPart: String? {
+    /// Se calcula una vez al arrancar (M-7).
+    static let spendingPart: String? = {
         guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSpendingPart"), i + 1 < arguments.count else { return nil }
         return arguments[i + 1]
-    }
+    }()
 }
 #endif

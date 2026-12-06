@@ -14,6 +14,7 @@ import MiBancoCore
     var visible = true
 
     @ObservationIgnored private(set) var openDetail: (UUID) -> Void = { _ in }
+    @ObservationIgnored private(set) var openDetailPlain: (UUID) -> Void = { _ in }
     @ObservationIgnored private(set) var openPosition: (String) -> Void = { _ in }
     @ObservationIgnored private(set) var openMoveMoney: (MoveRequest) -> Void = { _ in }
     @ObservationIgnored private(set) var openBriefing: () -> Void = {}
@@ -23,12 +24,14 @@ import MiBancoCore
     @ObservationIgnored private(set) var openInvestmentsSettings: () -> Void = {}
     @ObservationIgnored private(set) var openAccounts: () -> Void = {}
 
-    func update(openDetail: @escaping (UUID) -> Void, openPosition: @escaping (String) -> Void,
+    func update(openDetail: @escaping (UUID) -> Void, openDetailPlain: @escaping (UUID) -> Void,
+                openPosition: @escaping (String) -> Void,
                 openMoveMoney: @escaping (MoveRequest) -> Void, openBriefing: @escaping () -> Void,
                 shareText: @escaping (String) -> Void, openSettings: @escaping (BankID?) -> Void,
                 openBankSettings: @escaping (BankID) -> Void, openInvestmentsSettings: @escaping () -> Void,
                 openAccounts: @escaping () -> Void) {
         self.openDetail = openDetail
+        self.openDetailPlain = openDetailPlain
         self.openPosition = openPosition
         self.openMoveMoney = openMoveMoney
         self.openBriefing = openBriefing

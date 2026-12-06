@@ -141,7 +141,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
             #if DEBUG
             sliceMounted(at: now)
             #endif
-            if !shellSettled { link?.isPaused = true }
+            if !shellSettled { link.isPaused = true }
         case .wait:
             break
         case .finished:

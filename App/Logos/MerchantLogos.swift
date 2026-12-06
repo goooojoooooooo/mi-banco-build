@@ -61,6 +61,9 @@ final class MerchantLogos {
         guard !key.isEmpty, !blocked.contains(key), !requested.contains(key),
               let slug = guessedLogoSlug(for: merchant) else { return }
         requested.insert(key)
+        #if DEBUG
+        IdleWarmup.noteSideEffect(.network)
+        #endif
         Task { [weak self, fetcher] in
             guard let data = await fetcher.logo(key: key, slug: slug), let image = UIImage(data: data) else { return }
             self?.downloaded[key] = image

@@ -20,6 +20,7 @@ struct RootView: View {
     var requestBanner: () -> Void = {}
     var dismissBanner: (Int) -> Void = { _ in }
     @State private var tab: AppTab = .home
+    @State private var homeFront = HomeFront()
     @State private var settingsFocus: BankID?
     @State private var settingsScroll: String?
     @State private var openAccountsRequest = false
@@ -108,9 +109,21 @@ struct RootView: View {
     private var router: AlertRouter { AlertRouter.shared }
 
     var body: some View {
-        let warnings = model.snapshot.warningInsightIDs
+        #if DEBUG
+        let _ = PerfProbe.shared.journeyMark("raiz")
+        #endif
+        // Tirones 2, ronda 2: solo los avisos (un presupuesto guardado no vuelve a evaluar la raíz ni, con ella, Inicio).
+        let warnings = model.warningIDs
         let activeRevealToken = revealToken + onboardingRevealToken
+        let _ = homeFront.update(openDetail: { openDetail($0, zooms: true) },
+                                 openDetailPlain: { openDetail($0) },
+                                 openPosition: openPosition,
+                                 openMoveMoney: openMoveMoney, openBriefing: openManualBriefing, shareText: shareText,
+                                 openSettings: openSettings, openBankSettings: openBankSettings,
+                                 openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts)
         withNyxHooks(tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings))
+        // Inicio delante: solo lo leen las piezas de Inicio que lo necesitan (`HomeFrontWatch`), no su cuerpo.
+        .onChange(of: tab == .home && !isLocked, initial: true) { _, front in homeFront.visible = front }
         // Para las pantallas: la hoja única abierta y el estado de la carcasa (bloqueo, montaje por capas).
         .environment(\.singleSheetOpen, sheet != nil)
         .environment(\.shellReveal, ShellReveal(locked: isLocked, token: activeRevealToken))
@@ -383,6 +396,9 @@ struct RootView: View {
                 OnboardingView(model: model, onFinish: completeOnboarding)
                     .transition(.opacity)
             } else if !tabsHiddenForDemo {
+                // Tirones 2, ronda 2: DEBAJO de las pestañas, la construcción adelantada (en reposo, inerte, tapada).
+                IdleWarmupHost(model: model, portfolio: portfolio, accountBook: accountBook, tabChanges: tabChanges)
+                    .zIndex(-1)
                 // Ronda 2 (M-10): mientras el velo tapa la barra, tocar una pestaña no cambia de pestaña (y la barra
                 // vuelve a la de verdad: `refuseTab`). Cierre, ronda 2: tampoco con el bloqueo delante (M-1), y una
                 // llamada con la misma pestaña no es un toque que rechazar (M-2).
@@ -391,20 +407,12 @@ struct RootView: View {
                     if tabBarCovered || isLocked { refuseTab() } else { tab = new }
                 })) {
                     Tab("Inicio", systemImage: "house", value: AppTab.home) {
-                        HomeView(model: model, portfolio: portfolio, accountBook: accountBook,
-                                 isVisible: tab == .home && !isLocked,
+                        // Regla 10a: lo que cambia sin cambiar lo que Inicio enseña va en `homeFront` (al día arriba).
+                        HomeView(model: model, portfolio: portfolio, accountBook: accountBook, front: homeFront,
                                  revealToken: activeRevealToken, zoom: zoom,
                                  detailOpen: sheet != nil,
-                                 openDetail: { openDetail($0, zooms: true) },
-                                 openPosition: openPosition,
-                                 openMoveMoney: openMoveMoney,
-                                 openBriefing: openManualBriefing,
-                                 shareText: shareText,
-                                 openSettings: openSettings,
-                                 openBankSettings: openBankSettings,
-                                 openInvestmentsSettings: openInvestmentsSettings,
-                                 openAccounts: openAccounts,
                                  selectCardRequest: $selectHomeCard)
+                            .equatable()
                             .id(restoreToken)
                             // Ronda 1 (I-6): con el banco encima, Inicio queda fuera del árbol de accesibilidad
                             // (VoiceOver no llega a «Tu dinero» ni a las filas de debajo).
@@ -419,14 +427,14 @@ struct RootView: View {
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
-                                     openDetail: { openDetail($0) }, openMoveMoney: openMoveMoney,
+                                     openDetail: { homeFront.openDetailPlain($0) }, openMoveMoney: openMoveMoney,
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .spending)
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
-                        AlertsView(model: model, onOpen: { openDetail($0) },
+                        AlertsView(model: model, onOpen: { homeFront.openDetailPlain($0) },
                                    onMorningRuleChanged: rescheduleMorningReminder)
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .alerts)
@@ -954,11 +962,12 @@ struct RootView: View {
             // Ronda 1 (I-5): con cada cambio del libro, la cuenta de abrir Nyx se rehace una vez, fuera del hilo principal.
             // Ronda 1 (segunda retomada): el botón de Nyx va en la franja de cada pestaña (`NyxDock`); su toque llega aquí.
             .onChange(of: NyxState.shared.dockTapCount) { _, _ in openNyx(.ask) }
-            .onChange(of: model.state) { _, state in
-                guard !isLocked, scenePhase == .active else { return }
+            // Tirones 2, ronda 2: lo escucha un modificador aparte, no `body`: leer `model.state` aquí volvía a evaluar la
+            // raíz (y con ella las pestañas) con cada cambio del libro, también al guardar un presupuesto.
+            .modifier(LedgerChangeHook(model: model, active: !isLocked && scenePhase == .active) { state in
                 briefing.prefetchOpeningIfNeeded(state: state, portfolio: portfolio.portfolioForBackup,
                                                  book: accountBook.book, privateMode: preferences.privateMode)
-            }
+            })
             // Ronda 1 (I-4): al cerrarse la hoja que tapaba, sale el aviso de Nyx si aún está fresco; si no, se olvida.
             .onChange(of: sheet == nil) { _, closed in
                 if closed { consumePendingNyxBannerIfReady() }
@@ -1579,5 +1588,21 @@ extension View {
     /// La barra de pestañas no se encoge al desplazar mientras esta pantalla está a la vista.
     func keepsTabBarExpanded(_ keeps: Bool = true) -> some View {
         preference(key: KeepsTabBarExpandedKey.self, value: keeps)
+    }
+}
+
+/// Tirones 2, ronda 2: escucha los cambios del libro para la cuenta de abrir Nyx (ronda 1, I-5) sin que la raíz lea
+/// `model.state` en su `body`. Solo el cuerpo de este modificador (sin vista propia) se vuelve a evaluar con cada cambio.
+private struct LedgerChangeHook: ViewModifier {
+    let model: LedgerModel
+    /// La app está activa y sin bloqueo.
+    let active: Bool
+    let changed: (LedgerState) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.state) { _, state in
+            guard active else { return }
+            changed(state)
+        }
     }
 }

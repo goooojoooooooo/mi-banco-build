@@ -53,6 +53,7 @@ struct MorphingButton: View {
         }
         .frame(maxWidth: .infinity)
         .keyframeAnimator(initialValue: 0.0, trigger: motion.reduce ? 0 : failCount) { content, x in
+            let _ = ScreenMotion.note(.animation, when: x != 0)
             content.offset(x: x)
         } keyframes: { _ in
             // La sacudida dura `shakeSeconds` (con la cámara lenta de las grabaciones).

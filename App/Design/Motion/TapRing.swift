@@ -21,6 +21,7 @@ struct TapRing: View {
             .strokeBorder(.white, lineWidth: 2)
             .frame(width: size, height: size)
             .keyframeAnimator(initialValue: Frame(scale: motion.reduce ? 1 : 0.4), trigger: trigger) { content, frame in
+                let _ = ScreenMotion.note(.animation, when: frame.opacity > 0)
                 content
                     .scaleEffect(frame.scale)
                     .opacity(frame.opacity)

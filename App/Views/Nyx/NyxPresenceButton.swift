@@ -107,6 +107,8 @@ struct NyxPresenceButton: View {
                         }
                         .offset(x: -1, y: 1)
                         .keyframeAnimator(initialValue: 1.0, trigger: motion.reduce ? 0 : pulseTrigger) { content, scale in
+                            // Tirones 2, ronda 2 (regla 7): el latido es algo que se mueve (en reposo, escala 1).
+                            let _ = ScreenMotion.note(.animation, when: scale != 1.0)
                             content.scaleEffect(scale)
                         } keyframes: { _ in
                             KeyframeTrack {

@@ -62,6 +62,12 @@ jobs:
           xcodebuild -project MiBanco.xcodeproj -scheme MiBanco -sdk iphoneos -configuration Release \
             archive -archivePath build/MiBanco.xcarchive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Sin Swift Charts en Release (Tirones 2, regla 2)
+        run: |
+          BIN=build/MiBanco.xcarchive/Products/Applications/MiBanco.app/MiBanco
+          otool -L "$BIN" | tee build/enlaces.txt
+          if grep -i "Charts.framework" build/enlaces.txt; then echo "La app de Release enlaza Swift Charts"; exit 1; fi
+          echo ok
       - name: Sin push en entitlements ni Info.plist; acciones de Atajos dentro de la app
         run: |
           APP=build/MiBanco.xcarchive/Products/Applications/MiBanco.app

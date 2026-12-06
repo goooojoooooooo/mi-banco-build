@@ -9,6 +9,7 @@ struct MiBancoApp: App {
         UNUserNotificationCenter.current().delegate = ForegroundPresenter.shared
         #if DEBUG
         LaunchProbe.shared.appInitAt = Date().timeIntervalSince1970
+        DemoShaderCache.clearIfAsked()
         if DemoMode.isActive, DemoMode.resetsLogoDownloadsDefault {
             UserDefaults.standard.removeObject(forKey: MerchantLogos.downloadsKey)
         }
@@ -49,8 +50,15 @@ extension RootView: Equatable {
     }
 }
 
+/// Tirones 2, ronda 2: el libro de la app, uno por proceso. SwiftUI vuelve a crear `AppShellView` cuando reevalúa la
+/// escena (p. ej. al montarse la primera pila de navegación) y el valor inicial de un `@State` se evalúa entonces otra
+/// vez aunque se tire: `LedgerModel()` leía el libro y rehacía la instantánea en el hilo principal (~110 ms).
+@MainActor private enum AppLedger {
+    static let model = LedgerModel()
+}
+
 private struct AppShellView: View {
-    @State private var model = LedgerModel()
+    @State private var model = AppLedger.model
     @State private var portfolio = PortfolioModel()
     @State private var accountBook = AccountBookModel()
     @State private var briefing = BriefingModel()
@@ -178,6 +186,9 @@ private struct AppShellView: View {
                     if DemoMode.nyxScenario != nil { NyxEngineProbeView() }
                 }
                 if DemoMode.exposesSecurityProbe { SecurityProbeView() }
+                // Tirones 2 (`-MiBancoDemoPerfJourneys`): los recorridos medidos, legibles en cualquier pestaña.
+                PerfJourneysElement()
+                PerfHangsElement()
                 #endif
                 // C-6: mientras se graba o se duplica la pantalla, todo se dibuja con el ojo cerrado.
                 ScreenCaptureWatcher(preferences: preferences)
@@ -194,6 +205,8 @@ private struct AppShellView: View {
                     .equatable()
                     // VoiceOver no lee Inicio con el bloqueo delante, ni bajo el negro del arranque, ni bajo la tapa.
                     .accessibilityHidden(shell.hidesHomeFromVoiceOver || layers.contains(.cover))
+                    // Tirones 2, ronda 2: la carcasa quieta (lo lee solo la construcción adelantada, `IdleWarmup`).
+                    .environment(\.shellSettled, shell.homeTakesTouches && layers == [.home] && coverScene == .active)
                 // Tirones ronda 1: los toques a Inicio (ni con el bloqueo delante ni mientras se funde: un toque tardío
                 // sobre «Desbloquear» caería en la barra de pestañas de debajo) los corta una capa transparente ENCIMA de
                 // Inicio, no un `allowsHitTesting` en su raíz: cambiarlo al acabar el fundido volvía a recorrer todo
@@ -260,6 +273,10 @@ private struct AppShellView: View {
                 shell.apply(.safetyFired)
             }
             .task {
+                #if DEBUG
+                // Tirones 2 (`-MiBancoDemoNewDay`): la relectura de la vuelta empieza con el bloqueo puesto.
+                model.demoReturnOnNewDay()
+                #endif
                 // Arranque en frío (tarea 10): solo tras superar el bloqueo y en primer plano.
                 await MainActor.run {
                     BankSync.refreshOnOpen(isUnlocked: !shell.showsLock)
@@ -368,6 +385,7 @@ private struct AppShellView: View {
                         if !isDemo { Task { await AlertPoster.removeDeliveredSensitiveNotifications() } }
                     }
                 case .background:
+                    model.flushPendingWritesForBackground()
                     speaker.stop()
                     briefing.resetConversation()
                     BackgroundRefresh.schedule() // tarea 10

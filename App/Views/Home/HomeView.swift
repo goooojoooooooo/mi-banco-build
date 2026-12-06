@@ -9,8 +9,8 @@ struct HomeView: View {
     let model: LedgerModel
     let portfolio: PortfolioModel
     let accountBook: AccountBookModel
-    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada.
-    var isVisible = true
+    /// Lo que cambia sin cambiar lo que Inicio enseña (regla 10a): si Inicio está delante y lo que hace al tocar.
+    let front: HomeFront
     /// Sube al arrancar (tras la marca) y al desbloquear: Inicio se monta por capas.
     var revealToken = 0
     /// Origen de la transición de zoom fila → hoja. La hoja la presenta `RootView` (una sola hoja en toda la app,
@@ -18,16 +18,21 @@ struct HomeView: View {
     let zoom: Namespace.ID
     /// Hay una hoja de movimiento abierta: la llegada no mueve nada debajo.
     var detailOpen = false
-    let openDetail: (UUID) -> Void
-    let openPosition: (String) -> Void
-    let openMoveMoney: (MoveRequest) -> Void
-    let openBriefing: () -> Void
-    let shareText: (String) -> Void
-    let openSettings: (BankID?) -> Void
-    var openBankSettings: (BankID) -> Void = { _ in }
-    let openInvestmentsSettings: () -> Void
-    let openAccounts: () -> Void
     @Binding var selectCardRequest: AccountCard?
+
+    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada. Solo se
+    /// lee al pasar algo (nunca al evaluar `body`: lo que depende de ello en pantalla lo lleva `HomeFrontWatch`).
+    private var isVisible: Bool { front.visible }
+    // Cada uno llama a lo que tenga la caja AL TOCAR (no a lo de cuando se evaluó Inicio).
+    private var openDetail: (UUID) -> Void { { [front] in front.openDetail($0) } }
+    private var openPosition: (String) -> Void { { [front] in front.openPosition($0) } }
+    private var openMoveMoney: (MoveRequest) -> Void { { [front] in front.openMoveMoney($0) } }
+    private var openBriefing: () -> Void { { [front] in front.openBriefing() } }
+    private var shareText: (String) -> Void { { [front] in front.shareText($0) } }
+    private var openSettings: (BankID?) -> Void { { [front] in front.openSettings($0) } }
+    private var openBankSettings: (BankID) -> Void { { [front] in front.openBankSettings($0) } }
+    private var openInvestmentsSettings: () -> Void { { [front] in front.openInvestmentsSettings() } }
+    private var openAccounts: () -> Void { { [front] in front.openAccounts() } }
 
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
@@ -38,7 +43,7 @@ struct HomeView: View {
 
     @State private var motion = HomeMotion()
     /// La inclinación del teléfono que mueve la tarjeta de delante y su brillo. Solo lee los sensores mientras
-    /// `tiltRuns` (Inicio a la vista, la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
+    /// Inicio está delante y `tiltOthers` (la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
     @State private var tilt = MotionTilt()
     /// Tirar para actualizar (indicador de titanio).
     @State private var refresh = TitaniumRefreshState()
@@ -68,6 +73,8 @@ struct HomeView: View {
     @State private var toastTask: Task<Void, Never>?
     /// La fila abierta por deslizamiento (solo una a la vez).
     @State private var openRow: UUID?
+    /// Lo que hacen las filas al tocarlas, siempre con lo de ahora (las filas no se rehacen si enseñan lo mismo).
+    @State private var rowActions = RowActions()
     /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
     @State private var fan: WalletFanRequest?
     /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
@@ -164,9 +171,10 @@ struct HomeView: View {
             }
             if searching {
                 SearchResults(index: snapshot.searchIndex, logoDomains: snapshot.logoDomains,
-                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom, onOpen: open)
+                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom,
+                              onOpen: { [rowActions] in rowActions.open($0) })
             } else if snapshot.total != nil || portfolio.hasPositions {
-                CardCarousel(snapshot: snapshot, links: model.state.links, cards: cards,
+                CardCarousel(snapshot: snapshot, links: model.homeLinks, cards: cards,
                              portfolioSummary: portfolio.summary,
                              portfolioLastImport: portfolio.portfolio.lastImport,
                              selection: $selection, flipped: $flipped, motion: motion,
@@ -263,7 +271,9 @@ struct HomeView: View {
             // Línea C (lote final, carcasa): con el abanico abierto la barra de pestañas no queda encima de él.
             .toolbar(fan == nil ? .automatic : .hidden, for: .tabBar)
             #if DEBUG
-            .overlay(alignment: .topLeading) {
+            // Detrás (no encima): así van los primeros en el orden de accesibilidad y la consulta de la prueba que los lee
+            // (que corre en el hilo principal de la app, dentro de la ventana medida) se para en ellos sin recorrer Inicio.
+            .background(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()
@@ -326,7 +336,7 @@ struct HomeView: View {
             }
             // El modelo publica el movimiento un instante después de anunciar la llegada: entonces la cifra rueda, la
             // tarjeta enseña su ✓ y la fila cae.
-            .onChange(of: model.state.movements.count) { _, _ in landArrival() }
+            .onChange(of: model.movementCount) { _, _ in landArrival() }
             .onChange(of: revealToken) { _, _ in assemble() }
     }
 
@@ -334,9 +344,6 @@ struct HomeView: View {
     /// abanico se quita en el acto (nada se queda encima del bloqueo ni en la captura del selector de apps).
     private func withFrontReactions<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: isVisible) { _, visible in
-                if !visible { leaveFront() }
-            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { leaveFront() }
             }
@@ -356,17 +363,27 @@ struct HomeView: View {
     /// La inclinación solo se lee con Inicio a la vista de verdad; en cualquier otro caso los sensores se paran.
     private func withTilt<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: tiltRuns, initial: true) { _, runs in
-                if runs { tilt.start() } else { tilt.stop() }
-                #if DEBUG
-                HomeProbe.shared.tiltRunning = runs
-                #endif
+            // Inicio delante (`front.visible`) lo lee solo esta pieza: cambiar de pestaña no vuelve a evaluar Inicio.
+            .background {
+                HomeFrontWatch(front: front, others: tiltOthers, onLeave: { leaveFront() }) { runs in
+                    if runs { tilt.start() } else { tilt.stop() }
+                    #if DEBUG
+                    HomeProbe.shared.tiltRunning = runs
+                    #endif
+                }
             }
             .onDisappear { tilt.stop() }
     }
 
     var body: some View {
-        let snapshot = model.snapshot
+        // Tirones 2, ronda 2: solo lo que enseña Inicio (un presupuesto o un aviso no lo vuelven a evaluar).
+        let snapshot = model.homeSnapshot
+        // Lo que hacen las filas al tocarlas, con lo de esta evaluación (antes de construir ninguna fila).
+        let _ = rowActions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
+                                  flag: { id, flagged in flag(id, flagged) })
+        #if DEBUG
+        let _ = PerfProbe.shared.noteHomeBody()
+        #endif
         let reacting = withFrontReactions(withArrivalReactions(withSelectionReactions(withFeedback(layered(snapshot)))))
         withTilt(reacting)
             .task(id: snapshot.logoDomains.count) {
@@ -388,9 +405,10 @@ struct HomeView: View {
         }
         // Solo la lista de Inicio lleva filas deslizables (ni el estado vacío ni la búsqueda).
         let rowBinding: Binding<UUID?>? = swipes ? $openRow : nil
-        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { id, flagged in flag(id, flagged) } : nil
+        let actions = rowActions
+        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { actions.flag($0, $1) } : nil
         return ListEntryView(entry: entry, logoDomain: domain, isFresh: fresh, zoom: zoom,
-                             onOpen: { id in self.open(id) }, onDeleteUnread: { id in deleteUnread(id) },
+                             onOpen: { actions.open($0) }, onDeleteUnread: { actions.deleteUnread($0) },
                              openRow: rowBinding, onFlag: onFlag)
     }
 
@@ -402,11 +420,12 @@ struct HomeView: View {
         return !typeSize.isAccessibilitySize
     }
 
-    /// Cuándo se leen los sensores de inclinación: Inicio delante (ni otra pestaña ni el bloqueo), la app activa, la
+    /// Cuándo se leen los sensores de inclinación, además de con Inicio delante (ni otra pestaña ni el bloqueo, eso lo
+    /// mira `HomeFrontWatch`): la app activa, la
     /// tarjeta en pantalla (la lista no la ha tapado al subir), sin búsqueda, hoja ni abanico encima, y con efectos
     /// ricos (ni Reducir movimiento ni Bajo consumo).
-    private var tiltRuns: Bool {
-        isVisible && scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
+    private var tiltOthers: Bool {
+        scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
     }
 
     // MARK: - Lista que sigue a la tarjeta
@@ -838,6 +857,7 @@ private struct SearchSwapFade: ViewModifier {
     func body(content: Content) -> some View {
         let fade = motion.seconds(0.22)
         content.keyframeAnimator(initialValue: 1.0, trigger: searching) { view, opacity in
+            let _ = ScreenMotion.note(.animation, when: opacity != 1)
             view.opacity(opacity)
         } keyframes: { _ in
             KeyframeTrack {

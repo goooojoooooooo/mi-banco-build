@@ -267,7 +267,8 @@ private struct CardFlightLabelDestination: ViewModifier {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 #if DEBUG
                 // Cierre, ronda 3: la traza del rótulo de la cabecera al posarse.
-                if DemoMode.isActive { PantallasProbe.shared.traceHeaderLabel($0) }
+                // Sin vuelo (p. ej. la construcción adelantada de `IdleWarmup`), no hay rótulo que posar: nada que trazar.
+                if DemoMode.isActive, flight != nil { PantallasProbe.shared.traceHeaderLabel($0) }
                 #endif
                 flight?.labelDestination = $0
             }

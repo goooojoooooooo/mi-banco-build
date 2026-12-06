@@ -16,17 +16,18 @@ on:
         required: false
         default: ""
       runner:
-        description: "Runner macOS (por defecto: namespace-profile-onyx; NO usar macos-15-intel)"
+        description: "Runner macOS de Namespace (por defecto: namespace-profile-gojo; NO usar macos-15-intel)"
         required: false
         type: choice
         options:
+          - namespace-profile-gojo
           - namespace-profile-onyx
-        default: "namespace-profile-onyx"
+        default: "namespace-profile-gojo"
 permissions:
   contents: read
 jobs:
   ui:
-    runs-on: ${{ inputs.runner || 'namespace-profile-onyx' }}
+    runs-on: ${{ inputs.runner || 'namespace-profile-gojo' }}
     # U80: la batería completa (U8–U80) ya no cabe en 75 min. La prueba sola tiene su propio tope para que, si se pasa, el
     # paso falle (no se cancele) y se suban el registro y el `.xcresult`.
     timeout-minutes: 150

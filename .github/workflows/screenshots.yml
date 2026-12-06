@@ -8,17 +8,18 @@ on:
         type: boolean
         default: false
       runner:
-        description: "Runner macOS (por defecto: namespace-profile-onyx; NO usar macos-15-intel)"
+        description: "Runner macOS de Namespace (por defecto: namespace-profile-gojo; NO usar macos-15-intel)"
         required: false
         type: choice
         options:
+          - namespace-profile-gojo
           - namespace-profile-onyx
-        default: "namespace-profile-onyx"
+        default: "namespace-profile-gojo"
 permissions:
   contents: read
 jobs:
   capturas:
-    runs-on: ${{ inputs.runner || 'namespace-profile-onyx' }}
+    runs-on: ${{ inputs.runner || 'namespace-profile-gojo' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

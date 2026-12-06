@@ -1141,9 +1141,11 @@ final class LedgerModel {
         guard id != .invalid else { return }
         backgroundDrainTaskID = id
         let writer = self.writer
-        Task.detached(priority: .userInitiated) { [weak self] in
-            writer.drain()
-            await MainActor.run { self?.endBackgroundDrainTask(expected: id) }
+        Task { [weak self] in
+            await Task.detached(priority: .userInitiated) {
+                writer.drain()
+            }.value
+            self?.endBackgroundDrainTask(expected: id)
         }
     }
 

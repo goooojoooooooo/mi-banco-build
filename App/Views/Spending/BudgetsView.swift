@@ -103,7 +103,11 @@ struct BudgetsView: View {
             withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
             errorTick += 1
         }
-        .onDisappear { for scope in dirty { commit(scope) } }
+        .onDisappear {
+            // N-2: si ya falló al guardar en disco, su borrador queda en `model.budgetDrafts` para `restoreDrafts()`
+            // sin reintentar en silencio ni enseñar ✓ al salir.
+            for scope in dirty where errors[scope] != Self.saveFailedText { commit(scope) }
+        }
         .sensoryFeedback(.success, trigger: saveTick)
         .sensoryFeedback(.error, trigger: errorTick)
     }
@@ -273,11 +277,12 @@ struct BudgetsView: View {
             model.budgetDrafts[scope] = text
             return
         }
-        model.budgetDrafts[scope] = nil
-        if cents == limit(scope) {
+        // N-2: si hay un fallo de guardado pendiente (o borrador), nunca descartar el reintento frente al valor optimista.
+        if cents == limit(scope), errors[scope] == nil, model.budgetDrafts[scope] == nil {
             dirty.remove(scope)
             return refresh(scope)
         }
+        model.budgetDrafts[scope] = nil
         do {
             switch scope {
             case .month: try model.setMonthlyBudget(cents, draft: text)

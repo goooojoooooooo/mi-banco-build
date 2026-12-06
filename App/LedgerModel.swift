@@ -1121,7 +1121,8 @@ final class LedgerModel {
 
     private func beginAsideWriteTask(ticket: Int) {
         let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.\(ticket)") { [weak self] in
-            Task { @MainActor [weak self] in self?.endAsideWriteTask(ticket: ticket) }
+            // N-1: UIKit exige cerrar la tarea síncronamente antes de volver del cierre de expiración (hilo principal).
+            self?.endAsideWriteTask(ticket: ticket)
         }
         if id != .invalid { asideWriteTasks[ticket] = id }
     }
@@ -1135,19 +1136,20 @@ final class LedgerModel {
     func flushPendingWritesForBackground() {
         guard landing.hasPending, backgroundDrainTaskID == .invalid else { return }
         let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.fondo") { [weak self] in
-            Task { @MainActor [weak self] in self?.endBackgroundDrainTask() }
+            self?.endBackgroundDrainTask(expected: nil)
         }
         guard id != .invalid else { return }
         backgroundDrainTaskID = id
         let writer = self.writer
         Task.detached(priority: .userInitiated) { [weak self] in
             writer.drain()
-            await MainActor.run { self?.endBackgroundDrainTask() }
+            await MainActor.run { self?.endBackgroundDrainTask(expected: id) }
         }
     }
 
-    private func endBackgroundDrainTask() {
+    private func endBackgroundDrainTask(expected: UIBackgroundTaskIdentifier?) {
         guard backgroundDrainTaskID != .invalid else { return }
+        if let expected, backgroundDrainTaskID != expected { return }
         let id = backgroundDrainTaskID
         backgroundDrainTaskID = .invalid
         UIApplication.shared.endBackgroundTask(id)

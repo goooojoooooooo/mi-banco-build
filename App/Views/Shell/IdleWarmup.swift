@@ -80,8 +80,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
 
     /// Inicio ya se montó: empieza a mirar en cada fotograma si puede correr un trozo. Una sola vez por proceso.
     func arm() {
-        installWatcher()
         guard !armed, !sequence.isFinished else { return }
+        installWatcher()
         armed = true
         #if DEBUG
         debugBefore = debugInertnessNow()
@@ -92,9 +92,9 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         self.link = link
     }
 
-    /// El vigía de toques en la ventana de la app (una vez).
+    /// El vigía de toques en la ventana de la app (una vez, solo mientras queden trozos pendientes).
     func installWatcher() {
-        guard watcher == nil, let window = Self.appWindow() else { return }
+        guard !sequence.isFinished, watcher == nil, let window = Self.appWindow() else { return }
         let watcher = IdleWarmTouchWatcher(target: nil, action: nil)
         watcher.cancelsTouchesInView = false
         watcher.delaysTouchesBegan = false

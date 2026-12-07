@@ -23,8 +23,10 @@ struct VoiceWave: View {
     static let barCount = 28
 
     var body: some View {
-        TimelineView(.animation(paused: !speaking || motion.reduce)) { context in
-            let _ = ScreenMotion.note(.animation, when: speaking && !motion.reduce)
+        // Animaciones M-3: cuando Nyx escucha en silencio (`voice?.isAudible == false`), el TimelineView se pausa.
+        let moving = speaking && !motion.reduce && (voice?.isAudible ?? true)
+        TimelineView(.animation(paused: !moving)) { context in
+            let _ = ScreenMotion.note(.animation, when: moving)
             let t = context.date.timeIntervalSinceReferenceDate / max(motion.timeMultiplier, 0.01)
             let heard = voice?.level
             HStack(spacing: spacing) {

@@ -94,7 +94,7 @@ actor BankSync {
         #if DEBUG
         if DemoMode.isActive { return false }
         #endif
-        return BankingCredentials.isReady
+        return BankingCredentials.cachedIsReady
     }
 
     /// Cabeceras PSU construidas solo con datos locales no identificativos del iPhone (sin modelo de hardware,

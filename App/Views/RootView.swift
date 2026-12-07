@@ -190,6 +190,7 @@ struct RootView: View {
         #endif
         .onChange(of: revealToken) { _, _ in
             guard !isLocked else { return }
+            if tab == .home { FluidityMonitor.shared.begin(.home) }
             scheduleBriefingCheck(delay: reduceMotion ? .milliseconds(300) : .milliseconds(1_300))
         }
         .onChange(of: BankConnector.shared.isActive) { old, active in
@@ -221,6 +222,11 @@ struct RootView: View {
         .sensoryFeedback(.error, trigger: deleteErrorTick)
         // Entrar en Avisos (o ver avisos nuevos estando en ella) los da por vistos: la insignia se va.
         .onChange(of: tab) { old, new in
+            switch new {
+            case .home: FluidityMonitor.shared.begin(.home)
+            case .spending: FluidityMonitor.shared.begin(.spending)
+            case .alerts, .settings: break
+            }
             if new == .alerts && !isLocked { seen.markSeen(warnings) }
             // Ronda 1 (I-1): el banco abierto encima de Inicio es de Inicio: cualquier cambio a otra pestaña (la barra
             // de cristal, una ruta, la demo) lo cierra; no se queda tapando la pestaña nueva.
@@ -723,6 +729,7 @@ struct RootView: View {
     }
 
     private func openBankSettings(_ bank: BankID) {
+        FluidityMonitor.shared.begin(.bank)
         // 9.5: si se llega volando desde el abanico (hay un vuelo pedido hacia este banco), la pantalla del banco se
         // abre encima de Inicio y la pestaña marcada no cambia. Desde cualquier otro sitio, en Ajustes como siempre.
         if tab == .home, cardFlight.request?.bank == bank {
@@ -736,29 +743,17 @@ struct RootView: View {
     /// No se puede volar: bloqueo, fuera de primer plano o la hoja única abierta (la tarjeta se queda como aterrizada).
     private var flightBlocked: Bool { isLocked || scenePhase != .active || sheet != nil }
 
-    /// La pantalla del banco encima de Inicio, con su propia pila de navegación y «Inicio» para volver.
-    @ViewBuilder private var bankOverHomeLayer: some View {
-        if let bank = bankOverHome {
-            NavigationStack {
-                BankLinkView(model: model, portfolio: portfolio, bank: bank, present: present, requestImport: startImport)
-                    .navigationBarBackButtonHidden()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                withAnimation(motion.fade) { bankOverHome = nil }
-                            } label: {
-                                Label("Inicio", systemImage: "chevron.left")
-                            }
-                            .accessibilityIdentifier("bank-over-home-back")
-                        }
-                    }
-            }
-            .background(Theme.canvas.ignoresSafeArea())
-            .transition(.opacity)
-            #if DEBUG
-            .onAppear { FluidezProbe.shared.noteBankStackMount() }
-            #endif
-        }
+    /// Fluidez pro (punto 1): la capa del banco sobre Inicio se monta UNA sola vez en reposo (inerte cuando está
+    /// oculta) y reutiliza su `NavigationStack` en cada apertura y al cambiar de banco, reiniciando solo el contenido.
+    private var bankOverHomeLayer: some View {
+        PersistentBankLayer(
+            bank: bankOverHome,
+            model: model,
+            portfolio: portfolio,
+            present: present,
+            requestImport: startImport,
+            onClose: { withAnimation(motion.fade) { bankOverHome = nil } }
+        )
     }
 
     private func openInvestmentsSettings() {
@@ -786,6 +781,7 @@ struct RootView: View {
 
     private func openMoveMoney(_ request: MoveRequest) {
         guard gate.canPresent, !isLocked, isForeground else { return }
+        FluidityMonitor.shared.begin(.moveMoney)
         sheet = .moveMoney(request)
     }
 

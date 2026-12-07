@@ -22,12 +22,13 @@ struct AlertsView: View {
         #if DEBUG
         if !isVisible { let _ = FluidezProbe.shared.noteHiddenTab("avisos") }
         #endif
-        let snapshot = model.snapshot
+        // Fluidez pro (punto 2): oculta no observa `model.snapshot`; al volverse visible lee `alertsSlice` en el mismo fotograma.
+        let slice = isVisible ? model.alertsSlice : model.peekAlertsSlice()
         #if DEBUG
         // Animaciones (`-MiBancoDemoAnimNoInsights`): Avisos sin novedades, para ver el vacío con su sello.
-        let insights = DemoMode.animHidesInsights ? [] : snapshot.insights
+        let insights = DemoMode.animHidesInsights ? [] : slice.insights
         #else
-        let insights = snapshot.insights
+        let insights = slice.insights
         #endif
         NavigationStack {
             ScrollViewReader { proxy in
@@ -57,8 +58,8 @@ struct AlertsView: View {
 
                         AlertRules(
                             model: model,
-                            settings: snapshot.alertSettings,
-                            mutedCount: snapshot.mutedList.count,
+                            settings: slice.alertSettings,
+                            mutedCount: slice.mutedList.count,
                             onMorningRuleChanged: onMorningRuleChanged
                         )
                             .id(AlertsAnchor.rules)

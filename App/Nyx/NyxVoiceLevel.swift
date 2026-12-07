@@ -8,10 +8,14 @@ import Synchronization
 /// (`NyxListener` lo pone a cero en cada parada). Nunca guarda audio ni lo que se dice: solo un número.
 @MainActor @Observable final class NyxVoiceLevel {
     private(set) var level: Double = 0
+    /// Animaciones M-3: solo cambia al cruzar silencio ↔ voz, permitiendo pausar `VoiceWave` en silencio sin reevaluar 30×/s.
+    private(set) var isAudible = false
 
     func publish(_ value: Float) {
         let clamped = value.isFinite ? Double(min(1, max(0, value))) : 0
         if clamped != level { level = clamped }
+        let audible = clamped > 0.001
+        if audible != isAudible { isAudible = audible }
         #if DEBUG
         AnimProbe.shared.voicePublished(level)
         #endif
@@ -19,6 +23,7 @@ import Synchronization
 
     func reset() {
         if level != 0 { level = 0 }
+        if isAudible { isAudible = false }
         #if DEBUG
         AnimProbe.shared.voiceReset()
         #endif

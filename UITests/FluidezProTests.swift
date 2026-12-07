@@ -172,6 +172,12 @@ final class FluidezProTests: XCTestCase {
         // Visitar las 3 pestañas para que TabView las mantenga vivas.
         app.tabBars.buttons["Gasto"].tap()
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 15), "No abrió Gasto")
+        app.swipeUp()
+        var beforeGastoRows: [String: String] = [:]
+        for cat in ["supermercado", "comerFuera"] {
+            let catRow = element("gasto.fila.\(cat)")
+            if catRow.waitForExistence(timeout: 3) { beforeGastoRows[cat] = catRow.label }
+        }
         app.tabBars.buttons["Avisos"].tap()
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 15), "No abrió Avisos")
         app.tabBars.buttons["Ajustes"].tap()
@@ -196,8 +202,9 @@ final class FluidezProTests: XCTestCase {
         let tile = app.buttons["category-tile-\(raw)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "No se desplegó la rejilla")
         _ = measure("editar categoria con pestanas ocultas") { tile.tap() }
-        // Cerrar detalle
-        if app.buttons["Cerrar"].exists { app.buttons["Cerrar"].tap() }
+        // Cerrar detalle (la hoja va por delante del aviso sin leer de Inicio, que también tiene botón «Cerrar»).
+        let closeDetail = app.buttons["Cerrar"].firstMatch
+        if closeDetail.exists { closeDetail.tap() }
 
         let after = fluidez()
         let dGasto = (after["ocultaGasto"] ?? 0) - (before["ocultaGasto"] ?? 0)
@@ -208,9 +215,15 @@ final class FluidezProTests: XCTestCase {
         XCTAssertEqual(dAvisos, 0, "Avisos oculto se reevaluó \(dAvisos) veces al editar en Inicio")
         XCTAssertEqual(dAjustes, 0, "Ajustes oculto se reevaluó \(dAjustes) veces al editar en Inicio")
 
-        // Comprobación funcional: al volver a Gasto, Avisos y Ajustes están al día y responden.
+        // Comprobación funcional: al volver a Gasto el cambio es visible de inmediato; Avisos y Ajustes responden al día.
         app.tabBars.buttons["Gasto"].tap()
-        XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "Gasto no cargó al volver")
+        XCTAssertTrue(app.navigationBars["Gasto"].waitForExistence(timeout: 10), "Gasto no cargó al volver")
+        if let oldLabel = beforeGastoRows[raw] {
+            let updatedRow = element("gasto.fila.\(raw)")
+            XCTAssertTrue(updatedRow.waitForExistence(timeout: 5), "Falta la fila \(raw) al volver a Gasto")
+            XCTAssertNotEqual(updatedRow.label, oldLabel,
+                              "Al volver a Gasto la fila \(raw) siguió con el importe viejo: \(oldLabel)")
+        }
         app.tabBars.buttons["Avisos"].tap()
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 10), "Avisos no cargó al volver")
         app.tabBars.buttons["Ajustes"].tap()
@@ -251,7 +264,7 @@ final class FluidezProTests: XCTestCase {
         XCTAssertTrue(move.waitForExistence(timeout: 15), "Falta el botón «Mover dinero»")
         let moveMeasure = measure("mover dinero") { move.tap() }
         XCTAssertTrue(app.navigationBars["Mover dinero"].waitForExistence(timeout: 10), "No se abrió «Mover dinero»")
-        app.buttons["Cerrar"].tap()
+        app.navigationBars["Mover dinero"].buttons["Cerrar"].tap()
 
         // Próximos cobros desde Gasto
         app.tabBars.buttons["Gasto"].tap()

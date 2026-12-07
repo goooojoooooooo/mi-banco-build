@@ -566,75 +566,61 @@ private struct CardBack: View {
     private var secondary: Color { contrast == .increased ? Theme.card2High : Theme.card2 }
 
     var body: some View {
-        // Hora de verdad al dibujar; `TimelineView` solo marca el redibujo de cada minuto (U80).
-        TimelineView(.everyMinute) { _ in
-            let liveLines = liveBankStatus(now: AppClock.now)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    if card == .investments {
-                        Text("Inversiones").titan(.cardTitle)
-                    } else if let bank = card.bank {
-                        BankLogo(bank: bank, size: 30)
-                        Text(bank.displayName).titan(.cardTitle)
-                    } else {
-                        Text("Tus tres cuentas").titan(.cardTitle)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(secondary)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 32)
-
+        // Fluidez pro (punto 4): el reloj por minuto solo envuelve el texto «Actualizado hace…», no la cara trasera entera.
+        let liveLines = liveBankStatus(now: AppClock.now)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
                 if card == .investments {
-                    investmentsBackBody
+                    Text("Inversiones").titan(.cardTitle)
+                } else if let bank = card.bank {
+                    BankLogo(bank: bank, size: 30)
+                    Text(bank.displayName).titan(.cardTitle)
                 } else {
-                    Text(title)
-                        .titan(.cardTitle)
-                        .padding(.top, 14)
-                    // «Actualizado hace 5 min · exacto»: al cambiar (cada minuto, o al actualizar) las cifras ruedan en su
-                    // sitio; con Reducir movimiento, un fundido. Son minutos, no importes.
-                    let status = explanation(liveLines: liveLines)
-                    Text(status)
-                        .titan(.subtitle)
-                        .foregroundStyle(secondary)
-                        .contentTransition(motion.reduce ? .opacity : .numericText())
-                        .animation(motion.calmAnimation(.snap), value: status)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
+                    Text("Tus tres cuentas").titan(.cardTitle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 32)
 
-                    if let secondaryText = secondaryExplanation(liveLines: liveLines) {
-                        Text(secondaryText)
-                            .titan(.meta)
-                            .foregroundStyle(secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
+            if card == .investments {
+                investmentsBackBody
+            } else {
+                Text(title)
+                    .titan(.cardTitle)
+                    .padding(.top, 14)
+                CardBackStatusLines(
+                    flipped: flipped,
+                    secondary: secondary,
+                    explanationText: { explanation(liveLines: liveBankStatus(now: $0)) },
+                    secondaryText: { secondaryExplanation(liveLines: liveBankStatus(now: $0)) }
+                )
+
+                Spacer(minLength: 16)
+
+                let footerLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                    : AnyLayout(HStackLayout(alignment: .bottom, spacing: Theme.Space.row))
+                footerLayout {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Gastado este mes").titan(.meta).foregroundStyle(secondary)
+                        RollingAmount(cents: monthSpent, revealed: flipped)
+                            .titan(.cardTitle)
+                            .accessibilityIdentifier("card-month-\(card.rawValue)")
                     }
-
-                    Spacer(minLength: 16)
-
-                    let footerLayout = typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                        : AnyLayout(HStackLayout(alignment: .bottom, spacing: Theme.Space.row))
-                    footerLayout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Gastado este mes").titan(.meta).foregroundStyle(secondary)
-                            RollingAmount(cents: monthSpent, revealed: flipped)
-                                .titan(.cardTitle)
-                                .accessibilityIdentifier("card-month-\(card.rawValue)")
-                        }
-                        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                        trailingActionButton(liveLines: liveLines)
-                    }
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    trailingActionButton(liveLines: liveLines)
                 }
             }
-            .foregroundStyle(Theme.label)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity, minHeight: CarouselMetrics.minHeight, maxHeight: .infinity, alignment: .topLeading)
-            .background(CardSurface(material: card.material, moves: false))
         }
+        .foregroundStyle(Theme.label)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity, minHeight: CarouselMetrics.minHeight, maxHeight: .infinity, alignment: .topLeading)
+        .background(CardSurface(material: card.material, moves: false))
     }
 
     private func liveBankStatus(now: Date) -> BankStatusLines? {
@@ -887,5 +873,45 @@ struct BankLogo: View {
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: size * 0.27, style: .continuous))
         .accessibilityHidden(true)
+    }
+}
+
+/// Fluidez pro (punto 4): el reloj por minuto del reverso de una tarjeta envuelve solo «Actualizado hace…»
+/// y solo corre mientras el reverso está girado a la vista (`flipped`).
+private struct CardBackStatusLines: View {
+    let flipped: Bool
+    let secondary: Color
+    let explanationText: (Date) -> String
+    let secondaryText: (Date) -> String?
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        if flipped {
+            TimelineView(.everyMinute) { _ in
+                content(now: AppClock.now)
+            }
+        } else {
+            content(now: AppClock.now)
+        }
+    }
+
+    @ViewBuilder
+    private func content(now: Date) -> some View {
+        let status = explanationText(now)
+        Text(status)
+            .titan(.subtitle)
+            .foregroundStyle(secondary)
+            .contentTransition(motion.reduce ? .opacity : .numericText())
+            .animation(motion.calmAnimation(.snap), value: status)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4)
+
+        if let extra = secondaryText(now) {
+            Text(extra)
+                .titan(.meta)
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
     }
 }

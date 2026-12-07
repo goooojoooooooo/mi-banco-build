@@ -54,6 +54,21 @@ struct AsideSaveFailure: Equatable, Sendable {
     let tag: AsideEditTag
 }
 
+/// Fluidez pro (punto 2): porción que lee la pestaña Avisos; solo se publica si cambia de verdad.
+struct AlertsSlice: Equatable, Sendable {
+    var insights: [Insight] = []
+    var alertSettings = AlertSettings()
+    var mutedList: [MutedMerchant] = []
+}
+
+/// Fluidez pro (punto 2): porción que lee la pestaña Ajustes; solo se publica si cambia de verdad.
+struct SettingsSlice: Equatable, Sendable {
+    var balances: [BankID: BalanceInfo] = [:]
+    var savings: SavingsBalance? = nil
+    var savingsToConfirm: [Movement] = []
+    var links: [BankID: BankLinkInfo] = [:]
+}
+
 @MainActor @Observable
 final class LedgerModel {
     /// Tirones 2, ronda 2 (punto 4): `state` y `snapshot` se observan como siempre, y al cambiar dejan al día lo único
@@ -106,6 +121,32 @@ final class LedgerModel {
     /// Las conexiones de los bancos (las tarjetas de Inicio) y cuántos movimientos hay (la llegada de Inicio).
     private(set) var homeLinks: [BankID: BankLinkInfo] = [:]
     private(set) var movementCount = 0
+    /// Fluidez pro (punto 7): generación barata de `state` para no comparar el libro entero en `.onChange`.
+    private(set) var stateGeneration = 0
+    /// Fluidez pro (punto 2): porciones por pestaña (como `homeSnapshot`), publicadas solo si cambian.
+    @ObservationIgnored private var spendingSnapshotValue = LedgerSnapshot()
+    private(set) var spendingSnapshot: LedgerSnapshot {
+        get {
+            access(keyPath: \.spendingSnapshot)
+            return spendingSnapshotValue
+        }
+        set {
+            withMutation(keyPath: \.spendingSnapshot) { spendingSnapshotValue = newValue }
+        }
+    }
+    private(set) var alertsSlice = AlertsSlice()
+    private(set) var settingsSlice = SettingsSlice()
+
+    /// Lecturas sin registrar observación: para tareas fuera de `body` y pestañas ocultas (Fluidez pro, puntos 2 y 7).
+    func peekState() -> LedgerState { stateValue }
+    func peekSpendingSnapshot() -> LedgerSnapshot { snapshotValue }
+    func peekAlertsSlice() -> AlertsSlice {
+        AlertsSlice(insights: snapshotValue.insights, alertSettings: snapshotValue.alertSettings, mutedList: snapshotValue.mutedList)
+    }
+    func peekSettingsSlice() -> SettingsSlice {
+        SettingsSlice(balances: snapshotValue.balances, savings: snapshotValue.savings,
+                      savingsToConfirm: snapshotValue.savingsToConfirm, links: stateValue.links)
+    }
     /// Traspasos preparados con «Mover dinero» pendientes o recién confirmados (nunca llevan IBAN).
     private(set) var pendingMoves: [PendingMove] = []
     private(set) var pendingMoveStates: [UUID: MoveState] = [:]
@@ -305,11 +346,23 @@ final class LedgerModel {
             homeVersion += 1
         }
         if snapshotValue.warningInsightIDs != warningIDs { warningIDs = snapshotValue.warningInsightIDs }
+        if snapshotValue.sameForSpending(as: spendingSnapshotValue) {
+            spendingSnapshotValue = snapshotValue
+        } else {
+            spendingSnapshot = snapshotValue
+        }
+        let nextAlerts = peekAlertsSlice()
+        if nextAlerts != alertsSlice { alertsSlice = nextAlerts }
+        let nextSettings = peekSettingsSlice()
+        if nextSettings != settingsSlice { settingsSlice = nextSettings }
     }
 
     private func refreshStateInputs() {
+        stateGeneration += 1
         if stateValue.links != homeLinks { homeLinks = stateValue.links }
         if stateValue.movements.count != movementCount { movementCount = stateValue.movements.count }
+        let nextSettings = peekSettingsSlice()
+        if nextSettings != settingsSlice { settingsSlice = nextSettings }
     }
 
     /// Para comparar aparte la instantánea que se está haciendo con lo que ve Inicio ahora.

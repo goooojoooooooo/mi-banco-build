@@ -53,6 +53,9 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// El contenedor aparte de lo montado (`WarmIsolated`): se pone con el primer trozo y se quita al acabar (vacío entre
     /// trozos: crear su controlador en cada trozo costaba ~15–20 ms más por trozo).
     private(set) var containerUp = false
+    /// Fluidez pro (punto 1): se enciende en reposo en el trozo `.pila` para montar una sola vez la `NavigationStack`
+    /// persistente de la capa del banco sobre Inicio (inerte y oculta hasta que el dueño abre un banco).
+    private(set) var bankLayerReady = false
 
     @ObservationIgnored private var sequence = IdleWarmSequence(Piece.allCases)
     @ObservationIgnored private var link: CADisplayLink?
@@ -127,6 +130,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         case .mount(let piece):
             mounted = [piece]
             containerUp = true
+            // Fluidez pro (punto 1): monta en reposo la `NavigationStack` persistente de la capa del banco (una sola vez).
+            if piece == .pila, !bankLayerReady { bankLayerReady = true }
             // I-4: la sombra de la hoja del banco se pinta aquí (en Release y DEBUG), en reposo, no al abrir el banco.
             if piece == .banco { BankSheetShadow.prepareForWindow() }
             #if DEBUG
@@ -664,8 +669,9 @@ private struct IdleWarmPiece: View {
             // Lo de UIKit de una pila de navegación (el controlador y su barra), antes que la de SwiftUI.
             WarmUIKitStack()
         case .pila:
-            // La primera pila de navegación del proceso, sola (con su barra, sin nada en ella).
-            NavigationStack { Color.clear.warmInert(true).background(WarmStackHider()) }
+            // Fluidez pro (punto 1): la primera `NavigationStack` se monta ya en `PersistentBankLayer` (`bankLayerReady`),
+            // sin duplicar otra pila en este mismo fotograma.
+            EmptyView()
         case .titulo:
             NavigationStack {
                 Color.clear

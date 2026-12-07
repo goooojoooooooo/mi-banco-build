@@ -20,6 +20,8 @@ enum SpringToken: CaseIterable {
     case toggle
     /// Indicadores (segmentado, pestañas): aplastamiento según la velocidad.
     case indicator
+    /// Inclinación física de la tarjeta (Fluidez pro, punto 6): conserva la velocidad entre lecturas a 30 Hz.
+    case tilt
 
     var base: SpringSpec {
         switch self {
@@ -34,6 +36,7 @@ enum SpringToken: CaseIterable {
         case .row: SpringSpec(response: 0.48, dampingFraction: 0.84)
         case .toggle: SpringSpec(response: 0.36, dampingFraction: 0.68)
         case .indicator: SpringSpec(response: 0.42, dampingFraction: 0.78)
+        case .tilt: SpringSpec(response: 0.18, dampingFraction: 1.0)
         }
     }
 }

@@ -110,8 +110,8 @@ struct TiltedCard: ViewModifier {
         content
             .rotation3DEffect(.degrees(lean.x * range), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
             .rotation3DEffect(.degrees(-lean.y * range), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-            // Suaviza entre lecturas (30 por segundo en una pantalla de 120).
-            .animation(.linear(duration: 0.08), value: lean)
+            // Fluidez pro (punto 6): muelle del kit que conserva la velocidad entre lecturas a 30 Hz (sin traqueteo a 120 Hz).
+            .animation(on ? motion.calmAnimation(.tilt) : nil, value: lean)
     }
 }
 

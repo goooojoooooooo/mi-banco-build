@@ -141,7 +141,11 @@ struct AccountBookStore {
 /// Estado observable del cuaderno de cuentas (respaldado únicamente por `AccountBookStore` en el Llavero).
 @MainActor @Observable
 final class AccountBookModel {
-    private(set) var book: AccountBook
+    private(set) var book: AccountBook {
+        didSet { generation += 1 }
+    }
+    /// Fluidez pro (punto 7): número de generación barato para observar cambios sin comparar `AccountBook` entero.
+    private(set) var generation = 0
     @ObservationIgnored private let service: String
     @ObservationIgnored private var loadFailed = false
     @ObservationIgnored private var observer: Task<Void, Never>?

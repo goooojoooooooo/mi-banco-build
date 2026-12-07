@@ -70,17 +70,17 @@ struct SettingsView: View {
             return !DemoMode.banksConnected
         }
         #endif
-        return !BankingCredentials.isReady
+        return !BankingCredentialsReady.shared.ready
     }
 
-    private func bankPrimaryStatus(for bank: BankID, now: Date) -> String {
+    private func bankPrimaryStatus(for bank: BankID, slice: SettingsSlice, now: Date) -> String {
         if BankSyncStatus.shared.running.contains(bank) {
             return "Conectado · actualizando…"
         }
         return bankStatusLines(
             bank: bank,
-            link: model.state.links[bank],
-            estimated: model.snapshot.balances[bank]?.estimated,
+            link: slice.links[bank],
+            estimated: slice.balances[bank]?.estimated,
             canConnect: BankConnector.shared.canConnect(bank),
             now: now,
             // Saldo 2 ronda 2 (N2): con la hora del iPhone, como la nota de debajo (de viaje, las dos en la misma zona).
@@ -90,14 +90,14 @@ struct SettingsView: View {
 
     /// «Se actualiza al abrir la app» o «Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas;
     /// la próxima, a partir de las 16:30…». Decide Core; aquí solo se le pasa lo que se sabe del banco.
-    private func bankRefreshNote(for bank: BankID, now: Date) -> String? {
+    private func bankRefreshNote(for bank: BankID, slice: SettingsSlice, now: Date) -> String? {
         #if DEBUG
         if let demo = DemoMode.refreshNoteDemo { return DemoMode.refreshNote(for: bank, demo: demo) }
         #endif
         guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
         // Con una espera en marcha no hay nota: la línea de estado de encima ya la dice. Las horas, del iPhone.
         return bankOpenRefreshNote(
-            link: model.state.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
+            link: slice.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
             calendar: .autoupdatingCurrent)
     }
 
@@ -105,9 +105,11 @@ struct SettingsView: View {
         #if DEBUG
         if !isVisible { let _ = FluidezProbe.shared.noteHiddenTab("ajustes") }
         #endif
+        // Fluidez pro (punto 2): oculta no observa `model.snapshot` ni `model.state`; al volverse visible lee `settingsSlice`.
+        let slice = isVisible ? model.settingsSlice : model.peekSettingsSlice()
         NavigationStack {
             // `timeline.date` es el comienzo del minuto (hasta 59 s antes de ahora): «hace 4 min» cuando ya son 5. Se dibuja con
-            // la hora de verdad y el `TimelineView` solo marca cuándo volver a dibujar (U80).
+            // la hora de verdad y el `TimelineView` solo marca cuándo volver a dibujar (U80). Oculta se pausa.
             TimelineView(.everyMinute) { _ in
                 // Remunerada 2: `savingsProxy` lleva hasta la pregunta cuando se llega desde «Todo».
                 ScrollViewReader { savingsProxy in
@@ -131,6 +133,7 @@ struct SettingsView: View {
                     Section {
                         ForEach(Array(BankID.allCases.enumerated()), id: \.element) { index, bank in
                             Button {
+                                FluidityMonitor.shared.begin(.bank)
                                 pushedBank = bank
                             } label: {
                                 HStack(spacing: 14) {
@@ -140,14 +143,15 @@ struct SettingsView: View {
                                             .titan(.option)
                                             .foregroundStyle(Theme.label)
                                         // El estado cambia con un fundido cruzado (conectando, actualizando, al día).
-                                        Text(bankPrimaryStatus(for: bank, now: now))
+                                        let primaryStatus = bankPrimaryStatus(for: bank, slice: slice, now: now)
+                                        Text(primaryStatus)
                                             .titan(.meta)
                                             .foregroundStyle(Theme.label3)
                                             .contentTransition(.opacity)
-                                            .animation(motion.calmAnimation(.row), value: bankPrimaryStatus(for: bank, now: now))
+                                            .animation(motion.calmAnimation(.row), value: primaryStatus)
                                         // Saldo 2: si se pone al día al abrir o cuándo será la próxima consulta, sin
                                         // palabras técnicas.
-                                        if let note = bankRefreshNote(for: bank, now: now) {
+                                        if let note = bankRefreshNote(for: bank, slice: slice, now: now) {
                                             Text(note)
                                                 .titan(.meta)
                                                 .foregroundStyle(Theme.label3)
@@ -202,18 +206,18 @@ struct SettingsView: View {
 
                     Section {
                         ForEach(BankID.allCases, id: \.self) { bank in
-                            BalanceRow(bank: bank, info: model.snapshot.balances[bank], link: model.state.links[bank],
+                            BalanceRow(bank: bank, info: slice.balances[bank], link: slice.links[bank],
                                        now: now, text: binding(bank), error: errors[bank], saved: savedFlash.contains(bank),
                                        focused: $focused, onSubmit: { commit(bank) })
                             // La cuenta remunerada va debajo de Revolut: Enable Banking no la da y se sigue aparte.
                             if bank == .rev {
-                                SavingsRow(savings: model.snapshot.savings, highlighted: savingsHighlight,
+                                SavingsRow(savings: slice.savings, highlighted: savingsHighlight,
                                            onOpen: { present(.savings) })
                                     .id(Self.savingsRowID)
                                 // Remunerada 2: los traspasos del día de la base que no se sabe si ya estaban en el saldo.
                                 // La lista sale de la instantánea (se calcula una vez por cambio del libro, no en cada dibujo).
-                                if let base = model.snapshot.savings?.baselineAt {
-                                    ForEach(model.snapshot.savingsToConfirm) { transfer in
+                                if let base = slice.savings?.baselineAt {
+                                    ForEach(slice.savingsToConfirm) { transfer in
                                         SavingsConfirmRow(transfer: transfer, baselineAt: base, now: now,
                                                           onAnswer: { included in answerSavingsTransfer(transfer.id, included) })
                                     }
@@ -240,7 +244,7 @@ struct SettingsView: View {
                 } header: {
                     SettingsHeader("Saldos")
                 } footer: {
-                    SettingsFooter(model.state.links.isEmpty
+                    SettingsFooter(slice.links.isEmpty
                         ? "Toca un saldo para corregirlo. imagin y Trade Republic no envían el saldo en sus avisos, así que lo estimamos."
                         : "Los bancos conectados ponen su saldo solos. Trade Republic y los que no conectes se corrigen aquí.")
                 }
@@ -295,13 +299,10 @@ struct SettingsView: View {
                 } header: {
                     SettingsHeader("Logos")
                 } footer: {
-                    VStack(alignment: .leading, spacing: Theme.Space.gutter) {
-                        SettingsFooter("Si lo activas, \(AppIdentity.displayName) consulta en Google el nombre de las tiendas que no conoce para buscar su logo. Nunca envía tus importes, tus saldos ni a quién envías dinero.")
-                        Text(diagnostics)
-                            .titan(.caption)
-                            .foregroundStyle(Theme.label3)
-                    }
+                    SettingsFooter("Si lo activas, \(AppIdentity.displayName) consulta en Google el nombre de las tiendas que no conoce para buscar su logo. Nunca envía tus importes, tus saldos ni a quién envías dinero.")
                 }
+
+                FluidityDiagnosticsSection(diagnosticsText: diagnostics(slice: slice))
                 }
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
@@ -369,7 +370,8 @@ struct SettingsView: View {
         .onChange(of: openBankRequest) { _, _ in applyBankRequest() }
         .onChange(of: openGuideTrackRequest) { _, _ in applyGuideTrackRequest() }
         // Un intent puede cambiar un saldo con Ajustes abierto: los campos sin tocar lo reflejan.
-        .onChange(of: model.snapshot.balances) { _, _ in refreshUntouched() }
+        .onChange(of: slice.balances) { _, _ in if isVisible { refreshUntouched() } }
+        .onChange(of: isVisible) { _, visible in if visible { refreshUntouched() } }
         .onChange(of: focused) { old, _ in
             if let old { commit(old) }
         }
@@ -526,7 +528,7 @@ struct SettingsView: View {
     }
 
     /// "Diagnóstico: datos en grupo compartido · Versión 0.3.0 (3)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
-    private var diagnostics: String {
+    private func diagnostics(slice: SettingsSlice) -> String {
         let place = SharedStore.location == .appGroup ? "grupo compartido" : "carpeta de la app"
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -535,7 +537,7 @@ struct SettingsView: View {
             "Diagnóstico: datos en \(place) · Versión \(version) (\(build))",
             BankApps.diagnosticsLine,
         ]
-        let connected = BankID.allCases.filter { model.state.links[$0] != nil }
+        let connected = BankID.allCases.filter { slice.links[$0] != nil }
         if let psuLine = psuHeadersDiagnosticsLine(
             connectedBanks: connected,
             requiredByBank: BankSyncStatus.shared.requiredPSUHeaders
@@ -963,6 +965,89 @@ struct SettingsFooter: View {
         Text(text)
             .titan(.meta)
             .foregroundStyle(Theme.label3)
+    }
+}
+
+/// Fluidez pro (punto 8): sección de Diagnóstico con el interruptor «Medir fluidez» (apagado por defecto y en cada
+/// arranque en frío) y el panel solo numérico de recorridos. Vive aparte para que `SettingsView` no observe el medidor.
+private struct FluidityDiagnosticsSection: View {
+    let diagnosticsText: String
+
+    private var monitor: FluidityMonitor { FluidityMonitor.shared }
+
+    var body: some View {
+        let enabled = monitor.isEnabled
+        let readings = monitor.readings
+        Section {
+            Toggle(isOn: Binding(
+                get: { monitor.isEnabled },
+                set: { monitor.setEnabled($0) }
+            )) {
+                OptionLabel(
+                    title: "Medir fluidez",
+                    detail: "Mide tirones a 120 Hz en tu iPhone (solo cifras y recorridos, sin datos personales)",
+                    systemImage: "gauge.with.dots.needle.67percent"
+                )
+            }
+            .toggleStyle(TitanToggleStyle())
+            .accessibilityIdentifier("settings-fluidity-toggle")
+            .listRowBackground(Theme.grouped)
+            .listRowSeparatorTint(Theme.separator)
+
+            if enabled || !readings.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    if readings.isEmpty {
+                        Text("Sin recorridos todavía: navega por la app y vuelve aquí.")
+                            .titan(.meta)
+                            .foregroundStyle(Theme.label3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(FluidityJourney.allCases) { journey in
+                            if let reading = readings[journey] {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(journey.title)
+                                        .titan(.meta)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(Theme.label)
+                                    Text(reading.formattedSummary)
+                                        .titan(.caption)
+                                        .foregroundStyle(Theme.label3)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings-fluidity-panel")
+                .listRowBackground(Theme.grouped)
+                .listRowSeparatorTint(Theme.separator)
+
+                if !readings.isEmpty {
+                    Button {
+                        monitor.clearReadings()
+                    } label: {
+                        Text("Limpiar lecturas")
+                            .titan(.meta)
+                            .foregroundStyle(Theme.label2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.row)
+                    .accessibilityIdentifier("settings-fluidity-clear")
+                    .listRowBackground(Theme.grouped)
+                }
+            }
+        } header: {
+            SettingsHeader("Diagnóstico")
+        } footer: {
+            Text(diagnosticsText)
+                .titan(.caption)
+                .foregroundStyle(Theme.label3)
+        }
     }
 }
 

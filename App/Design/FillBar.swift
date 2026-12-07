@@ -87,10 +87,12 @@ struct FillBar: View {
             if animatesOnAppear { fill(to: value, animated: true, entering: true) } else { landed = entrance.token }
         }
         .onDisappear { visible = false }
+        // Fluidez pro (punto 2): observar `value` ANTES de actualizar `hostLive`: si la barra vuelve de una pestaña
+        // oculta o de detrás de Presupuestos con un valor ya cruzado en el mismo fotograma, `hostLive` aún es `false`
+        // y pasa a ámbar en silencio sin aviso falso.
+        .onChange(of: value) { _, new in change(to: new) }
         .onChange(of: hostOnScreen, initial: true) { _, now in hostLive = now }
         .onChange(of: scenePhase, initial: true) { _, now in sceneLive = now == .active }
-        // Se observa la fracción limpia: un NaN (distinto de sí mismo) no relanza el cambio en cada pasada.
-        .onChange(of: value) { _, new in change(to: new) }
         // Quien la usa sabe en todo momento de qué color va la barra (dentro de la misma animación que el cambio).
         .onChange(of: warned, initial: true) { _, now in onWarnedChange?(now) }
         // Una entrada por capas nueva (se entra en la pestaña): la barra, que ya está vacía (`drawn`), se llena otra vez.
@@ -144,8 +146,8 @@ struct FillBar: View {
         latest = target
         fill(to: target, animated: true)
         if isOver(target), !warned {
-            // Sin verse no hay aviso: se queda con el ámbar, sin pulso, sin vibración y sin `onWarn`.
-            guard isOnScreen else {
+            // Sin verse (ni antes ni ahora) no hay aviso: se queda con el ámbar, sin pulso, sin vibración y sin `onWarn`.
+            guard visible && hostOnScreen && hostLive && sceneLive else {
                 warned = true
                 return
             }

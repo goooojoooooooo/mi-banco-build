@@ -37,7 +37,9 @@ struct SpendingView: View {
         let _ = PerfProbe.shared.journeyMark(warmMount ? "gastoAdelantado" : "gasto")
         if !isVisible && !warmMount { let _ = FluidezProbe.shared.noteHiddenTab("gasto") }
         #endif
-        let snapshot = model.snapshot
+        // Fluidez pro (punto 2): oculta (otra pestaña o con pantalla empujada) no observa `model.snapshot`;
+        // al volverse visible lee `spendingSnapshot` en el mismo fotograma, sin un solo fotograma viejo.
+        let snapshot = (isVisible && path.isEmpty && !warmMount) ? model.spendingSnapshot : model.peekSpendingSnapshot()
         let months = snapshot.spendingMonths
         let index = selection.month.flatMap { months.firstIndex(of: $0) } ?? (months.count - 1)
         let page = index >= 0 ? months[index] : nil
@@ -254,6 +256,7 @@ struct SpendingView: View {
     private func move(by step: Int, months: [Date], from index: Int) {
         let target = index + step
         guard target >= 0, target < months.count else { return }
+        FluidityMonitor.shared.begin(.changeMonth)
         tick += 1
         if !motion.reduce { begin(.list) }
         withAnimation(motion.calmAnimation(.enter)) {

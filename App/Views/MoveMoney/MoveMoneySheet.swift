@@ -156,13 +156,19 @@ struct MoveMoneySheet: View {
         }
         .onAppear {
             configureInitialState()
-            #if DEBUG
-            FluidezProbe.shared.noteMoveMoneyInOnAppear()
-            #endif
-            refreshUpcoming()
+            let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: AppClock.now)
+            if let hit = UpcomingCalendarCache.shared.cached(for: key) {
+                cachedUpcoming = hit.charges7d
+            }
         }
-        .onChange(of: model.state) { _, _ in refreshUpcoming() }
-        .onChange(of: accountBook.book) { _, _ in refreshUpcoming() }
+        .task(id: UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: AppClock.now)) {
+            let now = AppClock.now
+            let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: now)
+            let entry = await UpcomingCalendarCache.shared.load(
+                state: model.peekState(), book: accountBook.book, key: key, now: now
+            )
+            if !Task.isCancelled { cachedUpcoming = entry.charges7d }
+        }
         // Preparar no es enviar (regla D9): un toque ligero, nunca la háptica de éxito.
         .sensoryFeedback(.impact(weight: .light), trigger: preparedTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -718,11 +724,6 @@ struct MoveMoneySheet: View {
     }
 
     // MARK: - Lógica
-
-    private func refreshUpcoming() {
-        let days = upcomingCalendar(state: model.state, book: accountBook.book, now: AppClock.now, calendar: DateText.madridCalendar)
-        cachedUpcoming = Array(days.prefix(7).flatMap(\.charges))
-    }
 
     private func configureInitialState() {
         guard !initialized else { return }

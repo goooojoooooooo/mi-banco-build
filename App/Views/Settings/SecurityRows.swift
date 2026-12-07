@@ -71,7 +71,7 @@ final class KeyFileReminder {
             return
         }
         #endif
-        shown = !KeyFileCleanup.acknowledged && BankingCredentials.isReady
+        shown = !KeyFileCleanup.acknowledged && BankingCredentialsReady.shared.ready
     }
 }
 

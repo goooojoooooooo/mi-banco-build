@@ -398,6 +398,7 @@ struct RollingDigits: View {
         // en el cero (con todas las de su izquierda) no se dibuja, ni su punto: nunca «0.145,19 €» ni «0.000,00 €».
         let positions = usesPlan ? plan.map { DigitRoll.position($0, at: t, overshoot: overshoot) } : []
         let visibility = usesPlan ? DigitRoll.leadingVisibility(positions: positions, alwaysShown: alwaysShownColumns) : []
+        let activeMotion = rolling || blurAll > 0
         return HStack(alignment: .lastTextBaseline, spacing: 0) {
             ForEach(glyphs) { g in
                 if let d = g.digit {
@@ -435,6 +436,9 @@ struct RollingDigits: View {
         .monospacedDigit()
         .lineLimit(1)
         .modifier(HeroTracking(euros: heroEuros))
+        // Fluidez pro (punto 5): una sola máscara para toda la fila de dígitos y un solo pase Metal mientras rueda
+        // (en reposo y con el ojo cerrado en puntos, nada fuera de pantalla).
+        .modifier(RollingRowPass(active: activeMotion))
     }
 
     /// La etiqueta de una celda de texto suelta («€», la coma, el signo). VoiceOver no las lee (el importe entero es UN
@@ -725,6 +729,27 @@ private struct HeroTracking: ViewModifier {
     }
 }
 
+/// Fluidez pro (punto 5): una sola máscara suave sobre la fila del importe (en vez de una por dígito), aplanada con
+/// `.drawingGroup()` únicamente mientras los dígitos ruedan o se barajan; en reposo, sin pase fuera de pantalla.
+private struct RollingRowPass: ViewModifier {
+    let active: Bool
+
+    private static let edgeMask = LinearGradient(
+        stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.13),
+                .init(color: .black, location: 0.87), .init(color: .clear, location: 1)],
+        startPoint: .top, endPoint: .bottom)
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content
+                .mask(Self.edgeMask)
+                .drawingGroup()
+        } else {
+            content
+        }
+    }
+}
+
 /// Un dígito: tira «0…9,0» recortada a una línea y desplazada a `position`; una copia ya desenfocada cuya opacidad
 /// (`blur`, 0…1) sigue a la velocidad. El desenfoque es fijo; lo único que cambia es el desplazamiento y la opacidad.
 /// La tira se pinta en un `Canvas` del tamaño de la celda (solo las cifras que asoman), no como 11 vistas desplazadas:
@@ -768,11 +793,6 @@ private struct DigitCell: View {
                 }
             }
             .clipped()
-            .mask(
-                LinearGradient(
-                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.13),
-                            .init(color: .black, location: 0.87), .init(color: .clear, location: 1)],
-                    startPoint: .top, endPoint: .bottom))
     }
 }
 

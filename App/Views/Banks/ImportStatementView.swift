@@ -92,6 +92,8 @@ struct ImportStatementView: View {
     /// Se está guardando el extracto (tercer paso en marcha).
     @State private var importing = false
     @State private var started = false
+    /// Animaciones (ronda «vídeos»): los botones ya han llegado; «Nada nuevo que importar» traza entonces su ✓.
+    @State private var actionsLanded = false
 
     private static let stepTitles = ["Leer", "Revisar", "Importar"]
 
@@ -217,11 +219,24 @@ struct ImportStatementView: View {
                         }
                     } else {
                         // Un botón de verdad, deshabilitado: VoiceOver dice «atenuado» (menor m-7).
+                        // Animaciones (ronda «vídeos»): el mismo ✓ trazado que deja una importación hecha, a la izquierda
+                        // del texto (que no se mueve), cuando el botón ya ha llegado. Ninguna otra cosa cambia.
                         Button {} label: {
                             Text("Nada nuevo que importar")
                                 .titan(.option)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(Theme.label3)
+                                .overlay(alignment: .leading) {
+                                    if actionsLanded {
+                                        DrawnCheck(lineWidth: 2.8, color: Theme.label3)
+                                            .frame(width: 22, height: 22)
+                                            .offset(x: -30)
+                                            .accessibilityHidden(true)
+                                            #if DEBUG
+                                            .onAppear { AnimProbe.shared.nothingNewChecks += 1 }
+                                            #endif
+                                    }
+                                }
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(Theme.raised, in: Capsule())
                         }
@@ -246,7 +261,7 @@ struct ImportStatementView: View {
                     .disabled(applied || importing)
                     .accessibilityIdentifier("import-cancel")
                 }
-                .risesIn(when: reviewed, after: 0.24, rise: 24)
+                .risesIn(when: reviewed, after: 0.24, rise: 24, onLanded: { actionsLanded = true })
             }
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.top, 16)

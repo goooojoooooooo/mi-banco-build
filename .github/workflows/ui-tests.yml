@@ -88,7 +88,7 @@ jobs:
           xcodebuild build-for-testing -project MiBanco.xcodeproj -scheme MiBanco -configuration Debug \
             -destination "id=$UDID" -derivedDataPath build/dd \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES > build/warmup.log 2>&1 \
-            || { tail -n 60 build/warmup.log; exit 1; }
+            || { grep -E "error:" build/warmup.log | sort -u | head -n 40; tail -n 60 build/warmup.log; exit 1; }
           APP=$(ls -d build/dd/Build/Products/Debug-iphonesimulator/*.app | grep -v -- "-Runner.app" | head -1)
           echo "App: $APP"
           xcrun simctl install "$UDID" "$APP"
@@ -113,7 +113,7 @@ jobs:
             esac
             SELECT="-only-testing:MiBancoUITests/$TEST_CLASS"
           else
-            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests -skip-testing:MiBancoUITests/MotionTourNyxTests"
+            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests -skip-testing:MiBancoUITests/MotionTourNyxTests -skip-testing:MiBancoUITests/MotionTourAnimacionesTests"
             # Tirones 2: las pruebas de tirones miden huecos entre fotogramas y con otro simulador al lado los huecos son del
             # Mac: no van en esta fase en paralelo, sino despues, en serie (paso «Pruebas de tirones, en serie»).
             for HITCH in $HITCH_CLASSES; do SELECT="$SELECT -skip-testing:MiBancoUITests/$HITCH"; done

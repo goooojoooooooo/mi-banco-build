@@ -60,7 +60,7 @@ struct AssistantSettingsSection: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.row)
                 .accessibilityIdentifier("nyx-forget")
                 .listRowBackground(Theme.grouped)
                 .listRowSeparatorTint(Theme.separator)
@@ -103,7 +103,7 @@ struct AssistantSettingsSection: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
         .accessibilityLabel(level.displayName)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityIdentifier("nyx-talk-\(level.rawValue)")

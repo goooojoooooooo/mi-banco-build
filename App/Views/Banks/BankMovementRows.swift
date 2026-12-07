@@ -8,6 +8,8 @@ import SwiftUI
 struct BankMovementEntry: View {
     let entry: ListEntry
     let logoDomain: String?
+    /// La fila de un movimiento que acaba de llegar con la pantalla a la vista (Animaciones 1): cae como en Inicio.
+    var isFresh = false
     let onOpen: (UUID) -> Void
 
     var body: some View {
@@ -23,7 +25,9 @@ struct BankMovementEntry: View {
                 .accessibilityAddTraits(.isHeader)
         case let .row(row, isLast):
             if case .movement(let movement) = row.item {
-                BankMovementRow(movement: movement, row: row, logoDomain: logoDomain, isLast: isLast) { onOpen(movement.id) }
+                BankMovementRow(movement: movement, row: row, logoDomain: logoDomain, isLast: isLast, isFresh: isFresh) {
+                    onOpen(movement.id)
+                }
             }
         }
     }
@@ -35,6 +39,7 @@ private struct BankMovementRow: View {
     let row: ListRow
     let logoDomain: String?
     let isLast: Bool
+    let isFresh: Bool
     let onOpen: () -> Void
 
     @Environment(MerchantLogos.self) private var logos
@@ -78,11 +83,13 @@ private struct BankMovementRow: View {
                     .contentTransition(.identity)
                     .privacySensitive()
                     .accessibilityLabel(hidden ? "importe oculto" : signed)
+                    .freshArrivalIncomeCheck(isFresh && movement.amountCents > 0)
                     .padding(.leading, stacked ? tileSize + 14 : 0)
             }
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.vertical, 10)
             .frame(minHeight: 64)
+            .freshArrivalBackground(isFresh)
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(Theme.separator)
@@ -93,6 +100,10 @@ private struct BankMovementRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.row)
+        .freshArrivalDrop(isFresh)
+        #if DEBUG
+        .onAppear { if isFresh { AnimProbe.shared.bankFreshRows += 1 } }
+        #endif
         .task(id: movement.merchant) {
             // Montada por la construcción adelantada (`IdleWarmup`): ninguna petición de red.
             guard !warmMount else { return }

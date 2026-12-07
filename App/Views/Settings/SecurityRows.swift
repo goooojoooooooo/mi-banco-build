@@ -172,7 +172,7 @@ struct LockScreenPreviewsRow: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("settings-previews-open")
             }
             .padding(.vertical, 6)

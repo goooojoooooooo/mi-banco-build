@@ -61,6 +61,8 @@ struct BankLinkView: View {
     @State private var demoRun = 0
     @State private var demoFirstFill = false
     #endif
+    /// El movimiento que acaba de llegar con la pantalla a la vista (Animaciones 1): su fila cae como en Inicio.
+    @State private var freshID: UUID?
 
     private static let maxStatementBytes = 10 * 1024 * 1024
     /// Cuántos movimientos enseña la hoja (los últimos).
@@ -311,6 +313,12 @@ struct BankLinkView: View {
         return out
     }
 
+    /// La fila del movimiento que acaba de llegar a la vista (`freshID`).
+    private func isFresh(_ entry: ListEntry) -> Bool {
+        guard let freshID, case let .row(row, _) = entry.kind else { return false }
+        return row.id == freshID
+    }
+
     /// La lista se está llenando por primera vez tras conectar desde aquí: esqueleto en vez de filas.
     private func isFirstFill(_ entries: [ListEntry]) -> Bool {
         #if DEBUG
@@ -335,6 +343,7 @@ struct BankLinkView: View {
                 if warmBankPart != .header { sheetContent }
             }
         }
+        .bankFreshArrival(model: model, bank: bank, freshID: $freshID)
         .navigationTitle(bank.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $importPreview) { preview in
@@ -370,7 +379,24 @@ struct BankLinkView: View {
             let demoImport = DemoMode.opensStatementImport || (DemoMode.importsOnBankOpen && bank == .rev)
             if DemoMode.isActive && demoImport && !didShowDemoImport && importPreview == nil {
                 didShowDemoImport = true
-                importPreview = try? model.previewImport(DemoMode.sampleRevolutStatementData(), bank: .rev)
+                let data = DemoMode.animNothingNewStatement
+                    ? DemoMode.nothingNewRevolutStatementData() : DemoMode.sampleRevolutStatementData()
+                importPreview = try? model.previewImport(data, bank: .rev)
+            }
+            if !AnimProbe.shared.bankArrivalScheduled, let wait = DemoMode.animBankArrivalAfter {
+                AnimProbe.shared.bankArrivalScheduled = true
+                Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if DemoMode.animBankArrivalWhenDocked {
+                        // Espera a que la hoja esté acoplada (con tope): así el título pequeño está a la vista.
+                        let limit = Date().addingTimeInterval(60)
+                        while scroll.progress < 0.99, Date() < limit, !Task.isCancelled {
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    model.demoSimulateArrival()
+                }
             }
             #endif
             // Solo espera a la tarjeta si de verdad se pidió un vuelo hacia ESTE banco y aún no ha aterrizado. La
@@ -583,7 +609,7 @@ struct BankLinkView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         } else if let failed = failedMessageForThisBank {
             failedRows(failed)
@@ -642,7 +668,7 @@ struct BankLinkView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
         }
     }
 
@@ -728,7 +754,8 @@ struct BankLinkView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), onOpen: openMovement)
+                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), isFresh: isFresh(entry),
+                                              onOpen: openMovement)
                                 .motionEntrance(index)
                         }
                     }
@@ -782,7 +809,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
 
@@ -799,7 +826,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
                 }

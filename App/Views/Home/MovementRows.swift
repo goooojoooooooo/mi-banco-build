@@ -178,7 +178,7 @@ struct MovementRowView: View {
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.vertical, 10)
             .frame(minHeight: 64)
-            .background(Theme.fresh.opacity(isFresh ? 1 : 0))
+            .freshArrivalBackground(isFresh)
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(Theme.separator)
@@ -274,7 +274,7 @@ private struct RowNamedActions: ViewModifier {
 /// retira en dos tiempos, sin montarse nunca sobre el «€»: primero el ✓ se apaga en su sitio (0,2 s, al 60 %) y solo
 /// después el importe se desliza a su posición (0,25 s). El deslizamiento es un desplazamiento (`offset`) que compensa
 /// el hueco que deja el ✓ al salir: la maquetación cambia una sola vez, sin animar, cuando el ✓ ya no se ve.
-private struct IncomeArrivalCheck: ViewModifier {
+struct IncomeArrivalCheck: ViewModifier {
     let active: Bool
     @Environment(\.motion) private var motion
     @State private var inLayout: Bool
@@ -346,7 +346,7 @@ private struct IncomeArrivalCheck: ViewModifier {
 /// La fila recién llegada: cae desde 22 pt más arriba (× el recorrido del nivel) al 96,5 % con el muelle de fila,
 /// aparece en 0,2 s y una luz la barre una vez (0,76 s; sin luz en Bajo consumo). Con Reducir movimiento solo se funde.
 /// Las filas de siempre (`isFresh` falso al montarse) no hacen nada.
-private struct FreshDrop: ViewModifier {
+struct FreshDrop: ViewModifier {
     let isFresh: Bool
     @Environment(\.motion) private var motion
     @State private var landed: Bool
@@ -479,7 +479,7 @@ struct UnreadRowView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.row)
 
             Button(action: onDelete) {
                 Image(systemName: "xmark")

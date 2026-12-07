@@ -327,44 +327,38 @@ struct BankLinkView: View {
         return connectedHere && entries.isEmpty && syncStatus.running.contains(bank)
     }
 
+    private var bankScreenContent: some View {
+        #if DEBUG
+        let _ = FluidezProbe.shared.noteBankBody()
+        let _ = FluidezProbe.shared.noteBankStatusLine()
+        #endif
+        let lines = statusLines(now: AppClock.now)
+        let balance = model.snapshot.balances[bank]
+        return BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
+                               hidden: preferences.privateMode, headerShown: headerShown) {
+            if warmBankPart != .sheet { header(lines: lines, balance: balance) }
+        } sheet: {
+            if warmBankPart != .header { sheetContent }
+        }
+    }
+
     var body: some View {
         #if DEBUG
         // Tirones 2, ronda 2: cuándo se evalúa la pantalla del banco dentro de un recorrido.
         let _ = PerfProbe.shared.journeyMark("banco")
         #endif
         // Hora de verdad al dibujar; `TimelineView` solo marca el redibujo de cada minuto (U80).
-        #if DEBUG
-        let bankBody = {
-            let _ = FluidezProbe.shared.noteBankBody()
-            let _ = FluidezProbe.shared.noteBankStatusLine()
-            let lines = statusLines(now: AppClock.now)
-            let balance = model.snapshot.balances[bank]
-            return BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
-                                   hidden: preferences.privateMode, headerShown: headerShown) {
-                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
-            } sheet: {
-                if warmBankPart != .header { sheetContent }
-            }
-        }
         Group {
+            #if DEBUG
             if DemoMode.fastMinuteTick {
-                TimelineView(.periodic(from: .now, by: 2)) { _ in bankBody() }
+                TimelineView(.periodic(from: .now, by: 2)) { _ in bankScreenContent }
             } else {
-                TimelineView(.everyMinute) { _ in bankBody() }
+                TimelineView(.everyMinute) { _ in bankScreenContent }
             }
+            #else
+            TimelineView(.everyMinute) { _ in bankScreenContent }
+            #endif
         }
-        #else
-        TimelineView(.everyMinute) { _ in
-            let lines = statusLines(now: AppClock.now)
-            let balance = model.snapshot.balances[bank]
-            BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
-                            hidden: preferences.privateMode, headerShown: headerShown) {
-                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
-            } sheet: {
-                if warmBankPart != .header { sheetContent }
-            }
-        }
-        #endif
         .bankFreshArrival(model: model, bank: bank, freshID: $freshID)
         .navigationTitle(bank.displayName)
         .navigationBarTitleDisplayMode(.inline)

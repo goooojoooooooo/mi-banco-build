@@ -1,0 +1,76 @@
+import SwiftUI
+import MiBancoCore
+
+/// Tirones 2, ronda 2 (regla 10a): lo que Inicio recibe de la raíz y cambia sin que cambie lo que Inicio ENSEÑA.
+///
+/// - `visible` (Inicio delante: su pestaña y sin bloqueo) se observa: solo lo leen las piezas pequeñas que lo necesitan
+///   (los sensores de inclinación, salir del frente, las hápticas de una llegada), nunca el cuerpo de `HomeView` ni el
+///   carrusel. Cambiar de pestaña ya no vuelve a evaluar Inicio en los mismos fotogramas en que se construye la otra.
+/// - Lo que Inicio hace al tocar (abrir un movimiento, ajustes, mover dinero…) va en cierres que la raíz pone al día al
+///   principio de CADA evaluación suya (`update`), sin observarlos: Inicio llama siempre a lo de ahora aunque no se
+///   haya vuelto a evaluar (un cierre guardado de una raíz vieja miraba el bloqueo o la escena de entonces y no abría
+///   nada; ver `RowActions`).
+@MainActor @Observable final class HomeFront {
+    var visible = true
+
+    @ObservationIgnored private(set) var openDetail: (UUID) -> Void = { _ in }
+    @ObservationIgnored private(set) var openDetailPlain: (UUID) -> Void = { _ in }
+    @ObservationIgnored private(set) var openPosition: (String) -> Void = { _ in }
+    @ObservationIgnored private(set) var openMoveMoney: (MoveRequest) -> Void = { _ in }
+    @ObservationIgnored private(set) var openBriefing: () -> Void = {}
+    @ObservationIgnored private(set) var shareText: (String) -> Void = { _ in }
+    @ObservationIgnored private(set) var openSettings: (BankID?) -> Void = { _ in }
+    @ObservationIgnored private(set) var openBankSettings: (BankID) -> Void = { _ in }
+    @ObservationIgnored private(set) var openInvestmentsSettings: () -> Void = {}
+    @ObservationIgnored private(set) var openAccounts: () -> Void = {}
+
+    func update(openDetail: @escaping (UUID) -> Void, openDetailPlain: @escaping (UUID) -> Void,
+                openPosition: @escaping (String) -> Void,
+                openMoveMoney: @escaping (MoveRequest) -> Void, openBriefing: @escaping () -> Void,
+                shareText: @escaping (String) -> Void, openSettings: @escaping (BankID?) -> Void,
+                openBankSettings: @escaping (BankID) -> Void, openInvestmentsSettings: @escaping () -> Void,
+                openAccounts: @escaping () -> Void) {
+        self.openDetail = openDetail
+        self.openDetailPlain = openDetailPlain
+        self.openPosition = openPosition
+        self.openMoveMoney = openMoveMoney
+        self.openBriefing = openBriefing
+        self.shareText = shareText
+        self.openSettings = openSettings
+        self.openBankSettings = openBankSettings
+        self.openInvestmentsSettings = openInvestmentsSettings
+        self.openAccounts = openAccounts
+    }
+}
+
+/// La única pieza de Inicio que lee `HomeFront.visible`: avisa cuando Inicio deja de estar delante y cuando los
+/// sensores de inclinación deben correr o pararse (`others`: lo demás que piden, `HomeView.tiltOthers`). Vacía.
+struct HomeFrontWatch: View {
+    let front: HomeFront
+    let others: Bool
+    let onLeave: () -> Void
+    let onTilt: (Bool) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .onChange(of: front.visible) { _, visible in
+                if !visible { onLeave() }
+            }
+            .onChange(of: front.visible && others, initial: true) { _, runs in onTilt(runs) }
+    }
+}
+
+/// Inicio se vuelve a evaluar solo si cambia algo que enseña o que recibe por valor; `front` es siempre la misma caja
+/// (lo que cambia dentro se observa o se pone al día sin evaluar Inicio).
+extension HomeView: Equatable {
+    nonisolated static func == (a: HomeView, b: HomeView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.portfolio === b.portfolio && a.accountBook === b.accountBook && a.front === b.front
+                && a.revealToken == b.revealToken && a.zoom == b.zoom && a.detailOpen == b.detailOpen
+                && a.selectCardRequest == b.selectCardRequest
+        }
+    }
+}

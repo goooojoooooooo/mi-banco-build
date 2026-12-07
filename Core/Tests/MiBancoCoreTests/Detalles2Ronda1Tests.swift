@@ -35,9 +35,8 @@ private func categoriaR1(_ movement: Movement) -> SpendingCategory? {
         ("TEMU.COM", "temu.com"),
         ("DIA EXPRESS", "dia.es"),
         ("BP ESTACION 123", "bp.com"),
-        ("UBER ONE", "uber.com"),
+        // «UBER ONE» (una cuota, Suscripciones) y «APPLE PAY» («pay» ya no es prueba): ver `TablaTests`.
         ("UBER EATS", "ubereats.com"),
-        ("APPLE PAY", "apple.com"),
         ("O2 ONLINE", "o2online.es"),
         ("TIGER LA VAGUADA", "flyingtiger.com"),
     ]

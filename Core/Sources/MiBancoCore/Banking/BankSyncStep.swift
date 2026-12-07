@@ -45,6 +45,8 @@ public func combineBalanceReadings(_ readings: [BalanceReading?]) -> BalanceRead
 public struct BankFetchApplied: Equatable, Sendable {
     public let report: ReconcileReport
     public let balanceAdopted: Bool
+    /// Integración ronda 1: cuántos avisos sin importe de este banco resolvió la consulta (salen de «por revisar»).
+    public var resolvedNotices: Int = 0
 }
 
 extension Ledger {
@@ -76,8 +78,10 @@ extension Ledger {
                                    countsPending: balance.kind == .booked, forcedEstimate: balance.kind == .mixed,
                                    closingDay: balance.closingDay)
         }
+        // Integración: un aviso sin importe de este banco que explica una fila nueva deja de estar «por revisar».
+        let resolved = resolveAmountlessNotices(bank: bank, addedIDs: report.addedIDs, fetchedAt: fetchedAt, calendar: calendar)
         setLink(bank, link.recordingSuccess(at: fetchedAt))
-        return BankFetchApplied(report: report, balanceAdopted: adopted)
+        return BankFetchApplied(report: report, balanceAdopted: adopted, resolvedNotices: resolved.count)
     }
 }
 

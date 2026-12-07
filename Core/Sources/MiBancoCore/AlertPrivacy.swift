@@ -16,11 +16,13 @@ public struct DeliveredAlertDescriptor: Equatable, Sendable {
 public enum AlertCategoryID {
     public static let movement = "MOVEMENT"
     public static let insight = "INSIGHT"
+    /// Los avisos de Nyx (unión Nyx + seguridad, M-2): pueden llevar importes y el nombre de una persona.
+    public static let nyx = "NYX"
 }
 
-/// Categorías de avisos locales que pueden llevar importes o saldos (`MOVEMENT` e `INSIGHT`).
+/// Categorías de avisos locales que pueden llevar importes, saldos o nombres (`MOVEMENT`, `INSIGHT` y `NYX`).
 /// `BRIEFING`, `BANK_CONSENT` y los avisos sin leer nunca llevan cifras y se conservan.
-public let sensitiveAlertCategories: Set<String> = [AlertCategoryID.movement, AlertCategoryID.insight]
+public let sensitiveAlertCategories: Set<String> = [AlertCategoryID.movement, AlertCategoryID.insight, AlertCategoryID.nyx]
 
 /// Identificadores de los avisos entregados que deben quitarse del Centro de Notificaciones al activar el modo privado.
 public func deliveredAlertIdentifiersToRemoveForPrivacy(
@@ -83,6 +85,8 @@ public func movementNotificationUserInfo(
         SharedPrivacy.key: hidden,
     ]
     if let merchant = lockScreenMerchant(for: m, hidden: hidden) { info["merchant"] = merchant }
+    // Pantallas: el TIPO de contraparte (tienda, persona, sin saber), sin nombre, para lo que añade la vista ampliada.
+    info[AlertCounterparty.key] = AlertCounterparty(m).rawValue
     // La vista ampliada dice «Ingreso de una persona» / «Pago a una persona» sin el nombre.
     if hidden && hasPersonCounterparty(m) { info["person"] = true }
     if let merchantMonth, merchantMonth.countThisMonth > 0 {
@@ -143,4 +147,13 @@ public struct LiveActivityMoneyFields: Equatable, Sendable {
             hasBalance: (balanceCents != nil) || (hasBalance ?? false)
         )
     }
+}
+
+/// C-3: lo que dice el aviso cuando iOS oculta las previsualizaciones (pantalla bloqueada con «Si está desbloqueado» o
+/// «Nunca»): solo en las categorías que pueden llevar cifras, sin importe, saldo ni nombre. Las demás no llevan cifras y
+/// se quedan con el texto del sistema.
+/// Unión Nyx + seguridad (M-2): los de Nyx dicen la frase genérica de Nyx (la misma que su último recurso sin cifras).
+public func hiddenPreviewsPlaceholder(forCategory id: String) -> String? {
+    guard sensitiveAlertCategories.contains(id) else { return nil }
+    return id == AlertCategoryID.nyx ? "Tengo algo que contarte." : "Nuevo movimiento"
 }

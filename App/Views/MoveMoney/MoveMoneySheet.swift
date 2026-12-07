@@ -156,6 +156,9 @@ struct MoveMoneySheet: View {
         }
         .onAppear {
             configureInitialState()
+            #if DEBUG
+            FluidezProbe.shared.noteMoveMoneyInOnAppear()
+            #endif
             refreshUpcoming()
         }
         .onChange(of: model.state) { _, _ in refreshUpcoming() }

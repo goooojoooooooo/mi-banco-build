@@ -191,7 +191,7 @@ struct OnboardingView: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("onboarding-skip")
             }
         }

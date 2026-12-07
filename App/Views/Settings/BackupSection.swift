@@ -34,7 +34,7 @@ struct BackupSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.row)
             .accessibilityIdentifier("backup-restore")
             .listRowBackground(Theme.grouped)
             .listRowSeparatorTint(Theme.separator)
@@ -53,7 +53,7 @@ struct BackupSection: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.row)
                 .accessibilityIdentifier("backup-previous")
                 .listRowBackground(Theme.grouped)
                 .listRowSeparatorTint(Theme.separator)
@@ -119,7 +119,7 @@ struct BackupSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
         .disabled(state != .idle)
         .accessibilityIdentifier(id)
         .accessibilityValue(state == .working ? "Preparando" : state == .done ? "Listo" : "")

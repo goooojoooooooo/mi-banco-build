@@ -4,17 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Runner macOS (por defecto: namespace-profile-onyx; NO usar macos-15-intel)"
+        description: "Runner macOS de Namespace (por defecto: namespace-profile-gojo; NO usar macos-15-intel)"
         required: false
         type: choice
         options:
+          - namespace-profile-gojo
           - namespace-profile-onyx
-        default: "namespace-profile-onyx"
+        default: "namespace-profile-gojo"
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'namespace-profile-onyx' }}
+    runs-on: ${{ inputs.runner || 'namespace-profile-gojo' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Elegir Xcode (26.2 si existe; si no, el mas nuevo)
@@ -61,6 +62,12 @@ jobs:
           xcodebuild -project MiBanco.xcodeproj -scheme MiBanco -sdk iphoneos -configuration Release \
             archive -archivePath build/MiBanco.xcarchive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Sin Swift Charts en Release (Tirones 2, regla 2)
+        run: |
+          BIN=build/MiBanco.xcarchive/Products/Applications/MiBanco.app/MiBanco
+          otool -L "$BIN" | tee build/enlaces.txt
+          if grep -i "Charts.framework" build/enlaces.txt; then echo "La app de Release enlaza Swift Charts"; exit 1; fi
+          echo ok
       - name: Sin push en entitlements ni Info.plist; acciones de Atajos dentro de la app
         run: |
           APP=build/MiBanco.xcarchive/Products/Applications/MiBanco.app
@@ -83,6 +90,18 @@ jobs:
             plutil -lint "$manifest"
           done
           echo ok
+      - name: Aviso ampliado nunca vacio (Info.plist de la extension de avisos)
+        run: |
+          EXT=build/MiBanco.xcarchive/Products/Applications/MiBanco.app/PlugIns/MiBancoNotification.appex
+          test -f "$EXT/Info.plist"
+          ATTR=NSExtension.NSExtensionAttributes
+          RATIO=$(plutil -extract "$ATTR.UNNotificationExtensionInitialContentSizeRatio" raw "$EXT/Info.plist")
+          HIDDEN=$(plutil -extract "$ATTR.UNNotificationExtensionDefaultContentHidden" raw "$EXT/Info.plist")
+          echo "Hueco inicial: $RATIO; texto del sistema oculto: $HIDDEN"
+          awk -v r="$RATIO" 'BEGIN { exit !(r + 0 <= 0.05) }' || { echo "El hueco inicial de la extension debe ser <= 0.05"; exit 1; }
+          test "$HIDDEN" = "false" || { echo "El texto del aviso debe verse (DefaultContentHidden = false)"; exit 1; }
+          if plutil -p "$EXT/Info.plist" | grep -q ALTAppGroups; then echo "La extension de avisos no debe pedir el grupo de apps"; exit 1; fi
+          echo ok
       - name: Empaquetar .ipa
         run: |
           mkdir Payload
@@ -92,5 +111,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'workflow_dispatch'
         with:
+          retention-days: 3
           name: MiBanco.ipa
           path: MiBanco.ipa

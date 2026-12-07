@@ -26,6 +26,9 @@ struct UpcomingCalendarView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = FluidezProbe.shared.noteUpcomingInBody()
+        #endif
         let now = AppClock.now
         let cal = DateText.madridCalendar
         let days = upcomingCalendar(state: model.state, book: accountBook.book, now: now, calendar: cal)

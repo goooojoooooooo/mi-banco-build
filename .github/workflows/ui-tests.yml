@@ -16,20 +16,24 @@ on:
         required: false
         default: ""
       runner:
-        description: "Runner macOS (por defecto: namespace-profile-onyx; NO usar macos-15-intel)"
+        description: "Runner macOS de Namespace (por defecto: namespace-profile-gojo; NO usar macos-15-intel)"
         required: false
         type: choice
         options:
+          - namespace-profile-gojo
           - namespace-profile-onyx
-        default: "namespace-profile-onyx"
+        default: "namespace-profile-gojo"
 permissions:
   contents: read
 jobs:
   ui:
-    runs-on: ${{ inputs.runner || 'namespace-profile-onyx' }}
+    runs-on: ${{ inputs.runner || 'namespace-profile-gojo' }}
     # U80: la batería completa (U8–U80) ya no cabe en 75 min. La prueba sola tiene su propio tope para que, si se pasa, el
     # paso falle (no se cancele) y se suban el registro y el `.xcresult`.
     timeout-minutes: 150
+    env:
+      # Tirones 2 + Fluidez pro: las clases que miden huecos entre fotogramas (en la bateria completa van aparte, en serie).
+      HITCH_CLASSES: "TironesHomeTests TironesPantallasTests FluidezProTests"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Elegir Xcode (26.2 si existe; si no, el mas nuevo)
@@ -84,7 +88,7 @@ jobs:
           xcodebuild build-for-testing -project MiBanco.xcodeproj -scheme MiBanco -configuration Debug \
             -destination "id=$UDID" -derivedDataPath build/dd \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES > build/warmup.log 2>&1 \
-            || { tail -n 60 build/warmup.log; exit 1; }
+            || { grep -E "error:" build/warmup.log | sort -u | head -n 40; tail -n 60 build/warmup.log; exit 1; }
           APP=$(ls -d build/dd/Build/Products/Debug-iphonesimulator/*.app | grep -v -- "-Runner.app" | head -1)
           echo "App: $APP"
           xcrun simctl install "$UDID" "$APP"
@@ -109,7 +113,10 @@ jobs:
             esac
             SELECT="-only-testing:MiBancoUITests/$TEST_CLASS"
           else
-            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests"
+            SELECT="-only-testing:MiBancoUITests -skip-testing:MiBancoUITests/MotionTourTests -skip-testing:MiBancoUITests/MotionTourHomeTests -skip-testing:MiBancoUITests/MotionTourScreensTests -skip-testing:MiBancoUITests/MotionTourShellTests -skip-testing:MiBancoUITests/MotionTourSecurityTests -skip-testing:MiBancoUITests/MotionTourNyxTests -skip-testing:MiBancoUITests/MotionTourAnimacionesTests"
+            # Tirones 2: las pruebas de tirones miden huecos entre fotogramas y con otro simulador al lado los huecos son del
+            # Mac: no van en esta fase en paralelo, sino despues, en serie (paso «Pruebas de tirones, en serie»).
+            for HITCH in $HITCH_CLASSES; do SELECT="$SELECT -skip-testing:MiBancoUITests/$HITCH"; done
             # La bateria completa va en 2 simuladores salvo que se pida otro numero (experimento medido: mismas pruebas y
             # mismos resultados que en serie). Una clase sola sigue en serie, salvo que se pida `parallel_workers`.
             PARALLEL_WORKERS="${PARALLEL_WORKERS:-2}"
@@ -150,15 +157,45 @@ jobs:
           echo "$?" > build/status.txt
           tail -n 60 build/ui.log
           exit 0
+      # Tirones 2: en la bateria completa, las clases de tirones van despues, solas y en serie (sin otro simulador al lado
+      # que compita por el Mac), en su propio registro y su propio `.xcresult`. Con una clase sola, nada (va arriba).
+      - name: Pruebas de tirones, en serie
+        if: ${{ github.event.inputs.test_class == '' }}
+        timeout-minutes: 40
+        run: |
+          set +e
+          ONLY=""
+          for HITCH in $HITCH_CLASSES; do ONLY="$ONLY -only-testing:MiBancoUITests/$HITCH"; done
+          xcodebuild test-without-building -project MiBanco.xcodeproj -scheme MiBanco -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath build/dd -resultBundlePath build/ui-tirones.xcresult \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 600 \
+            $ONLY -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES > build/ui-tirones.log 2>&1
+          echo "$?" > build/status-tirones.txt
+          tail -n 60 build/ui-tirones.log
+          exit 0
       - name: Resumen por prueba
         if: always()
+        env:
+          TEST_CLASS: ${{ github.event.inputs.test_class }}
         run: |
           test -f build/status.txt || echo "124" > build/status.txt
+          # Tirones 2: con la bateria completa hay una segunda fase (las clases de tirones, en serie) con su registro.
+          FULL=""
+          if [ -z "$TEST_CLASS" ]; then
+            FULL=1
+            test -f build/status-tirones.txt || echo "124" > build/status-tirones.txt
+            test -f build/ui-tirones.log || touch build/ui-tirones.log
+          fi
           echo "== Resultado por prueba =="
           # Una prueba que se pasa de su tope no deja «passed/failed»: se ve por «exceeded …» y por el reinicio.
-          grep -E "^Test [Cc]ase .* (passed|failed)|exceeded execution time allowance|Restarting after unexpected exit" build/ui.log | tee build/summary.txt || true
+          grep -hE "^Test [Cc]ase .* (passed|failed)|exceeded execution time allowance|Restarting after unexpected exit" build/ui.log ${FULL:+build/ui-tirones.log} | tee build/summary.txt || true
+          echo "== Tirones (cifras de la sonda) =="
+          grep -hE "TIRONES" build/ui.log ${FULL:+build/ui-tirones.log} | grep -v "print(" || true
           { echo "### Pruebas"; echo '```'; cat build/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # R31: lo que dejó la prueba de un solo toque por pestaña (rojo o verde): del log y, si no, del xcresult.
+          # Cierre, ronda 3: las cifras de los rótulos al posarse la tarjeta (las imprime PantallasUITests, pase o no).
+          echo "== Rótulos al posarse =="
+          grep -h "PANTALLAS-ROTULOS" build/ui.log | grep -v "print(" || true
           echo "== R24: Cambio de pestaña con un solo toque =="
           grep -h "Cambio de pestaña con un solo toque" build/ui.log | sort -u > build/r24.txt || true
           if [ ! -s build/r24.txt ] && [ -d build/ui.xcresult ]; then
@@ -172,17 +209,48 @@ jobs:
             echo "== Lineas con error: de build/ui.log =="
             grep -E "error:" build/ui.log | sort -u | head -n 40 || true
           fi
+          if [ -n "$FULL" ]; then
+            echo "xcodebuild exit (tirones, en serie): $(cat build/status-tirones.txt)"
+            if [ "$(cat build/status-tirones.txt)" != "0" ]; then
+              echo "== Lineas con error: de build/ui-tirones.log =="
+              grep -E "error:" build/ui-tirones.log | sort -u | head -n 40 || true
+            fi
+          fi
+          # Tirones 2, ronda 2: el mensaje de cada fallo, leído del `.xcresult` (solo se imprime; no cambia el resultado).
+          for XR in build/ui.xcresult ${FULL:+build/ui-tirones.xcresult}; do
+            if [ -d "$XR" ]; then
+              echo "== Fallos (mensaje) de $XR =="
+              xcrun xcresulttool get test-results summary --path "$XR" 2>/dev/null | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          for f in data.get("testFailures", []):
+              print("%s :: %s" % (f.get("testIdentifierString") or f.get("testName"), f.get("failureText")))
+          ' || true
+            fi
+          done
           test "$(cat build/status.txt)" = "0"
+          if [ -n "$FULL" ]; then test "$(cat build/status-tirones.txt)" = "0"; fi
           # M6: una clase que no existe (o un filtro que no elige nada) sale con 0 y 0 pruebas: eso es rojo, no verde.
           RAN=$(grep -cE "^Test [Cc]ase .* (passed|failed)" build/ui.log || true)
           echo "Pruebas ejecutadas: ${RAN:-0}"
           if [ "${RAN:-0}" -lt 1 ]; then echo "No se ejecuto ninguna prueba (¿existe la clase pedida?)"; exit 1; fi
+          if [ -n "$FULL" ]; then
+            RAN2=$(grep -cE "^Test [Cc]ase .* (passed|failed)" build/ui-tirones.log || true)
+            echo "Pruebas ejecutadas (tirones, en serie): ${RAN2:-0}"
+            if [ "${RAN2:-0}" -lt 1 ]; then echo "No se ejecuto ninguna prueba de tirones en la fase en serie"; exit 1; fi
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
         with:
+          retention-days: 3
           name: ui-xcresult
           path: |
             build/ui.xcresult
             build/ui-primer-intento.xcresult
             build/ui.log
+            build/ui-tirones.xcresult
+            build/ui-tirones.log
           if-no-files-found: warn

@@ -196,15 +196,20 @@ public struct InterestCard: Equatable, Sendable, Identifiable {
     public let action: BriefingAction?
     /// Pie de la tarjeta en estilo secundario (U89: `investmentDataOnlyNote` en «Movimiento en inversiones»).
     public let footer: String?
+    /// Asistente y ojo: lo que dice la tarjeta con el ojo cerrado cuando nombra a una persona o un nombre sin señal de
+    /// tienda (la regla de la pantalla de bloqueo). nil: se tapan sus cifras, como siempre. Lo elige quien dibuja
+    /// (`shownBriefingParts`).
+    public let closedParts: [BriefingPart]?
 
     public init(id: String, topic: AssistantTopic, title: String, parts: [BriefingPart], action: BriefingAction? = nil,
-                footer: String? = nil) {
+                footer: String? = nil, closedParts: [BriefingPart]? = nil) {
         self.id = id
         self.topic = topic
         self.title = title
         self.parts = parts
         self.action = action
         self.footer = footer
+        self.closedParts = closedParts
     }
 }
 
@@ -346,7 +351,7 @@ private func shortfallCard(state: LedgerState, book: AccountBook, now: Date, cal
         guard !isDismissed(id) else { continue }
         let line = shortfallLine(id: id, shortfall: s, now: now, calendar: calendar)
         let card = InterestCard(id: id, topic: .shortfall, title: "Falta saldo para un cobro",
-                                parts: line.parts, action: line.action)
+                                parts: line.parts, action: line.action, closedParts: line.closedParts)
         return ScoredCard(card: card, basePriority: 100, isSevere: true)
     }
 
@@ -440,11 +445,18 @@ private func subscriptionChangeCard(state: LedgerState, now: Date, calendar: Cal
         let diff = abs(sub.amountCents - before)
         let up = sub.amountCents > before
         let movementID = matchingMovement(for: sub)?.id
+        // Asistente y ojo (C1): con el ojo cerrado, sin el nombre de una persona ni uno sin señal de tienda.
+        let change = up ? "subido" : "bajado"
+        let closed: [BriefingPart]? = switch sub.counterparty {
+        case .person?: [.text("Un pago mensual a una persona ha \(change) de precio.")]
+        case .unnamed?: [.text("Una suscripción ha \(change) de precio.")]
+        case .shop?, nil: nil
+        }
         return InterestCard(
             id: id, topic: .subscriptionPriceChange, title: "Cambio en una suscripción",
-            parts: [.text("\(clippedName(sub.merchant)) ha \(up ? "subido" : "bajado") "), .amount(diff),
+            parts: [.text("\(clippedName(sub.merchant)) ha \(change) "), .amount(diff),
                     .text(": ahora son "), .amount(sub.amountCents), .text(" al mes.")],
-            action: movementID.map(BriefingAction.openMovement))
+            action: movementID.map(BriefingAction.openMovement), closedParts: closed)
     }
     return nil
 }
@@ -478,11 +490,17 @@ private func unusualPaymentCard(state: LedgerState, now: Date, calendar: Calenda
         let id = "unusualPayment|\(m.id.uuidString)"
         guard !isDismissed(id) else { continue }
         let name = clippedName(m.displayMerchant ?? m.merchant ?? m.bank.displayName)
+        // Asistente y ojo (C1): la regla de la pantalla de bloqueo para el nombre con el ojo cerrado.
+        let closed: [BriefingPart]? = switch lockScreenCounterparty(for: m) {
+        case .person: [.text("Un pago a una persona más alto de lo habitual.")]
+        case .unnamed: [.text("Un pago más alto de lo habitual.")]
+        case .shop: nil
+        }
         return InterestCard(
             id: id, topic: .unusualPayment, title: "Pago poco habitual",
             parts: [.text("\(name): "), .amount(abs(m.amountCents)),
                     .text(". Sueles gastar unos "), .amount(hit.usual), .text(".")],
-            action: .openMovement(m.id))
+            action: .openMovement(m.id), closedParts: closed)
     }
     return nil
 }

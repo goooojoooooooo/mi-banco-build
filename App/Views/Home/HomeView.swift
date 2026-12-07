@@ -9,8 +9,8 @@ struct HomeView: View {
     let model: LedgerModel
     let portfolio: PortfolioModel
     let accountBook: AccountBookModel
-    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada.
-    var isVisible = true
+    /// Lo que cambia sin cambiar lo que Inicio enseña (regla 10a): si Inicio está delante y lo que hace al tocar.
+    let front: HomeFront
     /// Sube al arrancar (tras la marca) y al desbloquear: Inicio se monta por capas.
     var revealToken = 0
     /// Origen de la transición de zoom fila → hoja. La hoja la presenta `RootView` (una sola hoja en toda la app,
@@ -18,16 +18,21 @@ struct HomeView: View {
     let zoom: Namespace.ID
     /// Hay una hoja de movimiento abierta: la llegada no mueve nada debajo.
     var detailOpen = false
-    let openDetail: (UUID) -> Void
-    let openPosition: (String) -> Void
-    let openMoveMoney: (MoveRequest) -> Void
-    let openBriefing: () -> Void
-    let shareText: (String) -> Void
-    let openSettings: (BankID?) -> Void
-    var openBankSettings: (BankID) -> Void = { _ in }
-    let openInvestmentsSettings: () -> Void
-    let openAccounts: () -> Void
     @Binding var selectCardRequest: AccountCard?
+
+    /// false mientras se ve otra pestaña o con el bloqueo delante: la llegada no suena ni habla ni mueve nada. Solo se
+    /// lee al pasar algo (nunca al evaluar `body`: lo que depende de ello en pantalla lo lleva `HomeFrontWatch`).
+    private var isVisible: Bool { front.visible }
+    // Cada uno llama a lo que tenga la caja AL TOCAR (no a lo de cuando se evaluó Inicio).
+    private var openDetail: (UUID) -> Void { { [front] in front.openDetail($0) } }
+    private var openPosition: (String) -> Void { { [front] in front.openPosition($0) } }
+    private var openMoveMoney: (MoveRequest) -> Void { { [front] in front.openMoveMoney($0) } }
+    private var openBriefing: () -> Void { { [front] in front.openBriefing() } }
+    private var shareText: (String) -> Void { { [front] in front.shareText($0) } }
+    private var openSettings: (BankID?) -> Void { { [front] in front.openSettings($0) } }
+    private var openBankSettings: (BankID) -> Void { { [front] in front.openBankSettings($0) } }
+    private var openInvestmentsSettings: () -> Void { { [front] in front.openInvestmentsSettings() } }
+    private var openAccounts: () -> Void { { [front] in front.openAccounts() } }
 
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
@@ -38,7 +43,7 @@ struct HomeView: View {
 
     @State private var motion = HomeMotion()
     /// La inclinación del teléfono que mueve la tarjeta de delante y su brillo. Solo lee los sensores mientras
-    /// `tiltRuns` (Inicio a la vista, la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
+    /// Inicio está delante y `tiltOthers` (la tarjeta en pantalla, app activa, efectos ricos); si no, se para.
     @State private var tilt = MotionTilt()
     /// Tirar para actualizar (indicador de titanio).
     @State private var refresh = TitaniumRefreshState()
@@ -68,8 +73,12 @@ struct HomeView: View {
     @State private var toastTask: Task<Void, Never>?
     /// La fila abierta por deslizamiento (solo una a la vez).
     @State private var openRow: UUID?
+    /// Lo que hacen las filas al tocarlas, siempre con lo de ahora (las filas no se rehacen si enseñan lo mismo).
+    @State private var rowActions = RowActions()
     /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
     @State private var fan: WalletFanRequest?
+    /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
+    @State private var fanRemoval: Task<Void, Never>?
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
@@ -162,9 +171,10 @@ struct HomeView: View {
             }
             if searching {
                 SearchResults(index: snapshot.searchIndex, logoDomains: snapshot.logoDomains,
-                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom, onOpen: open)
+                              ownTransfers: snapshot.ownTransfers, query: query, zoom: zoom,
+                              onOpen: { [rowActions] in rowActions.open($0) })
             } else if snapshot.total != nil || portfolio.hasPositions {
-                CardCarousel(snapshot: snapshot, links: model.state.links, cards: cards,
+                CardCarousel(snapshot: snapshot, links: model.homeLinks, cards: cards,
                              portfolioSummary: portfolio.summary,
                              portfolioLastImport: portfolio.portfolio.lastImport,
                              selection: $selection, flipped: $flipped, motion: motion,
@@ -189,6 +199,8 @@ struct HomeView: View {
         }
         // Una fila nueva: las demás le hacen sitio con el muelle de fila (con Reducir movimiento, sin animación).
         .animation(kit.reduce ? nil : kit.animation(.row), value: firstRowID)
+        // Remunerada 2: aparece o se va «N traspasos por confirmar» en «Todo»: tarjetas y lista se recolocan con el mismo muelle.
+        .animation(kit.reduce ? nil : kit.animation(.row), value: snapshot.savingsToConfirm.isEmpty)
         // Abrir o cerrar la búsqueda cambia las piezas en el acto (ningún muelle mueve la maquetación) y lo nuevo se
         // funde (`SearchSwapFade`).
         .transaction(value: searching) { $0.animation = nil }
@@ -259,10 +271,13 @@ struct HomeView: View {
             // Línea C (lote final, carcasa): con el abanico abierto la barra de pestañas no queda encima de él.
             .toolbar(fan == nil ? .automatic : .hidden, for: .tabBar)
             #if DEBUG
-            .overlay(alignment: .topLeading) {
+            // Detrás (no encima): así van los primeros en el orden de accesibilidad y la consulta de la prueba que los lee
+            // (que corre en el hilo principal de la app, dentro de la ventana medida) se para en ellos sin recorrer Inicio.
+            .background(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     HomeProbeElement()
                     DrawnTextAuditProbe()
+                    PerfProbeElement()
                 }
                 .allowsHitTesting(false)
             }
@@ -321,7 +336,7 @@ struct HomeView: View {
             }
             // El modelo publica el movimiento un instante después de anunciar la llegada: entonces la cifra rueda, la
             // tarjeta enseña su ✓ y la fila cae.
-            .onChange(of: model.state.movements.count) { _, _ in landArrival() }
+            .onChange(of: model.movementCount) { _, _ in landArrival() }
             .onChange(of: revealToken) { _, _ in assemble() }
     }
 
@@ -329,9 +344,6 @@ struct HomeView: View {
     /// abanico se quita en el acto (nada se queda encima del bloqueo ni en la captura del selector de apps).
     private func withFrontReactions<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: isVisible) { _, visible in
-                if !visible { leaveFront() }
-            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { leaveFront() }
             }
@@ -351,17 +363,27 @@ struct HomeView: View {
     /// La inclinación solo se lee con Inicio a la vista de verdad; en cualquier otro caso los sensores se paran.
     private func withTilt<V: View>(_ view: V) -> some View {
         view
-            .onChange(of: tiltRuns, initial: true) { _, runs in
-                if runs { tilt.start() } else { tilt.stop() }
-                #if DEBUG
-                HomeProbe.shared.tiltRunning = runs
-                #endif
+            // Inicio delante (`front.visible`) lo lee solo esta pieza: cambiar de pestaña no vuelve a evaluar Inicio.
+            .background {
+                HomeFrontWatch(front: front, others: tiltOthers, onLeave: { leaveFront() }) { runs in
+                    if runs { tilt.start() } else { tilt.stop() }
+                    #if DEBUG
+                    HomeProbe.shared.tiltRunning = runs
+                    #endif
+                }
             }
             .onDisappear { tilt.stop() }
     }
 
     var body: some View {
-        let snapshot = model.snapshot
+        // Tirones 2, ronda 2: solo lo que enseña Inicio (un presupuesto o un aviso no lo vuelven a evaluar).
+        let snapshot = model.homeSnapshot
+        // Lo que hacen las filas al tocarlas, con lo de esta evaluación (antes de construir ninguna fila).
+        let _ = rowActions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
+                                  flag: { id, flagged in flag(id, flagged) })
+        #if DEBUG
+        let _ = PerfProbe.shared.noteHomeBody()
+        #endif
         let reacting = withFrontReactions(withArrivalReactions(withSelectionReactions(withFeedback(layered(snapshot)))))
         withTilt(reacting)
             .task(id: snapshot.logoDomains.count) {
@@ -383,9 +405,10 @@ struct HomeView: View {
         }
         // Solo la lista de Inicio lleva filas deslizables (ni el estado vacío ni la búsqueda).
         let rowBinding: Binding<UUID?>? = swipes ? $openRow : nil
-        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { id, flagged in flag(id, flagged) } : nil
+        let actions = rowActions
+        let onFlag: ((UUID, Bool) -> Void)? = swipes ? { actions.flag($0, $1) } : nil
         return ListEntryView(entry: entry, logoDomain: domain, isFresh: fresh, zoom: zoom,
-                             onOpen: { id in self.open(id) }, onDeleteUnread: { id in deleteUnread(id) },
+                             onOpen: { actions.open($0) }, onDeleteUnread: { actions.deleteUnread($0) },
                              openRow: rowBinding, onFlag: onFlag)
     }
 
@@ -397,11 +420,12 @@ struct HomeView: View {
         return !typeSize.isAccessibilitySize
     }
 
-    /// Cuándo se leen los sensores de inclinación: Inicio delante (ni otra pestaña ni el bloqueo), la app activa, la
+    /// Cuándo se leen los sensores de inclinación, además de con Inicio delante (ni otra pestaña ni el bloqueo, eso lo
+    /// mira `HomeFrontWatch`): la app activa, la
     /// tarjeta en pantalla (la lista no la ha tapado al subir), sin búsqueda, hoja ni abanico encima, y con efectos
     /// ricos (ni Reducir movimiento ni Bajo consumo).
-    private var tiltRuns: Bool {
-        isVisible && scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
+    private var tiltOthers: Bool {
+        scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
     }
 
     // MARK: - Lista que sigue a la tarjeta
@@ -476,7 +500,13 @@ struct HomeView: View {
         guard !searching else { return }
         #if DEBUG
         HomeProbe.shared.assemblies += 1
+        // Tirones (`-MiBancoDemoPerfProbe`, `-MiBancoDemoOpenSync`): la medida empieza con el montaje.
+        PerfProbe.shared.markReveal()
+        model.demoSimulateOpen()
+        model.demoRaceArrival()
         #endif
+        // Lo ya leído del almacén (o el día nuevo) se publica ANTES de la entrada, nunca a mitad (ronda 1, I1).
+        model.prepareForEntrance()
         beginEntrance(.assembly)
         #if DEBUG
         // Solo demo (`-MiBancoDemoEyeOpensMidBuild`): el ojo se abre a mitad del montaje, como con el botón.
@@ -498,6 +528,12 @@ struct HomeView: View {
         let token = entrance.token + 1
         entrance = Entrance(token: token, active: true, scope: scope)
         let window = kit.seconds(1.4)
+        // Tirones: mientras Inicio se monta, lo que traigan el almacén y los bancos espera a que acabe la entrada para
+        // publicarse (se lee igual, aparte). Con Reducir movimiento o solo fundidos no hay entrada por capas: no se espera.
+        if scope == .assembly {
+            let fadesOnly = kit.reduce || LaunchTimeline(kit).style == .fade
+            model.holdBackgroundUpdates(for: ReloadGate.entranceHold(entranceSeconds: window, fadesOnly: fadesOnly))
+        }
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }
@@ -508,21 +544,13 @@ struct HomeView: View {
     /// carrusel se desliza hasta ella, y la lista vuelve arriba. Lo demás pasa cuando el movimiento ya está en el
     /// libro (`landArrival`).
     private func choreograph(_ arrival: Arrival) {
-        freshID = arrival.id
-        awaitedArrival = arrival
-        awaitedAt = AppClock.now
+        // La caducidad no depende de que el libro vuelva a cambiar: pasado el plazo sin aterrizar, la fila deja de
+        // estar marcada como nueva (nunca un fondo y un ✓ fijos horas después).
+        arrivalSteps.announce(arrival)
         #if DEBUG
         HomeProbe.shared.arrivalsAnnounced += 1
         #endif
         defer { landArrival() }
-        // La caducidad no depende de que el libro vuelva a cambiar: pasado el plazo sin aterrizar, la fila deja de
-        // estar marcada como nueva (nunca un fondo y un ✓ fijos horas después).
-        let id = arrival.id
-        let window = kit.pause(ArrivalWindow.lifetime)
-        Task {
-            try? await Task.sleep(for: .seconds(window))
-            if awaitedArrival?.id == id { expireArrival(id) }
-        }
         guard isVisible, scenePhase == .active else { return }
         if UIAccessibility.isVoiceOverRunning {
             let what = arrival.amountCents < 0 ? "pago de" : "ingreso de"
@@ -552,21 +580,7 @@ struct HomeView: View {
     /// `ArrivalHeroEffect`. Una llegada cuyo movimiento no aparece a tiempo caduca (`ArrivalWindow`): nunca aterriza
     /// minutos después con otro cambio del libro.
     private func landArrival() {
-        guard let arrival = awaitedArrival else { return }
-        guard ArrivalWindow.isOpen(announcedAt: awaitedAt, now: AppClock.now, timeMultiplier: kit.timeMultiplier) else {
-            expireArrival(arrival.id)
-            return
-        }
-        guard model.movement(arrival.id) != nil else { return }
-        awaitedArrival = nil
-        let id = arrival.id
-        let hold = kit.seconds(1.6)
-        let fade = kit.seconds(0.3)
-        Task {
-            try? await Task.sleep(for: .seconds(hold))
-            guard freshID == id else { return }
-            withAnimation(.easeOut(duration: fade)) { freshID = nil }
-        }
+        guard let arrival = arrivalSteps.land() else { return }
         guard isVisible, scenePhase == .active, !searching, !detailOpen, fan == nil else { return }
         // La tarjeta del banco si está delante; si no, «Todo» (si es la que está delante).
         let target = AccountCard(bank: arrival.bank)
@@ -575,12 +589,10 @@ struct HomeView: View {
         pulse = ArrivalPulse(token: pulse.token + 1, card: front, amountCents: arrival.amountCents)
     }
 
-    /// La llegada caduca sin aterrizar: ni insignia ni fila nueva; si la fila ya estaba marcada, se apaga en 0,3 s.
-    private func expireArrival(_ id: UUID) {
-        awaitedArrival = nil
-        if freshID == id {
-            withAnimation(.easeOut(duration: kit.seconds(0.3))) { freshID = nil }
-        }
+    /// Los pasos comunes de la llegada (anunciar, aterrizar, apagar, caducar), los mismos que en la pantalla de un
+    /// banco: ver `FreshArrivalSteps`. Una llegada que caduca sin aterrizar no deja ni insignia ni fila nueva.
+    private var arrivalSteps: FreshArrivalSteps {
+        FreshArrivalSteps(model: model, motion: kit, freshID: $freshID, awaited: $awaitedArrival, announcedAt: $awaitedAt)
     }
 
     // MARK: - Tirar para actualizar
@@ -623,6 +635,8 @@ struct HomeView: View {
     /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta.
     private func openFan() {
         guard fan == nil, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
+        fanRemoval?.cancel()
+        fanRemoval = nil
         openRow = nil
         flipped = nil
         fan = WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame)
@@ -631,10 +645,21 @@ struct HomeView: View {
     /// Una tarjeta del abanico: la de un banco abre su pantalla (el vuelo ya está apuntado); «Todo» e «Inversiones»
     /// se quedan delante en el carrusel.
     private func pickFromFan(_ card: AccountCard) {
-        fan = nil
         if let bank = card.bank {
             openBankSettings(bank)
+            // Con Reducir movimiento la pantalla del banco entra con un fundido: el abanico se queda debajo hasta que
+            // acaba (un fundido cruzado del abanico al banco; antes Inicio asomaba entre los dos).
+            guard kit.reduce else { fan = nil; return }
+            let wait = kit.fadeDuration
+            fanRemoval?.cancel()
+            fanRemoval = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                fan = nil
+                fanRemoval = nil
+            }
         } else {
+            fan = nil
             withAnimation(kit.reduce ? nil : kit.animation(.snap)) { selection = card }
         }
     }
@@ -808,6 +833,7 @@ private struct SearchSwapFade: ViewModifier {
     func body(content: Content) -> some View {
         let fade = motion.seconds(0.22)
         content.keyframeAnimator(initialValue: 1.0, trigger: searching) { view, opacity in
+            let _ = ScreenMotion.note(.animation, when: opacity != 1)
             view.opacity(opacity)
         } keyframes: { _ in
             KeyframeTrack {

@@ -6,13 +6,18 @@ import MiBancoCore
 /// o salir) y traza un ✓. Los límites y las medias salen del snapshot; esta vista no calcula nada de gasto.
 struct BudgetsView: View {
     let model: LedgerModel
+    /// Petición opcional desde Nyx («Poner un presupuesto»): desplaza a esa categoría y rellena el importe sugerido.
+    var prefill: BudgetPrefillRequest? = nil
 
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var texts: [BudgetScope: String] = [:]
     @State private var dirty: Set<BudgetScope> = []
+    @State private var prefilledScope: BudgetScope?
+    @State private var appliedPrefillToken: UUID?
     @State private var errors: [BudgetScope: String] = [:]
     @State private var savedFlash: Set<BudgetScope> = []
     @State private var saveTick = 0
@@ -25,44 +30,54 @@ struct BudgetsView: View {
     private static let scopes: [BudgetScope] = [.month] + SpendingCategory.allCases.filter { $0 != .sinCategoria }.map { .category($0) }
 
     var body: some View {
+        #if DEBUG
+        let _ = PerfProbe.shared.journeyMark("presupuestos")
+        #endif
         let snapshot = model.snapshot
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(Array(Self.scopes.enumerated()), id: \.element) { i, scope in
-                        row(scope, index: i, snapshot: snapshot)
-                        if i < Self.scopes.count - 1 {
-                            // Desde el texto de la fila (o el borde, en tamaños de accesibilidad) hasta el margen de 16 pt.
-                            Rectangle().fill(Theme.separator).frame(height: 0.5)
-                                .padding(.leading, typeSize.isAccessibilitySize ? 16 : 70)
-                                .padding(.trailing, 16)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(Self.scopes.enumerated()), id: \.element) { i, scope in
+                            row(scope, index: i, snapshot: snapshot)
+                                .id(scope)
+                            if i < Self.scopes.count - 1 {
+                                // Desde el texto de la fila (o el borde, en tamaños de accesibilidad) hasta el margen de 16 pt.
+                                Rectangle().fill(Theme.separator).frame(height: 0.5)
+                                    .padding(.leading, typeSize.isAccessibilitySize ? 16 : 70)
+                                    .padding(.trailing, 16)
+                            }
                         }
                     }
-                }
-                .background(Theme.grouped, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.top, Theme.Space.small)
+                    .background(Theme.grouped, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.top, Theme.Space.small)
 
-                Text("Deja el campo vacío para quitar el límite. Te avisamos al 80 % y cuando te pasas. El aviso llega con los pagos al instante (notificaciones y Wallet); lo que solo entra por una importación o una sincronización cuenta en las barras, pero no avisa.")
-                    .titan(.caption)
-                    .foregroundStyle(Theme.label3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 36)
-                    .padding(.top, Theme.Space.row)
-                    .accessibilityIdentifier("presupuestos.pie")
+                    Text("Deja el campo vacío para quitar el límite. Te avisamos al 80 % y cuando te pasas. El aviso llega con los pagos al instante (notificaciones y Wallet); lo que solo entra por una importación o una sincronización cuenta en las barras, pero no avisa.")
+                        .titan(.caption)
+                        .foregroundStyle(Theme.label3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 36)
+                        .padding(.top, Theme.Space.row)
+                        .accessibilityIdentifier("presupuestos.pie")
+                }
+                .padding(.bottom, Theme.Space.section)
             }
-            .padding(.bottom, Theme.Space.section)
-        }
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .background(Theme.canvas.ignoresSafeArea())
-        .navigationTitle("Presupuestos")
-        .navigationBarTitleDisplayMode(.large)
-        .assemblesOnFirstAppear()
-        .onAppear {
-            restoreDrafts()
-            refreshUntouched()
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.canvas.ignoresSafeArea())
+            .navigationTitle("Presupuestos")
+            .navigationBarTitleDisplayMode(.large)
+            .assemblesOnFirstAppear()
+            .onAppear {
+                restoreDrafts()
+                refreshUntouched()
+                applyPrefill(proxy: proxy)
+            }
+            .onChange(of: prefill?.token) { _, _ in
+                applyPrefill(proxy: proxy)
+            }
         }
         .onChange(of: model.state.budgets) { _, _ in refreshUntouched() }
         .onChange(of: focused) { old, _ in
@@ -80,7 +95,19 @@ struct BudgetsView: View {
             still.disablesAnimations = true
             withTransaction(still) { focused = nil }
         }
-        .onDisappear { for scope in dirty { commit(scope) } }
+        .onChange(of: model.lastAsideSaveFailure) { _, failure in
+            guard case .budget(let scope, let draft) = failure?.tag else { return }
+            savedFlash.remove(scope)
+            texts[scope] = draft
+            dirty.insert(scope)
+            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
+            errorTick += 1
+        }
+        .onDisappear {
+            // N-2: si ya falló al guardar en disco, su borrador queda en `model.budgetDrafts` para `restoreDrafts()`
+            // sin reintentar en silencio ni enseñar ✓ al salir.
+            for scope in dirty where errors[scope] != Self.saveFailedText { commit(scope) }
+        }
         .sensoryFeedback(.success, trigger: saveTick)
         .sensoryFeedback(.error, trigger: errorTick)
     }
@@ -117,9 +144,13 @@ struct BudgetsView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                let saved = savedFlash.contains(scope)
                 AmountField(id: scope, text: binding(scope), focused: $focused, placeholder: "Sin límite",
-                            label: barName, identifier: identifier(scope), saved: savedFlash.contains(scope),
+                            label: barName, identifier: identifier(scope), saved: saved,
                             stacked: stacked, onSubmit: { commit(scope) })
+                    // El ✓ entra rápido y se va en 0,3 s. Tirones 2, ronda 2: la curva va aquí, no en un `withAnimation`
+                    // aparte al guardar, que era otra pasada entera de esta pantalla en el mismo fotograma.
+                    .animation(saved ? Theme.Motion.quick : .easeOut(duration: 0.3), value: saved)
                     .padding(.leading, stacked ? 54 : 0)
             }
             if let error = errors[scope] {
@@ -190,9 +221,12 @@ struct BudgetsView: View {
         })
     }
 
+    /// Tirones 2, ronda 2: solo escribe lo que cambia (al guardar se refrescan los campos sin tocar; reescribir el
+    /// mismo texto en todos era otra pasada entera de esta pantalla en el fotograma del guardado).
     private func refresh(_ scope: BudgetScope) {
-        texts[scope] = limit(scope).map { formatEUR($0) } ?? ""
-        errors[scope] = nil
+        let shown = limit(scope).map { formatEUR($0) } ?? ""
+        if texts[scope] != shown { texts[scope] = shown }
+        if errors[scope] != nil { errors[scope] = nil }
     }
 
     /// Lo que quedó mal escrito la última vez vuelve a su campo, con su error, sin guardarse.
@@ -205,11 +239,30 @@ struct BudgetsView: View {
     }
 
     private func refreshUntouched() {
-        for scope in Self.scopes where !dirty.contains(scope) && focused != scope { refresh(scope) }
+        for scope in Self.scopes where !dirty.contains(scope) && focused != scope && prefilledScope != scope { refresh(scope) }
+    }
+
+    private func applyPrefill(proxy: ScrollViewProxy) {
+        guard let prefill, appliedPrefillToken != prefill.token else { return }
+        appliedPrefillToken = prefill.token
+        let scope = BudgetScope.category(prefill.category)
+        if let suggested = prefill.suggestedCents, suggested > 0 {
+            texts[scope] = formatEUR(suggested)
+            errors[scope] = nil
+            prefilledScope = scope
+        }
+        Task { @MainActor in
+            // Ronda 1 (m-3): tiempos de `\.motion`; con Reducir movimiento, sin recorrido.
+            try? await Task.sleep(for: .seconds(motion.pause(0.15)))
+            withAnimation(motion.reduce ? nil : motion.animation(.snap)) {
+                proxy.scrollTo(scope, anchor: .center)
+            }
+        }
     }
 
     private func commit(_ scope: BudgetScope) {
-        guard dirty.contains(scope) else { return refresh(scope) }
+        guard dirty.contains(scope) || prefilledScope == scope else { return refresh(scope) }
+        prefilledScope = nil
         let text = (texts[scope] ?? "").trimmingCharacters(in: .whitespaces)
         // Vacío, 0 o un texto sin cifras («€», « €», «,») quita el presupuesto (R32).
         let cents: Int?
@@ -224,15 +277,16 @@ struct BudgetsView: View {
             model.budgetDrafts[scope] = text
             return
         }
-        model.budgetDrafts[scope] = nil
-        if cents == limit(scope) {
+        // N-2: si hay un fallo de guardado pendiente (o borrador), nunca descartar el reintento frente al valor optimista.
+        if cents == limit(scope), errors[scope] == nil, model.budgetDrafts[scope] == nil {
             dirty.remove(scope)
             return refresh(scope)
         }
+        model.budgetDrafts[scope] = nil
         do {
             switch scope {
-            case .month: try model.setMonthlyBudget(cents)
-            case .category(let c): try model.setBudget(cents, for: c)
+            case .month: try model.setMonthlyBudget(cents, draft: text)
+            case .category(let c): try model.setBudget(cents, for: c, draft: text)
             }
             dirty.remove(scope)
             refresh(scope)
@@ -247,11 +301,11 @@ struct BudgetsView: View {
 
     /// ✓ trazado 1,4 s junto al campo.
     private func flashSaved(_ scope: BudgetScope) {
-        withAnimation(Theme.Motion.quick) { _ = savedFlash.insert(scope) }
+        savedFlash.insert(scope)
         saveTick += 1
         Task {
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.3)) { _ = savedFlash.remove(scope) }
+            savedFlash.remove(scope)
         }
     }
 }

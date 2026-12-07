@@ -3,6 +3,7 @@ import MiBancoCore
 import Observation
 import Security
 import UIKit
+import UserNotifications
 
 extension Notification.Name {
     /// Un banco actualizó el libro. Distinta de `ledgerDidChange` (avisos e intents): esa puede traer una "llegada"
@@ -79,7 +80,7 @@ final class BankSyncStatus {
 /// Una sola consulta a la vez en toda la app (al abrir, en segundo plano, a mano o tras conectar): una segunda llamada
 /// mientras hay una en marcha no arranca otra; si era "tras conectar", queda apuntada y se hace al terminar la actual.
 /// Las decisiones (qué bancos, cuándo, el problema de un fallo) son de Core; aquí solo se ejecutan.
-/// Nunca publica avisos: no usa ningún tipo que publique notificaciones.
+/// Nunca publica avisos: no usa ningún tipo que publique notificaciones (solo quita un «por revisar» ya resuelto).
 actor BankSync {
     static let shared = BankSync()
 
@@ -153,6 +154,28 @@ actor BankSync {
 
     func dropQueuedOpen() { queuedOpen = false }
 
+    /// Integración ronda 2 (N2): entrega lo apuntado que la tarea en marcha ya no va a hacer a una tarea nueva (sin la
+    /// cancelación de la consulta del aviso). Primero los «tras conectar», luego la apertura; si al llegar hay otra
+    /// consulta en marcha, `refresh` lo vuelve a apuntar en ella.
+    private func handOverQueued() {
+        let afterConnect = queuedAfterConnect.sorted { $0.key.rawValue < $1.key.rawValue }
+        let open = queuedOpen
+        queuedAfterConnect = [:]
+        queuedOpen = false
+        guard !afterConnect.isEmpty || open else { return }
+        Task {
+            for (bank, unlocked) in afterConnect {
+                _ = await self.refresh(trigger: .afterConnect, only: bank, isUnlocked: unlocked)
+            }
+            if open, await MainActor.run(body: { BankSync.ownerIsPresent }) {
+                _ = await self.refresh(trigger: .appOpen, isUnlocked: true)
+            }
+        }
+    }
+
+    /// Remunerada 2 ronda 4: hay una consulta en marcha, de cualquier banco (quien la necesite después espera a que acabe).
+    var isBusy: Bool { running }
+
     /// Un banco se conectó, renovó o desconectó: se rehacen los avisos de caducidad y, si sigue conectado, se consulta.
     func linkDidChange(_ bank: BankID?, isUnlocked: Bool = true) async {
         await rescheduleReminders()
@@ -161,8 +184,21 @@ actor BankSync {
     }
 
     func refresh(trigger: SyncTrigger, only bank: BankID? = nil, isUnlocked: Bool = true) async -> [BankID: SyncOutcome] {
+        #if DEBUG
+        IdleWarmup.noteSideEffect(.refresh)
+        #endif
         guard Self.isEnabled else { return [:] }
         let banks = bank.map { [$0] } ?? BankID.allCases
+        // Integración ronda 1: la consulta de un aviso va con tope de tiempo y puede cancelarse; una apertura o un «tras
+        // conectar» que llegan mientras tanto no se apuntan dentro de ella (se perderían con el corte): esperan a que
+        // termine (como mucho 30 s) y se hacen en su propia tarea.
+        if running, runningTrigger == .notice, trigger == .appOpen || trigger == .afterConnect {
+            var waited = 0
+            while running, waited < 120, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                waited += 1
+            }
+        }
         if running {
             if trigger == .afterConnect {
                 for b in banks { queuedAfterConnect[b] = (queuedAfterConnect[b] ?? false) || isUnlocked }
@@ -183,15 +219,11 @@ actor BankSync {
 
         var results = await runBanks(banks, trigger: trigger, isUnlocked: isUnlocked)
         // Lo que pidieron "tras conectar" mientras tanto, ya sin nadie más en marcha.
-        while !queuedAfterConnect.isEmpty, !Task.isCancelled {
-            let next = queuedAfterConnect.sorted { $0.key.rawValue < $1.key.rawValue }
-            queuedAfterConnect = [:]
-            for (queuedBank, queuedUnlocked) in next {
-                if Task.isCancelled { break }
-                results.merge(await runBanks([queuedBank], trigger: .afterConnect, isUnlocked: queuedUnlocked)) { _, new in new }
-            }
+        // Uno a uno: si esta tarea se cancela, lo que queda sigue apuntado y se entrega al final (abajo).
+        while !Task.isCancelled, let next = queuedAfterConnect.sorted(by: { $0.key.rawValue < $1.key.rawValue }).first {
+            queuedAfterConnect[next.key] = nil
+            results.merge(await runBanks([next.key], trigger: .afterConnect, isUnlocked: next.value)) { _, new in new }
         }
-        queuedAfterConnect = [:]
         // La apertura que llegó mientras tanto: una sola (`queuedOpen` es un sí o no) y solo si el dueño sigue delante
         // (primer plano y sin bloqueo); si se fue, `ownerLeft` la quitó y `runBanks` lo vuelve a comprobar.
         if queuedOpen, !Task.isCancelled {
@@ -199,8 +231,12 @@ actor BankSync {
             runningTrigger = .appOpen
             results.merge(await runBanks(BankID.allCases, trigger: .appOpen, isUnlocked: true)) { _, new in new }
         }
-        queuedOpen = false
         await rescheduleReminders()
+        // Integración ronda 2 (N2): lo que siga apuntado (esta tarea era la consulta de un aviso y saltó su tope de 20 s,
+        // o llegó durante la última espera) nunca se pierde: va a una tarea nueva, que no es la cancelada. Se hace tras
+        // el último `await`, así nada puede apuntarse entre esta entrega y el final. La apertura vuelve a exigir al dueño
+        // delante (primer plano y sin bloqueo) en `runBanks`; «tras conectar» conserva su `isUnlocked`.
+        handOverQueued()
         return results
     }
 
@@ -238,10 +274,10 @@ actor BankSync {
         // Ronda 1 (I3): una apertura (también la apuntada) solo consulta con el dueño delante AHORA; nada de red antes.
         if trigger == .appOpen, !(await MainActor.run { BankSync.ownerIsPresent }) { return [:] }
 
-        // En segundo plano NUNCA se construyen ni se envían cabeceras PSU; con usuario presente, solo en primer plano
-        // y con el bloqueo superado.
+        // En segundo plano y por un aviso (Integración: el dueño no está delante) NUNCA se construyen ni se envían
+        // cabeceras PSU; con usuario presente, solo en primer plano y con el bloqueo superado.
         let availablePSU: [String: String]
-        if trigger == .background {
+        if trigger == .background || trigger == .notice {
             availablePSU = [:]
         } else {
             let active = await MainActor.run { UIApplication.shared.applicationState == .active }
@@ -267,11 +303,25 @@ actor BankSync {
             }
         }
         let hasPSUByBank = Dictionary(uniqueKeysWithValues: banks.map { ($0, psuByBank[$0] != nil) })
+        // Integración ronda 1: sin el dueño (aviso, segundo plano), ¿acepta el banco su presencia cuando abre la app? Sus
+        // aperturas no gastan del cupo y lo de sin el dueño se reparte distinto (`SyncPolicy`). Las consultas siguen
+        // saliendo sin cabeceras.
+        var presenceAccepted: [BankID: Bool] = [:]
+        if trigger == .notice || trigger == .background {
+            let available = Self.localPSUHeaders()
+            for bank in banks where links[bank] != nil {
+                guard let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
+                else { continue }
+                presenceAccepted[bank] = bankOpenRefreshMode(
+                    required: session.requiredPSUHeaders, available: available,
+                    presenceRefused: session.isPresenceRefused(now: Date())) == .onOpen
+            }
+        }
 
         let plans = banksToFetch(
             links: links.filter { banks.contains($0.key) }, trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
             oldestPending: oldestPending(in: loaded, calendar: calendar),
-            hasPSUHeaders: hasPSUByBank)
+            hasPSUHeaders: hasPSUByBank, presenceAccepted: presenceAccepted)
         let planned = Dictionary(uniqueKeysWithValues: plans.map { ($0.bank, $0) })
 
         for bank in banks {
@@ -281,7 +331,7 @@ actor BankSync {
             guard planned[bank] != nil else {
                 if case let .skip(reason) = SyncPolicy.decide(
                     links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
-                    hasPSUHeaders: bankPSU != nil) {
+                    hasPSUHeaders: bankPSU != nil, presenceAccepted: presenceAccepted[bank] ?? false) {
                     results[bank] = .skipped(reason)
                 }
                 continue
@@ -292,7 +342,7 @@ actor BankSync {
             let decision = SyncPolicy.decide(
                 links[bank], trigger: trigger, now: Date(), calendar: calendar, localCalendar: local,
                 oldestPending: Ledger(state: live).oldestPendingBankRow(bank, now: Date(), calendar: calendar),
-                hasPSUHeaders: bankPSU != nil)
+                hasPSUHeaders: bankPSU != nil, presenceAccepted: presenceAccepted[bank] ?? false)
             guard case let .fetch(dateFrom, strategy) = decision else {
                 if case let .skip(reason) = decision { results[bank] = .skipped(reason) }
                 continue
@@ -313,7 +363,7 @@ actor BankSync {
         availablePSU: [String: String],
         aspspCache: inout [String: [EBASPSP]]
     ) async -> [String: String]? {
-        guard trigger != .background, !availablePSU.isEmpty else { return nil }
+        guard trigger != .background, trigger != .notice, !availablePSU.isEmpty else { return nil }
         guard let session = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil else {
             return nil
         }
@@ -529,12 +579,18 @@ actor BankSync {
         let reading = combineBalanceReadings(balances.map { chooseBalanceReading($0, fetchedAt: fetchedAt) })
 
         // 5. Una sola escritura (sin puntos de suspensión dentro): movimientos, saldo y éxito juntos.
-        let applied = try store.update { ledger in
-            ledger.applyBankFetch(
+        let written = try store.update { ledger -> (applied: BankFetchApplied?, noneLeft: Bool) in
+            let applied = ledger.applyBankFetch(
                 bank: bank, records: records, balance: reading, dateFrom: dateFrom, complete: complete,
                 fetchedAt: fetchedAt, calendar: calendar)
+            return (applied, !ledger.state.unread.contains { $0.bank == bank })
         }
-        guard let applied else { return .skipped(.notConnected) }
+        guard let applied = written.applied else { return .skipped(.notConnected) }
+        // Integración ronda 1: la consulta (al abrir, a mano, en segundo plano o por un aviso) resolvió los avisos sin
+        // importe de este banco y no queda nada suyo por revisar: fuera el «Tienes avisos por revisar» ya entregado.
+        if applied.resolvedNotices > 0, written.noneLeft {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [unreadNoticeIdentifier(bank: bank)])
+        }
         // 6. Aviso al modelo del libro: recarga sin llegada animada, sin sonido ni vibración.
         NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
         return .updated(added: applied.report.added)

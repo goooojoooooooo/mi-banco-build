@@ -724,10 +724,33 @@ final class MotionHomeTests: XCTestCase {
     /// sus acciones dejan de existir.
     func testScrollingTheListClosesTheOpenRow() throws {
         launchHome(["-MiBancoDemoCardElements"])
-        let row = firstRow()
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "No hay filas")
-        let other = app.buttons.matching(identifier: "movementRow").element(boundBy: 1)
-        XCTAssertTrue(other.waitForExistence(timeout: 5), "Falta una segunda fila")
+        XCTAssertTrue(firstRow().waitForExistence(timeout: 8), "No hay filas")
+        // Nyx fase 2, ronda 3 (47185741015): la franja de Nyx ya no deja pasar toques a la fila que tapa, y la segunda
+        // fila estaba detrás de ella, así que el arrastre empezaba sobre la franja. La lista se sube antes (sin ninguna
+        // fila abierta) hasta que haya dos filas a la vista, encima de la franja; lo que se mira es lo mismo.
+        let rows = app.buttons.matching(identifier: "movementRow")
+        let window = app.windows.firstMatch.frame
+        func stripTop() -> CGFloat {
+            let probe = app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").firstMatch
+            let n = ((probe.exists ? probe.value as? String : nil) ?? "").split(separator: ";").compactMap { Double($0) }
+            return n.count == 6 ? CGFloat(n[1]) : window.maxY - 170
+        }
+        func visibleRowIndices() -> [Int] {
+            let top = stripTop() - 4
+            return rows.allElementsBoundByIndex.enumerated()
+                .filter { $0.element.exists && $0.element.frame.minY > 120 && $0.element.frame.maxY < top }
+                .map(\.offset)
+        }
+        // Se arrastra desde el texto justo encima de la primera fila (no una fila, ni las tarjetas ni el gráfico).
+        let lift = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: firstRow().frame.minY - 40))
+        for _ in 0..<4 where visibleRowIndices().count < 2 {
+            lift.press(forDuration: 0.1, thenDragTo: lift.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: 300, thenHoldForDuration: 0.3)
+        }
+        let visible = visibleRowIndices()
+        guard visible.count >= 2 else { return XCTFail("No hay dos filas a la vista encima de la franja") }
+        let row = rows.element(boundBy: visible[0])
+        let other = rows.element(boundBy: visible[1])
         let flag = app.buttons["row-action-flag"]
         row.swipeLeft()
         XCTAssertTrue(flag.waitForExistence(timeout: 5), "Deslizar la fila no enseñó sus acciones")
@@ -735,9 +758,9 @@ final class MotionHomeTests: XCTestCase {
         let top = row.frame.minY
         let start = other.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: 400, thenHoldForDuration: 0.3)
-        XCTAssertLessThan(firstRow().frame.minY, top - 100, "La lista no bajó con el arrastre")
+        XCTAssertLessThan(row.frame.minY, top - 100, "La lista no bajó con el arrastre")
         // La fila sigue en pantalla (así su acción no ha desaparecido solo por salir de la vista).
-        XCTAssertTrue(firstRow().exists && app.windows.firstMatch.frame.intersects(firstRow().frame), "La fila salió de la pantalla")
+        XCTAssertTrue(row.exists && window.intersects(row.frame), "La fila salió de la pantalla")
         XCTAssertTrue(waitUntil(5) { !flag.exists }, "La fila abierta siguió abierta al arrastrar la lista")
     }
 
@@ -1268,8 +1291,19 @@ final class MotionHomeTests: XCTestCase {
         // 45994692103).
         let centre = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         let bar = app.tabBars.firstMatch
+        // Nyx fase 2, ronda 3 (47199920342): lo que mide la tinta tiene que verse sin fundir. Encima de la barra está la
+        // franja de Nyx, y encima de la franja, los 90 pt del degradado de Inicio (`TabBarFade.height`); la cápsula
+        // «No es mío» quedó dentro de ese degradado, medio apagada, y su tinta midió 72 px frente a 74,4 px. La fila
+        // tiene que quedar entera por encima del degradado.
+        let homeFade: CGFloat = 90
+        func stripTop() -> CGFloat? {
+            let probe = app.descendants(matching: .any).matching(identifier: "nyx-dock-slot").firstMatch
+            let n = ((probe.exists ? probe.value as? String : nil) ?? "").split(separator: ";").compactMap { Double($0) }
+            return n.count == 6 ? CGFloat(n[1]) : nil
+        }
         func rowClearsTheBar() -> Bool {
-            let limit = bar.exists ? bar.frame.minY : app.windows.firstMatch.frame.maxY - 120
+            let barTop = bar.exists ? bar.frame.minY : app.windows.firstMatch.frame.maxY - 120
+            let limit = min(barTop, stripTop() ?? barTop) - homeFade
             return row.isHittable && row.frame.maxY <= limit - 8
         }
         for _ in 0..<12 where !rowClearsTheBar() {

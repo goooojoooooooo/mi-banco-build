@@ -77,7 +77,7 @@ struct AccountsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.row)
                 .accessibilityIdentifier("accounts-add-payee")
                 .listRowBackground(Theme.grouped)
                 .listRowSeparatorTint(Theme.separator)
@@ -160,7 +160,7 @@ struct AccountsView: View {
                 .foregroundStyle(Theme.label2)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("accounts-edit-iban-\(bank.rawValue)")
             }
 
@@ -260,7 +260,7 @@ struct AccountsView: View {
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                     }
                 }
             }

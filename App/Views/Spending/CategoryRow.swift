@@ -88,16 +88,23 @@ private struct SpendBar: View {
         FillBar(fraction: fraction, warnAt: nil, label: name,
                 delay: 0.6 + MotionMath.staggerDelays(count: index + 1, firstGap: 0.048, decay: 0.86)[index])
             .overlay {
+                // Una forma, no un `GeometryReader` por fila (regla 10c): el mismo trazo de 1 × 14 pt en el mismo sitio.
                 if let previous {
-                    GeometryReader { geo in
-                        Rectangle()
-                            .fill(Theme.label2)
-                            .frame(width: 1, height: 14)
-                            .position(x: min(max(geo.size.width * previous, 0.5), geo.size.width - 0.5), y: geo.size.height / 2)
-                    }
+                    PreviousMark(fraction: previous)
+                        .fill(Theme.label2)
                 }
             }
             .frame(height: 14)
             .accessibilityHidden(true)
+    }
+}
+
+/// La marca de 1 pt del mes anterior: centrada en `fraction` del ancho (sin salirse de la barra) y a media altura.
+private struct PreviousMark: Shape {
+    let fraction: Double
+
+    func path(in rect: CGRect) -> Path {
+        let x = min(max(rect.width * fraction, 0.5), rect.width - 0.5)
+        return Path(CGRect(x: rect.minX + x - 0.5, y: rect.midY - 7, width: 1, height: 14))
     }
 }

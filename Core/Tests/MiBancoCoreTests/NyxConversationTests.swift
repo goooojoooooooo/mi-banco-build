@@ -117,8 +117,9 @@ private func follow(_ q: String, _ prev: AssistantIntent) -> AssistantIntent? {
                                                   balanceCents: 3000, suggestedCents: 1000, day: nov(26))),
                    delivery: .list, now: nov(24, 10))
         let seen = nyxAnswer("¿Qué has visto?", conversation: &conv, modelIntent: nil, memory: mem, health: [],
-                             state: s, portfolio: nil, book: AccountBook(), privateMode: true, now: nov(24, 12), calendar: cal)
-        let seenTexts = seen.answer.lines.map { render($0.parts, .plain) }
+                             state: s, portfolio: nil, book: AccountBook(), now: nov(24, 12), calendar: cal)
+        // Unión Nyx + seguridad (I-1): la variante cerrada se elige al dibujar con el ojo de ese momento.
+        let seenTexts = seen.answer.lines.map { render($0.shownParts(hidden: true), .plain) }
         #expect(seenTexts[0] == "Esto es lo que he visto desde el viernes:")
         #expect(seenTexts.contains("Pago grande con Revolut."))
         #expect(seenTexts.contains("Un pago en Mercadona más alto de lo habitual."))
@@ -135,8 +136,8 @@ private func follow(_ q: String, _ prev: AssistantIntent) -> AssistantIntent? {
         ]
         let status = nyxAnswer("¿Va todo bien con la app?", conversation: &conv, modelIntent: nil, memory: NyxMemory(),
                                health: healthObs, state: s, portfolio: nil, book: AccountBook(),
-                               privateMode: true, now: nov(24, 12), calendar: cal)
-        let statusTexts = status.answer.lines.map { render($0.parts, .plain) }
+                               now: nov(24, 12), calendar: cal)
+        let statusTexts = status.answer.lines.map { render($0.shownParts(hidden: true), .plain) }
         #expect(statusTexts.contains("La conexión con Revolut caduca pronto. Si la renuevas antes, su saldo sigue al día."))
         #expect(statusTexts.contains("Hace días que no me llega ningún aviso de Revolut. Si has pagado con Revolut desde entonces, repasa la guía."))
         for line in statusTexts {

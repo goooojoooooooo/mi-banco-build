@@ -11,6 +11,7 @@ struct SpendingView: View {
     var openDetail: (UUID) -> Void = { _ in }
     var openMoveMoney: (MoveRequest) -> Void = { _ in }
     @Binding var openBudgetsRequest: Bool
+    @Binding var budgetPrefillRequest: BudgetPrefillRequest?
 
     /// El movimiento del kit: intensidad, cámara lenta y Reducir movimiento (el del sistema o el forzado para grabar).
     @Environment(\.motion) private var motion
@@ -20,12 +21,22 @@ struct SpendingView: View {
     @State private var entrance = Entrance()
     @State private var tick = 0
     @State private var path: [SpendingRoute] = []
+    @State private var activeBudgetPrefill: BudgetPrefillRequest?
     /// La hoja única de `RootView` está abierta y tapa Gasto: sus barras no avisan (necesidad del lote 2, ya en el kit).
     @Environment(\.singleSheetOpen) private var singleSheetOpen
     /// El cambio de pestaña que anuncia `RootView`: juega la entrada de Gasto.
     @Environment(\.tabEntrance) private var tabEntrance
+    /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin las rutas de la demo.
+    @Environment(\.warmMount) private var warmMount
+    /// Montada por adelantado, solo una mitad (regla 9: cada trozo, más pequeño). En la app, siempre entera.
+    @Environment(\.warmSpendingPart) private var warmPart
 
     var body: some View {
+        #if DEBUG
+        // Tirones 2, ronda 2: cuándo se evalúa Gasto dentro de un recorrido (p. ej. al guardar un presupuesto encima).
+        let _ = PerfProbe.shared.journeyMark(warmMount ? "gastoAdelantado" : "gasto")
+        if !isVisible && !warmMount { let _ = FluidezProbe.shared.noteHiddenTab("gasto") }
+        #endif
         let snapshot = model.snapshot
         let months = snapshot.spendingMonths
         let index = selection.month.flatMap { months.firstIndex(of: $0) } ?? (months.count - 1)
@@ -33,8 +44,13 @@ struct SpendingView: View {
         let content = page.flatMap { snapshot.spendingPages[$0] }
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                // Regla 10 (d): perezosas, la de fuera y la del mes: al abrir la pestaña solo se construye lo que cabe en la
+                // primera pantalla (las categorías y los enlaces de más abajo, al acercarse al deslizar). Mismo orden para
+                // VoiceOver y los mismos identificadores.
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if let content, let page {
+                        let top = parts.top, bottom = parts.bottom
+                        if top {
                         MonthSelector(title: content.title, canGoBack: index > 0, canGoForward: index < months.count - 1) { step in
                             move(by: step, months: months, from: index)
                         }
@@ -45,9 +61,11 @@ struct SpendingView: View {
                             .padding(.horizontal, Theme.Space.gutter)
                             .padding(.top, 2)
                             .tabGroupEntrance(1)
+                        }
 
                         // Lo que cambia con el mes: se funde y se desliza hacia donde vas; las filas entran escalonadas.
-                        VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if top {
                             SpendingSentences(comparison: content.comparison, forecast: content.forecast)
                                 .padding(.horizontal, Theme.Space.gutter)
                                 .padding(.top, 8)
@@ -60,7 +78,9 @@ struct SpendingView: View {
                                     .padding(.top, 14)
                                     .motionEntrance(2, listIndex: 0)
                             }
+                            }
 
+                            if bottom {
                             // El presupuesto del mes («412 de 700 €  59 %»), solo en el mes en curso.
                             if index == months.count - 1, let budget = snapshot.budgets.first(where: { $0.scope == .month }) {
                                 BudgetBar(status: budget, name: "Presupuesto del mes")
@@ -108,13 +128,16 @@ struct SpendingView: View {
                                     .motionEntrance(4 + i, listIndex: 1 + i)
                                 }
                             }
+                            }
                         }
                         .id(page)
                         .transition(blockTransition)
 
+                        if bottom {
                         SpendingLinkRows(links: snapshot.spendingLinks)
                             .padding(.top, Theme.Space.section)
                             .motionEntrance(5, listIndex: 3)
+                        }
                     }
                     #if DEBUG
                     // Solo en la demo con `-MiBancoDemoEntranceCount`: cuántas entradas (de pestaña o de mes) ha jugado
@@ -136,12 +159,16 @@ struct SpendingView: View {
             }
             .scrollIndicators(.hidden)
             .background(Theme.canvas.ignoresSafeArea())
-            .navigationTitle("Gasto")
+            // Tirones 2, ronda 2: montada por adelantado, nada de dentro existe para la accesibilidad (ni su barra).
+            .warmInert(warmMount)
+            .background { if warmMount { WarmStackHider() } }
+            .nyxDockInset()
+            .navigationTitle(warmMount ? "" : "Gasto")
             .navigationDestination(for: SpendingRoute.self) { route in
                 Group {
                     switch route {
                     case let .category(category, month): CategoryDetailView(model: model, category: category, month: month, openDetail: openDetail)
-                    case .budgets: BudgetsView(model: model)
+                    case .budgets: BudgetsView(model: model, prefill: activeBudgetPrefill)
                     case .transfers: TransfersView(model: model, openDetail: openDetail)
                     case .subscriptions: SubscriptionsView(model: model)
                     case .hiddenSubscriptions: HiddenSubscriptionsView(model: model)
@@ -165,7 +192,7 @@ struct SpendingView: View {
         .environment(\.entrance, entrance)
         #if DEBUG
         .onAppear {
-            guard DemoMode.isActive else { return }
+            guard DemoMode.isActive, !warmMount else { return }
             if let category = DemoMode.openCategory, let current = model.snapshot.spendingMonths.last {
                 path = [.category(category, current)]
             } else if DemoMode.opensUpcoming {
@@ -185,6 +212,13 @@ struct SpendingView: View {
         .onChange(of: openBudgetsRequest, initial: true) { _, open in
             guard open else { return }
             openBudgetsRequest = false
+            activeBudgetPrefill = nil
+            path = [.budgets]
+        }
+        .onChange(of: budgetPrefillRequest, initial: true) { _, request in
+            guard let request else { return }
+            budgetPrefillRequest = nil
+            activeBudgetPrefill = request
             path = [.budgets]
         }
         // Al elegir la pestaña (`tabEntrance` de `RootView`, no `isVisible`): el selector de mes y el total entran con la
@@ -195,6 +229,15 @@ struct SpendingView: View {
             guard !now.suppressed, now.token > 0, !motion.reduce else { return }
             begin(.assembly)
         }
+    }
+
+    /// Qué mitad se construye: entera en la app; montada por adelantado, la del trozo.
+    private var parts: (top: Bool, bottom: Bool) {
+        #if DEBUG
+        // Solo para medir (`-MiBancoDemoSpendingPart arriba|abajo|nada`): cuánto cuesta cada mitad al abrir la pestaña.
+        if !warmMount, let part = DemoMode.spendingPart { return (part == "arriba", part == "abajo") }
+        #endif
+        return (warmPart != .bottom, warmPart != .top)
     }
 
     private var blockTransition: AnyTransition {
@@ -236,3 +279,15 @@ private struct Selection: Equatable {
     var month: Date?
     var direction = 1
 }
+
+#if DEBUG
+extension DemoMode {
+    /// `-MiBancoDemoSpendingPart arriba|abajo|nada` (Tirones 2, ronda 2, solo para medir): Gasto solo con su mitad de
+    /// arriba (selector, total, frases y gráfico), solo con la de abajo (presupuesto, categorías y enlaces) o sin ninguna.
+    /// Se calcula una vez al arrancar (M-7).
+    static let spendingPart: String? = {
+        guard isActive, let i = arguments.firstIndex(of: "-MiBancoDemoSpendingPart"), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1]
+    }()
+}
+#endif

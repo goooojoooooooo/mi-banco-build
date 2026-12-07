@@ -51,6 +51,16 @@ extension DemoMode {
     /// `-MiBancoDemoHideTabsDuringCurtain`: las pestañas desaparecen 0,2 s a mitad del tapado de la barra (N-9).
     static var hidesTabsDuringCurtain: Bool { isActive && arguments.contains("-MiBancoDemoHideTabsDuringCurtain") }
 
+    /// `-MiBancoDemoTabBarKeepsRefusedTab`: el defecto de antes del cierre (la pestaña tocada con el velo delante se
+    /// rechaza en el `Binding`, pero nada devuelve la barra a la pestaña de verdad), solo para que la prueba demuestre que
+    /// lo ve.
+    static var tabBarKeepsRefusedTab: Bool { isActive && arguments.contains("-MiBancoDemoTabBarKeepsRefusedTab") }
+
+    /// `-MiBancoDemoHoldTabBarCurtain`: el velo de la barra de pestañas no empieza a destaparse hasta que la prueba lo
+    /// suelta (botón invisible `demo-soltar-velo`), para tocar la barra tapada sin depender de lo rápido que va el
+    /// simulador (cierre, ronda 2).
+    static var holdsTabBarCurtain: Bool { isActive && arguments.contains("-MiBancoDemoHoldTabBarCurtain") }
+
     /// `-MiBancoDemoNotMineFails`: «No es mío» desde el aviso dentro de la app no se guarda (M-2: el aviso se queda y lo
     /// dice).
     static var notMineFails: Bool { isActive && arguments.contains("-MiBancoDemoNotMineFails") }
@@ -167,6 +177,9 @@ extension DemoMode {
     var spokenLine = "-"
     /// Lote final: la línea del resumen que DIBUJA su resalte ahora («-» si ninguna).
     var drawnLine = "-"
+    /// Nyx, ronda 4 (R3-1): si la hoja tiene una respuesta «por enseñar» y cuántas veces ha subido la lista para
+    /// enseñarla desde que se abrió («porEnsenar=0|1;subidas=N»).
+    var answerReveal = "porEnsenar=0;subidas=0"
     /// N-3: el ojo con el que se compondría ahora un aviso (texto y carga) y la Live Activity («cerrado»/«abierto»).
     var alertEye = "-"
     var activityEye = "-"
@@ -183,6 +196,10 @@ extension DemoMode {
     var tabsRemovedWhileCovered = 0
     /// Lote final p2, ronda 1 (m-4): la pestaña marcada ahora («home», «spending», «alerts», «settings»).
     var currentTab = "home"
+    /// Cierre: cuántas pestañas tocadas con el velo delante ha rechazado la barra.
+    var refusedTabs = 0
+    /// Cierre, ronda 2: la prueba ha soltado el velo retenido (`-MiBancoDemoHoldTabBarCurtain`).
+    var curtainReleased = false
     /// Ronda 1: «No es mío» desde el aviso que no se ha podido guardar (M-2) y cuándo se han ido los textos del bloqueo
     /// y empezó su fundido (I-1).
     var notMineFailures = 0
@@ -230,7 +247,7 @@ extension DemoMode {
             "ranuraBloqueo=\(slotHiddenByLock ? 1 : 0)",
             "ojoCompartido=\(sharedEye)", "estadoViejo=\(Self.legacyActivityStateDecodes)", "lineaLeida=\(spokenLine)", "lineaDibujada=\(drawnLine)", "accionesAviso=\(bannerActions)", "desplegandoAviso=\(bannerUnfolding ? 1 : 0)",
             "llegadas=\(arrivals)", "aterrizajesTarjeta=\(cardLandings)", "vuelosSinDestino=\(cardFadesWithoutDestination)",
-            "pestanasQuitadasTapada=\(tabsRemovedWhileCovered)", "pestana=\(currentTab)",
+            "pestanasQuitadasTapada=\(tabsRemovedWhileCovered)", "pestana=\(currentTab)", "pestanasRechazadas=\(refusedTabs)", "veloSoltado=\(curtainReleased ? 1 : 0)",
             "ojoCierraEn=\(eyeClosesAt.map { String(format: "%.3f", $0) } ?? "-")", "cierreDetalle=\(detailCloseAt.map { String(format: "%.3f", $0) } ?? "-")", "noEsMioFallos=\(notMineFailures)",
             "textosFuera=\(lockTextsGoneAt.map { String(format: "%.3f", $0) } ?? "-")",
             "fundidoBloqueo=\(lockFadeBeganAt.map { String(format: "%.3f", $0) } ?? "-")",

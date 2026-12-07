@@ -235,6 +235,7 @@ private struct StepSpinner: View {
             arc
         } else {
             TimelineView(.animation(minimumInterval: nil, paused: paused)) { context in
+                let _ = ScreenMotion.note(.animation, when: !paused)
                 let degrees = context.date.timeIntervalSinceReferenceDate * 420 / (motion.level.timeScale * motion.timeMultiplier)
                 arc.rotationEffect(.degrees(degrees.truncatingRemainder(dividingBy: 360)))
             }

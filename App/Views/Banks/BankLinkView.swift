@@ -24,6 +24,10 @@ struct BankLinkView: View {
     @Environment(\.motion) private var motion
     @Environment(\.cardFlight) private var flight
     @Environment(AppPreferences.self) private var preferences
+    /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin efectos fuera de esta vista.
+    @Environment(\.warmMount) private var warmMount
+    /// Montada por adelantado: qué parte (la cabecera, la hoja o las dos), para que ningún trozo sea largo.
+    @Environment(\.warmBankPart) private var warmBankPart
 
     @State private var importPreview: ImportPreview?
     @State private var importError: String?
@@ -57,6 +61,8 @@ struct BankLinkView: View {
     @State private var demoRun = 0
     @State private var demoFirstFill = false
     #endif
+    /// El movimiento que acaba de llegar con la pantalla a la vista (Animaciones 1): su fila cae como en Inicio.
+    @State private var freshID: UUID?
 
     private static let maxStatementBytes = 10 * 1024 * 1024
     /// Cuántos movimientos enseña la hoja (los últimos).
@@ -307,6 +313,12 @@ struct BankLinkView: View {
         return out
     }
 
+    /// La fila del movimiento que acaba de llegar a la vista (`freshID`).
+    private func isFresh(_ entry: ListEntry) -> Bool {
+        guard let freshID, case let .row(row, _) = entry.kind else { return false }
+        return row.id == freshID
+    }
+
     /// La lista se está llenando por primera vez tras conectar desde aquí: esqueleto en vez de filas.
     private func isFirstFill(_ entries: [ListEntry]) -> Bool {
         #if DEBUG
@@ -316,17 +328,44 @@ struct BankLinkView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        // Tirones 2, ronda 2: cuándo se evalúa la pantalla del banco dentro de un recorrido.
+        let _ = PerfProbe.shared.journeyMark("banco")
+        #endif
         // Hora de verdad al dibujar; `TimelineView` solo marca el redibujo de cada minuto (U80).
+        #if DEBUG
+        let bankBody = {
+            let _ = FluidezProbe.shared.noteBankBody()
+            let _ = FluidezProbe.shared.noteBankStatusLine()
+            let lines = statusLines(now: AppClock.now)
+            let balance = model.snapshot.balances[bank]
+            return BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
+                                   hidden: preferences.privateMode, headerShown: headerShown) {
+                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
+            } sheet: {
+                if warmBankPart != .header { sheetContent }
+            }
+        }
+        Group {
+            if DemoMode.fastMinuteTick {
+                TimelineView(.periodic(from: .now, by: 2)) { _ in bankBody() }
+            } else {
+                TimelineView(.everyMinute) { _ in bankBody() }
+            }
+        }
+        #else
         TimelineView(.everyMinute) { _ in
             let lines = statusLines(now: AppClock.now)
             let balance = model.snapshot.balances[bank]
             BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
                             hidden: preferences.privateMode, headerShown: headerShown) {
-                header(lines: lines, balance: balance)
+                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
             } sheet: {
-                sheetContent
+                if warmBankPart != .header { sheetContent }
             }
         }
+        #endif
+        .bankFreshArrival(model: model, bank: bank, freshID: $freshID)
         .navigationTitle(bank.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $importPreview) { preview in
@@ -335,7 +374,8 @@ struct BankLinkView: View {
             }
         }
         .onDisappear {
-            if failedMessageForThisBank != nil {
+            // Montada por adelantado, quitarla no es «salir de la pantalla»: el trámite del conector no se toca.
+            if failedMessageForThisBank != nil, !warmMount {
                 resetTransientPhase()
             }
         }
@@ -352,6 +392,8 @@ struct BankLinkView: View {
         #endif
         .sensoryFeedback(Haptics.error, trigger: errorTick)
         .onAppear {
+            // Montada por adelantado: nada de la demo (vuelo pedido, extracto abierto) ni del vuelo (no hay `cardFlight`).
+            guard !warmMount else { return }
             #if DEBUG
             if DemoMode.requestsFlightOnOpen, flight?.request == nil {
                 flight?.request = CardFlight.Request(bank: bank, card: AccountCard(bank: bank), source: .zero)
@@ -359,7 +401,24 @@ struct BankLinkView: View {
             let demoImport = DemoMode.opensStatementImport || (DemoMode.importsOnBankOpen && bank == .rev)
             if DemoMode.isActive && demoImport && !didShowDemoImport && importPreview == nil {
                 didShowDemoImport = true
-                importPreview = try? model.previewImport(DemoMode.sampleRevolutStatementData(), bank: .rev)
+                let data = DemoMode.animNothingNewStatement
+                    ? DemoMode.nothingNewRevolutStatementData() : DemoMode.sampleRevolutStatementData()
+                importPreview = try? model.previewImport(data, bank: .rev)
+            }
+            if !AnimProbe.shared.bankArrivalScheduled, let wait = DemoMode.animBankArrivalAfter {
+                AnimProbe.shared.bankArrivalScheduled = true
+                Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    if DemoMode.animBankArrivalWhenDocked {
+                        // Espera a que la hoja esté acoplada (con tope): así el título pequeño está a la vista.
+                        let limit = Date().addingTimeInterval(60)
+                        while scroll.progress < 0.99, Date() < limit, !Task.isCancelled {
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    model.demoSimulateArrival()
+                }
             }
             #endif
             // Solo espera a la tarjeta si de verdad se pidió un vuelo hacia ESTE banco y aún no ha aterrizado. La
@@ -392,7 +451,12 @@ struct BankLinkView: View {
                     Text(bank.displayName)
                         .titan(.cardTitle)
                         .foregroundStyle(Theme.label)
+                        // Igual que el rótulo de la tarjeta que vuela (una línea, mismo ancho): coinciden al posarse.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                // Donde se posa el rótulo de la tarjeta que vuela desde Inicio.
+                .cardFlightLabelDestination()
                 .motionEntrance(0)
 
                 if progress.showsSuccess {
@@ -449,7 +513,9 @@ struct BankLinkView: View {
                     .allowsHitTesting(!clearing)
                 }
             }
-            // Donde aterriza la tarjeta que vuela desde Inicio.
+            // Donde aterriza la tarjeta que vuela desde Inicio: siempre la columna entera (ronda 3, R-1). Sin saldo nada la
+            // estiraba y medía lo que su texto: la tarjeta se posaba estrecha y a la izquierda.
+            .modifier(FlightDestinationWidth())
             .cardFlightDestination()
 
             if !progress.showsSuccess {
@@ -565,7 +631,7 @@ struct BankLinkView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         } else if let failed = failedMessageForThisBank {
             failedRows(failed)
@@ -624,7 +690,7 @@ struct BankLinkView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
         }
     }
 
@@ -710,7 +776,8 @@ struct BankLinkView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), onOpen: openMovement)
+                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), isFresh: isFresh(entry),
+                                              onOpen: openMovement)
                                 .motionEntrance(index)
                         }
                     }
@@ -764,7 +831,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
 
@@ -781,7 +848,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                         .disabled(connector.isForgetting)
                     }
                 }
@@ -904,5 +971,21 @@ struct BankLinkView: View {
         case .unknownFormat, .empty, .unreadable:
             return "No reconozco este archivo. Usa el CSV que exporta tu banco."
         }
+    }
+}
+
+/// La cabecera donde aterriza la tarjeta que vuela ocupa la columna entera, tenga o no saldo (Pantallas, ronda 3).
+/// Solo DEBUG, `-MiBancoDemoOldLandingSquash`: el defecto de antes (al ancho de su texto), para ver en rojo su prueba.
+private struct FlightDestinationWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if DemoMode.oldLandingSquash {
+            content
+        } else {
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        #else
+        content.frame(maxWidth: .infinity, alignment: .leading)
+        #endif
     }
 }

@@ -79,6 +79,33 @@ enum DemoMode {
     /// Plan 12: la demo trae una cuenta remunerada de Revolut (5.000,00 € al 2,00 % puestos hace 3 minutos y un traspaso de
     /// 100,00 € hace 2): Ajustes › Saldos la enseña bajo Revolut con 5.100,00 € y el total la suma.
     static var hasSavings: Bool { arguments.contains("-MiBancoDemoSavings") }
+    /// Remunerada 2 (con `-MiBancoDemoSavings`): un traspaso de 20,00 € a la remunerada del mismo día que la base, que solo
+    /// llega como fila del banco de solo día después de ponerla y sin la consulta de después de guardar: queda por confirmar.
+    /// `-MiBancoDemoPersistSavingsAnswers` guarda las respuestas en UserDefaults (prueba de reinicio) y
+    /// `-MiBancoDemoSavingsAnswersReset` las borra al arrancar.
+    static var hasSavingsToConfirm: Bool { arguments.contains("-MiBancoDemoSavingsConfirm") }
+    static var persistsSavingsAnswers: Bool { arguments.contains("-MiBancoDemoPersistSavingsAnswers") }
+    static let savingsConfirmID = UUID(uuidString: "5A7E0000-0000-4000-8000-000000000020")!
+    private static let savingsAnswersKey = "demoSavingsAnswers"
+
+    /// Guarda la respuesta de la demo si se pidió (solo `-MiBancoDemoPersistSavingsAnswers`).
+    static func rememberSavingsAnswer(_ id: UUID, alreadyIncluded: Bool) {
+        guard isActive, persistsSavingsAnswers else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: savingsAnswersKey) as? [String: String] ?? [:]
+        saved[id.uuidString] = alreadyIncluded ? SavingsTransferAnswer.alreadyIncluded.rawValue : SavingsTransferAnswer.add.rawValue
+        UserDefaults.standard.set(saved, forKey: savingsAnswersKey)
+    }
+
+    private static func savedSavingsAnswers() -> [String: SavingsTransferAnswer]? {
+        guard persistsSavingsAnswers else { return nil }
+        if arguments.contains("-MiBancoDemoSavingsAnswersReset") {
+            UserDefaults.standard.removeObject(forKey: savingsAnswersKey)
+            return nil
+        }
+        let saved = UserDefaults.standard.dictionary(forKey: savingsAnswersKey) as? [String: String] ?? [:]
+        let answers = saved.compactMapValues(SavingsTransferAnswer.init(rawValue:))
+        return answers.isEmpty ? nil : answers
+    }
     static var opensConnectionGuide: Bool { arguments.contains("-MiBancoDemoGuide") }
     static var opensStatementImport: Bool { arguments.contains("-MiBancoDemoImport") }
     static var startsFlipped: Bool { arguments.contains("-MiBancoDemoFlip") }
@@ -174,7 +201,7 @@ enum DemoMode {
     /// Solo carga cartera en demo cuando se pide alguna pantalla de inversiones o el resumen movido: las capturas previas no cambian.
     static var includesPortfolio: Bool {
         forcesPortfolio || showsImportFeedback || scrollsToInvestments || asksPrices || opensPosition
-            || initialCard == .investments || briefingMode == .busy
+            || initialCard == .investments || briefingMode == .busy || usesBigLedger
     }
 
     /// Entradas del resumen de demo (`-MiBancoDemoBriefing busy|quiet`, con `-MiBancoDemoShortfall` opcional):
@@ -421,6 +448,29 @@ enum DemoMode {
     /// `-MiBancoDemoLock`: arranca con el bloqueo puesto (sin Face ID) y ~4 s después ejecuta el desbloqueo real.
     static var holdsLock: Bool { isActive && arguments.contains("-MiBancoDemoLock") }
 
+    // Seguridad pro.
+    /// `-MiBancoDemoSecurityProbe`: la sonda `security-probe` (si un aviso saldría como banner y los dos ojos).
+    static var exposesSecurityProbe: Bool { isActive && arguments.contains("-MiBancoDemoSecurityProbe") }
+    /// `-MiBancoDemoCapture`: la pantalla «se está grabando» desde el arranque (C-6); `-MiBancoDemoCaptureEnds <s>`: deja
+    /// de grabarse a los s segundos.
+    static var simulatesCapture: Bool { isActive && arguments.contains("-MiBancoDemoCapture") }
+    static var captureEndsSeconds: Double? { value(after: "-MiBancoDemoCaptureEnds").flatMap(Double.init) }
+    /// `-MiBancoDemoCaptureSwitch` (unión Nyx + seguridad, I-1): la hoja de Nyx lleva un botón (`demo-capture-switch`)
+    /// que empieza y acaba una grabación simulada CON LA HOJA ABIERTA, por el rasgo de la escena (`DemoCaptureSwitch`).
+    /// No se combina con `-MiBancoDemoCapture` (con ella no se monta el lector del rasgo y el botón no hace nada).
+    static var showsCaptureSwitch: Bool { isActive && arguments.contains("-MiBancoDemoCaptureSwitch") }
+    /// `-MiBancoDemoPreviewsAlways`: las previsualizaciones de los avisos están en «Siempre» (C-3). Sin ella, la demo hace
+    /// como si estuvieran en «Si está desbloqueado» (nunca lee el ajuste del simulador).
+    static var previewsAlways: Bool { arguments.contains("-MiBancoDemoPreviewsAlways") }
+    /// `-MiBancoDemoKeyFileReminder`: Ajustes recuerda borrar el `.pem` (C-1). Sin ella, la demo no lo enseña.
+    static var showsKeyFileReminder: Bool { arguments.contains("-MiBancoDemoKeyFileReminder") }
+    /// El nombre del `.pem` de la demo (`-MiBancoDemoGuideKey`): un archivo inventado.
+    static let demoKeyFileName = "demo-clave.pem"
+
+    /// `-MiBancoDemoCardPerson` (asistente y ojo, ronda 1): la demo añade un pago mensual de 450 € a una persona inventada
+    /// en Revolut que vuelve a cobrarse dentro de 4 días y no cabe en su saldo: sale la tarjeta «Falta saldo para un cobro».
+    static var addsCardPerson: Bool { isActive && arguments.contains("-MiBancoDemoCardPerson") }
+
     /// `-MiBancoDemoOnlineLogo`: la demo añade un pago en tienda de una marca que el directorio no conoce.
     static var includesUnknownShop: Bool { arguments.contains("-MiBancoDemoOnlineLogo") }
 
@@ -432,6 +482,8 @@ enum DemoMode {
         if onboardingStep != nil {
             return LedgerState()
         }
+        // Tirones: el libro grande, con el volumen de meses de uso real.
+        if usesBigLedger { return BigLedgerFixture.state(now: now) }
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
 
@@ -451,7 +503,7 @@ enum DemoMode {
             calendar.date(byAdding: .month, value: -months, to: date) ?? date
         }
 
-        let balances: [BankID: ManualBalance] = if banksConnected {
+        var balances: [BankID: ManualBalance] = if banksConnected {
             [
                 .rev: ManualBalance(cents: 34_020, setAt: now, origin: .bank, fetchedAt: now),
                 .ima: ManualBalance(cents: 128_455, setAt: now, origin: .bank, fetchedAt: now),
@@ -465,6 +517,8 @@ enum DemoMode {
                 .tr: ManualBalance(cents: 215_000, setAt: now, fromBank: false),
             ]
         }
+        // Pantallas, ronda 3 (`-MiBancoDemoRevolutNoBalance`): Revolut sin saldo, para el posado de una tarjeta sin cifra.
+        if revolutWithoutBalance { balances[.rev] = nil }
 
         // Gasto: lo de este mes se fecha siempre dentro del mes en curso y nunca en el futuro, sea el día que sea.
         // Hora fija (R19): el día sale de la fracción del mes transcurrido y la hora es siempre las 9:00 (hoy, las 0:30),
@@ -555,6 +609,16 @@ enum DemoMode {
         movements.append(Movement(bank: .ima, amountCents: 5_000, merchant: "Transferencia de Revolut", kind: .income,
                                   source: .notification, date: transferDate.addingTimeInterval(60)))
 
+        if addsCardPerson {
+            // Un Bizum mensual a una persona inventada (dos meses): el siguiente cae pasado mañana, dentro de los 3 días en
+            // que la falta de saldo es urgente (tarjeta «Falta saldo para un cobro», que nombra el cobro).
+            let nextBizum = calendar.date(byAdding: .day, value: 2, to: startOfToday)?.addingTimeInterval(10 * 3600) ?? now
+            for months in 1...2 {
+                movements.append(Movement(bank: .rev, amountCents: -45_000, merchant: "Nombre Inventado", kind: .payment,
+                                          source: .notification, date: monthsAgo(months, from: nextBizum), isShop: false,
+                                          personPayment: true))
+            }
+        }
         if includesUnknownShop {
             // Marca fuera del directorio (tesla.es / tesla.com): obliga a la descarga online de verdad.
             movements.append(movement(.ima, -3_900, "Tesla", day(0).addingTimeInterval(-120)))
@@ -618,6 +682,16 @@ enum DemoMode {
             savings = SavingsAccount(baselineCents: 500_000, baselineAt: now.addingTimeInterval(-180), annualRateBasisPoints: 200)
             movements.append(Movement(bank: .rev, amountCents: -10_000, merchant: "To EUR Savings", kind: .payment,
                                       source: .notification, date: now.addingTimeInterval(-120)))
+            if hasSavingsToConfirm {
+                var madrid = Calendar(identifier: .gregorian)
+                madrid.timeZone = TimeZone(identifier: "Europe/Madrid") ?? .current
+                let noon = madrid.date(bySettingHour: 12, minute: 0, second: 0, of: now.addingTimeInterval(-180)) ?? now
+                movements.append(Movement(id: savingsConfirmID, bank: .rev, amountCents: -2_000, merchant: "To Cuenta Remunerada",
+                                          kind: .payment, source: .bank, date: noon, bankRef: "demo-savings-confirm",
+                                          bankStatus: .booked, importedAt: now.addingTimeInterval(-90), dayOnly: true,
+                                          firstSeenStatus: .booked))
+                savings?.transferAnswers = savedSavingsAnswers()
+            }
         }
 
         let noticeLog: [String: QuickNoticeSighting]? = seedsNoticeLog

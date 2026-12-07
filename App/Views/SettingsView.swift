@@ -8,12 +8,15 @@ struct SettingsView: View {
     let portfolio: PortfolioModel
     let accountBook: AccountBookModel
     let briefing: BriefingModel
+    var isVisible = true
     /// Pedido desde la tarjeta de Inicio ("Editar saldo"): enfoca ese banco y se vacía.
     @Binding var focusRequest: BankID?
     /// Pedido desde Inicio ("Añadir IBAN") o demo: abre «Cuentas y contactos».
     @Binding var openAccountsRequest: Bool
     /// Pedido desde un aviso de consentimiento, el resumen o el reverso de una tarjeta: abre ese banco en «Bancos».
     @Binding var openBankRequest: BankID?
+    /// Pedido desde Nyx («Abrir la guía»): abre la guía de avisos de ese banco en su último paso guardado.
+    @Binding var openGuideTrackRequest: GuideTrack?
     /// Copia de seguridad e importación: abren la hoja raíz y el selector de archivos único (U55).
     var present: (RootSheet) -> Void = { _ in }
     var requestImport: (ImportKind) -> Void = { _ in }
@@ -41,7 +44,16 @@ struct SettingsView: View {
     /// Solo los campos que el usuario ha editado se guardan; el resto sigue al modelo.
     @State private var dirty: Set<BankID> = []
     @State private var showAccounts = false
+    /// Remunerada 2: destello breve de la fila de la remunerada al llegar desde «Todo» (sin él con Reducir movimiento).
+    @State private var savingsHighlight = false
+    /// Peticiones de desplazamiento hasta la pregunta (`openSavingsQuestion`) y la última atendida por la lista.
+    @State private var savingsScrollRequest = 0
+    @State private var savingsScrollHandled = 0
+    /// La petición llegó con una ficha (o Cuentas, o la guía) encima: hay que esperar a que se cierre.
+    @State private var savingsScrollCovered = false
+    private static let savingsRowID = "settings-savings-row"
     @State private var pushedBank: BankID?
+    @State private var pushedGuideTrack: GuideTrack?
     @State private var showConnectionGuide = false
     @FocusState private var focused: BankID?
     #if DEBUG
@@ -90,10 +102,15 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        if !isVisible { let _ = FluidezProbe.shared.noteHiddenTab("ajustes") }
+        #endif
         NavigationStack {
             // `timeline.date` es el comienzo del minuto (hasta 59 s antes de ahora): «hace 4 min» cuando ya son 5. Se dibuja con
             // la hora de verdad y el `TimelineView` solo marca cuándo volver a dibujar (U80).
             TimelineView(.everyMinute) { _ in
+                // Remunerada 2: `savingsProxy` lleva hasta la pregunta cuando se llega desde «Todo».
+                ScrollViewReader { savingsProxy in
                 let now = AppClock.now
                 Form {
                     // Avisos va primero: los avisos al instante son lo primero que pidió el dueño, y la guía se encuentra
@@ -106,6 +123,7 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings-alerts-guide")
                         .listRowBackground(Theme.grouped)
+                        LockScreenPreviewsRow() // C-3: solo con previsualizaciones «Siempre».
                     } header: {
                         SettingsHeader("Avisos")
                     }
@@ -149,7 +167,7 @@ struct SettingsView: View {
                                 .motionEntrance(index)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.row)
                             .accessibilityIdentifier("settings-bank-\(bank.rawValue)")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
@@ -170,11 +188,12 @@ struct SettingsView: View {
                                 .motionEntrance(BankID.allCases.count)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.row)
                             .accessibilityIdentifier("settings-prepare-connection")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
                         }
+                        KeyFileReminderRow() // C-1: una vez, si la clave ya está y el .pem no se dio por borrado.
                     } header: {
                         SettingsHeader("Bancos")
                     } footer: {
@@ -188,7 +207,17 @@ struct SettingsView: View {
                                        focused: $focused, onSubmit: { commit(bank) })
                             // La cuenta remunerada va debajo de Revolut: Enable Banking no la da y se sigue aparte.
                             if bank == .rev {
-                                SavingsRow(savings: model.snapshot.savings, onOpen: { present(.savings) })
+                                SavingsRow(savings: model.snapshot.savings, highlighted: savingsHighlight,
+                                           onOpen: { present(.savings) })
+                                    .id(Self.savingsRowID)
+                                // Remunerada 2: los traspasos del día de la base que no se sabe si ya estaban en el saldo.
+                                // La lista sale de la instantánea (se calcula una vez por cambio del libro, no en cada dibujo).
+                                if let base = model.snapshot.savings?.baselineAt {
+                                    ForEach(model.snapshot.savingsToConfirm) { transfer in
+                                        SavingsConfirmRow(transfer: transfer, baselineAt: base, now: now,
+                                                          onAnswer: { included in answerSavingsTransfer(transfer.id, included) })
+                                    }
+                                }
                             }
                         }
                     Button {
@@ -204,7 +233,7 @@ struct SettingsView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.row)
                     .accessibilityIdentifier("settings-accounts")
                     .listRowBackground(Theme.grouped)
                     .listRowSeparatorTint(Theme.separator)
@@ -248,7 +277,7 @@ struct SettingsView: View {
 
                 InvestmentsSection(portfolio: portfolio, importTradeRepublic: importTradeRepublic)
 
-                AssistantSettingsSection(briefing: briefing)
+                AssistantSettingsSection(briefing: briefing, present: present)
 
                 BackupSection(model: model, portfolio: portfolio, present: present, importBackup: importBackup)
 
@@ -278,6 +307,11 @@ struct SettingsView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .listSectionSpacing(.compact)
                 .background(Theme.canvas.ignoresSafeArea())
+                .nyxDockInset()
+                // Si una ficha la tapaba, la lista se desplaza al volver a verse (`onAppear` tras cerrarse la ficha).
+                .onAppear { scrollToSavingsQuestion(savingsProxy) }
+                .onChange(of: savingsScrollRequest) { _, _ in scrollToSavingsQuestion(savingsProxy) }
+                }
             }
             .navigationTitle("Ajustes")
             .navigationDestination(isPresented: $showAccounts) {
@@ -285,6 +319,9 @@ struct SettingsView: View {
             }
             .navigationDestination(item: $pushedBank) { bank in
                 BankLinkView(model: model, portfolio: portfolio, bank: bank, present: present, requestImport: requestImport)
+            }
+            .navigationDestination(item: $pushedGuideTrack) { track in
+                GuideStepView(track: track, model: model, resume: preferences.guideResume(track))
             }
             .navigationDestination(isPresented: $showConnectionGuide) {
                 ConnectionGuideView(model: model, requestImport: requestImport)
@@ -294,6 +331,10 @@ struct SettingsView: View {
             .task { if DemoMode.guideStart != nil || DemoMode.guideSeed != nil { demoOpensGuide = true } }
             #endif
         }
+        #if DEBUG
+        // La sonda de esta ronda va fuera de la pila: sigue a la vista con un banco o una importación encima.
+        .overlay(alignment: .bottomLeading) { AnimProbeView() }
+        #endif
         .onChange(of: tabEntrance.token) { _, _ in
             if !tabEntrance.suppressed { playEntrance() }
         }
@@ -303,6 +344,8 @@ struct SettingsView: View {
             applyFocusRequest()
             applyAccountsRequest()
             applyBankRequest()
+            applyGuideTrackRequest()
+            openSavingsQuestion()
             BankSyncStatus.shared.reloadRequiredPSUHeaders(cachedASPSPs: BankConnector.shared.cachedASPSPs)
             if BankSync.isEnabled,
                BankID.allCases.contains(where: { model.state.links[$0] != nil && BankSyncStatus.shared.requiredPSUHeaders[$0] == nil }) {
@@ -321,8 +364,10 @@ struct SettingsView: View {
             #endif
         }
         .onChange(of: focusRequest) { _, _ in applyFocusRequest() }
+        .onChange(of: SavingsQuestionRoute.shared.pending) { _, _ in openSavingsQuestion() }
         .onChange(of: openAccountsRequest) { _, _ in applyAccountsRequest() }
         .onChange(of: openBankRequest) { _, _ in applyBankRequest() }
+        .onChange(of: openGuideTrackRequest) { _, _ in applyGuideTrackRequest() }
         // Un intent puede cambiar un saldo con Ajustes abierto: los campos sin tocar lo reflejan.
         .onChange(of: model.snapshot.balances) { _, _ in refreshUntouched() }
         .onChange(of: focused) { old, _ in
@@ -409,6 +454,53 @@ struct SettingsView: View {
     }
     #endif
 
+    /// Remunerada 2: desde el enlace de «Todo». Cierra la ficha de banco (o Cuentas, o la guía) que hubiera abierta, se
+    /// desplaza hasta la primera pregunta (o la fila de la remunerada) y la marca un momento. Con Reducir movimiento, sin
+    /// desplazamiento animado ni destello.
+    private func openSavingsQuestion() {
+        guard SavingsQuestionRoute.shared.pending else { return }
+        SavingsQuestionRoute.shared.pending = false
+        savingsScrollCovered = pushedBank != nil || showAccounts || showConnectionGuide
+        pushedBank = nil
+        showAccounts = false
+        showConnectionGuide = false
+        focused = nil
+        savingsScrollRequest += 1
+    }
+
+    /// La lista, ya a la vista, se desplaza hasta la pregunta. Lo llaman su `onAppear` (vuelve a verse al cerrarse una
+    /// ficha) y el cambio de `savingsScrollRequest`; solo se atiende una vez cada petición.
+    private func scrollToSavingsQuestion(_ proxy: ScrollViewProxy) {
+        guard savingsScrollRequest > savingsScrollHandled else { return }
+        savingsScrollHandled = savingsScrollRequest
+        let covered = savingsScrollCovered
+        Task { @MainActor in
+            // Un momento para que acabe de cerrarse lo que la tapaba (o de cambiar de pestaña).
+            try? await Task.sleep(for: .seconds(motion.pause(covered ? 0.6 : 0.15)))
+            let first = model.snapshot.savingsToConfirm.first?.id
+            let scroll = {
+                if let first { proxy.scrollTo(first, anchor: .center) } else { proxy.scrollTo(Self.savingsRowID, anchor: .center) }
+            }
+            if motion.reduce {
+                scroll()
+                if covered {
+                    try? await Task.sleep(for: .seconds(motion.pause(0.4)))
+                    scroll()
+                }
+                return
+            }
+            withAnimation(motion.calmAnimation(.snap)) { scroll() }
+            if covered {
+                // Si la vuelta de la ficha aún no había acabado, otra vez, ya quieta.
+                try? await Task.sleep(for: .seconds(motion.pause(0.4)))
+                withAnimation(motion.calmAnimation(.snap)) { scroll() }
+            }
+            withAnimation(motion.fade) { savingsHighlight = true }
+            try? await Task.sleep(for: .seconds(motion.pause(1.2)))
+            withAnimation(motion.fade) { savingsHighlight = false }
+        }
+    }
+
     /// Suelta el foco de un saldo en edición sin animación (ver `onChange(of: preferences.privateMode)`).
     private func releaseAmountFocus() {
         #if DEBUG
@@ -465,6 +557,12 @@ struct SettingsView: View {
         pushedBank = bank
     }
 
+    private func applyGuideTrackRequest() {
+        guard let track = openGuideTrackRequest else { return }
+        openGuideTrackRequest = nil
+        pushedGuideTrack = track
+    }
+
     private func applyFocusRequest() {
         guard let bank = focusRequest else { return }
         focusRequest = nil
@@ -503,6 +601,18 @@ struct SettingsView: View {
     private func refreshUntouched() {
         for bank in BankID.allCases where !dirty.contains(bank) && focused != bank {
             refresh(bank)
+        }
+    }
+
+    /// Remunerada 2: la respuesta a un traspaso por confirmar. Si no se pudo guardar, la pregunta sigue ahí.
+    private func answerSavingsTransfer(_ id: UUID, _ included: Bool) {
+        do {
+            try withAnimation(motion.fade) { try model.answerSavingsTransfer(id, alreadyIncluded: included) }
+            #if DEBUG
+            DemoMode.rememberSavingsAnswer(id, alreadyIncluded: included)
+            #endif
+        } catch {
+            errorCount += 1
         }
     }
 
@@ -678,9 +788,19 @@ private struct BalanceRow: View {
 /// entrada para ponerla. Abre la hoja única (`RootSheet.savings`). Con el ojo cerrado, ni el saldo ni el interés llevan cifras.
 private struct SavingsRow: View {
     let savings: SavingsBalance?
+    var highlighted = false
     let onOpen: () -> Void
 
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.motion) private var motion
+    /// La hoja única de `RootView` tapa la fila: un cambio de saldo se guarda para rodar cuando se vea.
+    @Environment(\.singleSheetOpen) private var sheetOpen
+    /// Animaciones (ronda «vídeos»): la cifra que se enseña mientras una hoja tapa la fila (nil = la del libro). Al
+    /// destaparse se suelta y `RollingAmount` rueda de la vieja a la nueva, a la vista del dueño.
+    @State private var held: Int?
+    /// El ✓ trazado que confirma, una vez, un saldo nuevo guardado en la hoja.
+    @State private var confirmed = false
+    private var editor: SavingsEditorPresence { SavingsEditorPresence.shared }
 
     var body: some View {
         let hidden = preferences.privateMode
@@ -698,8 +818,14 @@ private struct SavingsRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Theme.Space.small)
+                if confirmed {
+                    SavedCheck()
+                        .transition(.opacity)
+                }
                 if let savings {
-                    MaskedText(cents: savings.cents, hidden: hidden)
+                    // Rueda solo cuando CAMBIA (no al aparecer: `countsUp` falso). Con el ojo cerrado (también el de la
+                    // grabación de pantalla, que `RollingAmount` lee de las preferencias) es la máscara de siempre.
+                    RollingAmount(cents: held ?? savings.cents, countsUp: false)
                         .titan(.option)
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.label)
@@ -716,11 +842,56 @@ private struct SavingsRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings-savings")
-        .listRowBackground(Theme.grouped)
+        .listRowBackground(highlighted ? Theme.raised : Theme.grouped)
         .listRowSeparatorTint(Theme.separator)
+        .onChange(of: savings?.cents) { old, new in
+            guard new != nil else {
+                held = nil
+                return
+            }
+            // Tapada por la hoja: se queda la cifra de antes (la primera vez que cambia) hasta que se vea la fila.
+            if sheetOpen || editor.isUp {
+                if held == nil, let old { held = old }
+            } else if held != nil {
+                release(confirm: false)
+            } else {
+                // A la vista: `RollingAmount` rueda ya de la cifra vieja a la nueva.
+                #if DEBUG
+                if old != nil { AnimProbe.shared.savingsRolls += 1 }
+                #endif
+            }
+        }
+        // La hoja de la remunerada avisa cuando ya ha bajado del todo (`onDisappear`); otra hoja, al cerrarse.
+        .onChange(of: editor.isUp) { _, up in
+            if !up { release(confirm: editor.savedChangedBalance) }
+        }
+        .onChange(of: sheetOpen) { _, open in
+            if !open && !editor.isUp { release(confirm: false) }
+        }
+    }
+
+    /// Suelta la cifra retenida (rueda hasta la del libro) y, si la hoja guardó un saldo distinto, traza el ✓ una vez:
+    /// se queda la pausa del ✓ de los saldos (1,4 s del kit) y se va con un fundido.
+    private func release(confirm: Bool) {
+        if let before = held {
+            held = nil
+            #if DEBUG
+            if before != savings?.cents { AnimProbe.shared.savingsRolls += 1 }
+            #endif
+        }
+        guard confirm, savings != nil else { return }
+        withAnimation(motion.fade) { confirmed = true }
+        #if DEBUG
+        AnimProbe.shared.savingsChecks += 1
+        #endif
+        let hold = motion.seconds(1.4)
+        Task {
+            try? await Task.sleep(for: .seconds(hold))
+            withAnimation(motion.fade) { confirmed = false }
+        }
     }
 }
 
@@ -734,6 +905,7 @@ struct SavedCheck: View {
         DrawnCheck(lineWidth: 2, color: Theme.label)
             .frame(width: 16, height: 16)
             .keyframeAnimator(initialValue: 1.0, trigger: motion.reduce ? 0 : landed) { content, scale in
+                let _ = ScreenMotion.note(.animation, when: scale != 1)
                 content.scaleEffect(scale)
             } keyframes: { _ in
                 KeyframeTrack {

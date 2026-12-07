@@ -240,7 +240,7 @@ private struct MorningTimeRow: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.row)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Hora del resumen, \(formattedTime)")
             .accessibilityIdentifier("morning-briefing-time")

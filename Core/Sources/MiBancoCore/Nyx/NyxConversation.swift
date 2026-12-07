@@ -263,7 +263,10 @@ private func nyxSeenSinceLabel(_ since: Date, hidden: Bool, now: Date, calendar:
     }
 }
 
-private func nyxSeenAnswer(memory: NyxMemory, privateMode: Bool, now: Date, calendar: Calendar) -> AssistantAnswer {
+/// Unión Nyx + seguridad (I-1): cada línea lleva sus dos variantes (abierta y cerrada, sin nombres de personas ni cifras);
+/// la hoja elige al dibujar con el ojo de ese momento (`BriefingLine.shownParts`), así que una respuesta ya en pantalla
+/// obedece al ojo en cuanto cambia (también si la pantalla empieza a grabarse).
+private func nyxSeenAnswer(memory: NyxMemory, now: Date, calendar: Calendar) -> AssistantAnswer {
     let cutoff = now.addingTimeInterval(-7 * 86_400)
     let recent = memory.entries.filter { $0.observation.observedAt >= cutoff && $0.observation.observedAt <= now }
     guard !recent.isEmpty else {
@@ -272,17 +275,19 @@ private func nyxSeenAnswer(memory: NyxMemory, privateMode: Bool, now: Date, cale
                                                     parts: [.text("No he visto nada nuevo desde la última vez.")])])
     }
     let oldest = recent.map(\.observation.observedAt).min() ?? cutoff
-    let sinceLabel = nyxSeenSinceLabel(oldest, hidden: privateMode, now: now, calendar: calendar)
-    var lines = [BriefingLine(id: "seen-header", parts: [.text("Esto es lo que he visto desde \(sinceLabel):")])]
+    let openLabel = nyxSeenSinceLabel(oldest, hidden: false, now: now, calendar: calendar)
+    let closedLabel = nyxSeenSinceLabel(oldest, hidden: true, now: now, calendar: calendar)
+    var lines = [BriefingLine(id: "seen-header", parts: [.text("Esto es lo que he visto desde \(openLabel):")],
+                              closedParts: [.text("Esto es lo que he visto desde \(closedLabel):")])]
     for entry in recent {
         let message = nyxMessage(for: entry.observation, now: now, calendar: calendar)
-        let parts: [BriefingPart] = privateMode ? [.text(nyxDisplayText(message, hidden: true))] : message.open
-        lines.append(BriefingLine(id: "seen-\(entry.id)", parts: parts))
+        lines.append(BriefingLine(id: "seen-\(entry.id)", parts: message.open,
+                                  closedParts: [.text(nyxDisplayText(message, hidden: true))]))
     }
     return AssistantAnswer(intent: .unknown, lines: lines)
 }
 
-private func nyxAppStatusAnswer(health: [NyxObservation], privateMode: Bool, now: Date, calendar: Calendar) -> AssistantAnswer {
+private func nyxAppStatusAnswer(health: [NyxObservation], now: Date, calendar: Calendar) -> AssistantAnswer {
     guard !health.isEmpty else {
         return AssistantAnswer(intent: .unknown,
                                lines: [BriefingLine(id: "health-ok",
@@ -290,17 +295,20 @@ private func nyxAppStatusAnswer(health: [NyxObservation], privateMode: Bool, now
     }
     let lines = health.map { obs in
         let message = nyxMessage(for: obs, now: now, calendar: calendar)
-        let parts: [BriefingPart] = privateMode ? [.text(nyxDisplayText(message, hidden: true))] : message.open
-        return BriefingLine(id: "health-\(obs.id)", parts: parts)
+        return BriefingLine(id: "health-\(obs.id)", parts: message.open,
+                            closedParts: [.text(nyxDisplayText(message, hidden: true))])
     }
     return AssistantAnswer(intent: .unknown, lines: lines)
 }
 
 /// Responde a una pregunta para Nyx actualizando la memoria breve de la conversación.
 /// La barrera contra consejos de inversión corre siempre primero, también en preguntas seguidas.
+/// Unión Nyx + seguridad (I-1): la respuesta no recibe el ojo y NUNCA llega tapada: cada línea lleva sus dos variantes y
+/// con el ojo cerrado lo que se enseña y se lee lo elige quien dibuja o lee, con el ojo de ese momento
+/// (`BriefingLine.shownParts`). Quien use `parts` directamente enseña la variante abierta.
 public func nyxAnswer(_ question: String, conversation: inout NyxConversation, modelIntent: AssistantIntent?,
                       memory: NyxMemory, health: [NyxObservation], state: LedgerState, portfolio: Portfolio?,
-                      book: AccountBook, privateMode: Bool = false, now: Date, calendar: Calendar) -> NyxReply {
+                      book: AccountBook, now: Date, calendar: Calendar) -> NyxReply {
     let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
     let knownMerchants = ledgerMerchantKeys(in: state)
     let modelAsksAdvice: Bool = if case .adviceRequest? = modelIntent { true } else { false }
@@ -319,12 +327,13 @@ public func nyxAnswer(_ question: String, conversation: inout NyxConversation, m
     let parsed = nyxFoldedTokens(trimmed)
     if let own = nyxOwnQuestion(tokens: parsed.tokens, joined: parsed.joined) {
         switch own {
+        // Unión Nyx + seguridad (I-1): llevan las dos variantes y la hoja elige al dibujar.
         case .seen:
             return NyxReply(question: .seen,
-                            answer: nyxSeenAnswer(memory: memory, privateMode: privateMode, now: now, calendar: calendar))
+                            answer: nyxSeenAnswer(memory: memory, now: now, calendar: calendar))
         case .appStatus:
             return NyxReply(question: .appStatus,
-                            answer: nyxAppStatusAnswer(health: health, privateMode: privateMode, now: now, calendar: calendar))
+                            answer: nyxAppStatusAnswer(health: health, now: now, calendar: calendar))
         case .assistant:
             break
         }

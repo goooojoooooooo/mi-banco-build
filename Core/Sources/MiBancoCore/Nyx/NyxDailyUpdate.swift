@@ -163,8 +163,18 @@ public struct NyxDailyUpdate: Equatable, Sendable {
 /// Compone la puesta al día de Nyx a partir de las entradas del libro, las candidatas a foco y las elecciones del modelo (si las hay).
 public func nyxDailyUpdate(input: BriefingInput, candidates: [NyxObservation], focusChoice: Int?, openingChoice: Int?,
                            seenSinceLastLook: Int, privateMode: Bool, calendar: Calendar) -> NyxDailyUpdate {
-    let briefing = makeNyxBriefing(input, calendar: calendar)
-    let opening = openingLine(briefing: briefing, choice: openingChoice, day: input.now, privateMode: privateMode)
+    nyxDailyUpdate(input: input, briefing: makeNyxBriefing(input, calendar: calendar), candidates: candidates,
+                   focusChoice: focusChoice, openingChoice: openingChoice, seenSinceLastLook: seenSinceLastLook,
+                   privateMode: privateMode, calendar: calendar)
+}
+
+/// Igual, con el resumen ya calculado (`makeNyxBriefing(input)`, ronda 1 I-5: se calcula una sola vez).
+/// Con el ojo cerrado, la frase de apertura no lleva ninguna cifra (ronda 1, I-2).
+public func nyxDailyUpdate(input: BriefingInput, briefing: Briefing, candidates: [NyxObservation], focusChoice: Int?,
+                           openingChoice: Int?, seenSinceLastLook: Int, privateMode: Bool,
+                           calendar: Calendar) -> NyxDailyUpdate {
+    let line = openingLine(briefing: briefing, choice: openingChoice, day: input.now, privateMode: privateMode)
+    let opening = privateMode ? nyxWithoutDigits(line) : line
     let chosen: NyxObservation?
     if !candidates.isEmpty, let choice = focusChoice, (1...candidates.count).contains(choice) {
         chosen = candidates[choice - 1]
@@ -209,7 +219,8 @@ public func nyxSpokenUpdate(_ u: NyxDailyUpdate, input: BriefingInput, privateMo
             let focusClosed = nyxEndSentence(nyxDisplayText(focus, hidden: true))
             if !focusClosed.isEmpty { parts.append(focusClosed) }
         }
-        return SpokenBriefing(text: parts.joined(separator: " "), lines: [])
+        // Ronda 1 (I-2): con el ojo cerrado la voz tampoco dice horas, días ni recuentos.
+        return SpokenBriefing(text: nyxWithoutDigits(parts.joined(separator: " ")), lines: [])
     }
 
     let adjustedTip: BriefingLine? = u.focus.map { BriefingLine(id: "nyx-focus", parts: $0.open) } ?? u.briefing.tip
@@ -231,4 +242,37 @@ public func nyxSpokenUpdate(_ u: NyxDailyUpdate, input: BriefingInput, privateMo
         SpokenBriefing.Line(id: line.id, range: (line.range.lowerBound + shift)..<(line.range.upperBound + shift))
     }
     return SpokenBriefing(text: fullText, lines: shiftedLines)
+}
+
+/// Lo que la hoja de Nyx necesita calcular al abrirse (ronda 1, I-5): el resumen de entrada, la puesta al día por reglas,
+/// lo que Nyx observa ahora (dinero y aprendizaje) y las candidatas a foco. Se calcula UNA vez por cambio del libro,
+/// fuera del hilo principal, y la hoja lo reutiliza. Es exactamente la misma cuenta que se hacía paso a paso.
+public struct NyxOpenComputation: Equatable, Sendable {
+    public let input: BriefingInput
+    public let briefing: Briefing
+    public let observations: [NyxObservation]
+    public let focusCandidates: [NyxObservation]
+
+    public init(input: BriefingInput, briefing: Briefing, observations: [NyxObservation], focusCandidates: [NyxObservation]) {
+        self.input = input
+        self.briefing = briefing
+        self.observations = observations
+        self.focusCandidates = focusCandidates
+    }
+}
+
+public func nyxOpenComputation(state: LedgerState, portfolio: Portfolio?, book: AccountBook, record: BriefingRecord,
+                               isFirst: Bool, memory: NyxMemory, now: Date, calendar: Calendar) -> NyxOpenComputation {
+    let input = briefingInput(state: state, portfolio: portfolio, book: book, record: record, isFirst: isFirst,
+                              now: now, calendar: calendar)
+    let briefing = makeNyxBriefing(input, calendar: calendar)
+    let observations = nyxMoneyObservations(
+        state: state, book: book,
+        newMovementIDs: nyxNewMovementIDs(in: state, since: memory.lastLookAt, now: now),
+        moment: .open, now: now, calendar: calendar
+    ) + nyxLearningObservations(memory: memory, alertSettings: state.alertSettings,
+                                mutedMerchants: state.mutedMerchants, now: now, calendar: calendar)
+    let candidates = nyxFocusCandidates(current: observations, memory: memory, briefing: briefing, input: input,
+                                        now: now, calendar: calendar)
+    return NyxOpenComputation(input: input, briefing: briefing, observations: observations, focusCandidates: candidates)
 }

@@ -98,8 +98,11 @@ private func computeNyxBaselines(in state: LedgerState, now: Date, calendar: Cal
 
 /// Observaciones de dinero: espejos de `immediateAlerts` sobre `newMovementIDs` y vigilantes de estado (cobros que no caben,
 /// presupuestos y gasto por categoría por encima de lo habitual). Sin duplicados, ordenadas por prioridad y fecha.
+/// `publishedInstantAlertIDs` (ronda 1, m-1): en el momento «aviso», solo cuenta como «Te avisó Avisos» lo que Avisos
+/// publicó de verdad; nil = todo lo de ese momento (comportamiento de antes).
 public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovementIDs: [UUID],
-                                 moment: NyxMoment, now: Date, calendar: Calendar) -> [NyxObservation] {
+                                 moment: NyxMoment, now: Date, calendar: Calendar,
+                                 publishedInstantAlertIDs: Set<String>? = nil) -> [NyxObservation] {
     let exclusions = spendingExclusions(in: state, now: now)
     let subs = activeSubscriptions(in: state, now: now, calendar: calendar, notSpending: exclusions)
     let subKeys = Set(subs.map(\.id))
@@ -108,7 +111,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
     let ledger = Ledger(state: state)
     let statuses = budgetStatuses(in: state, month: now, now: now, calendar: calendar,
                                   notSpending: exclusions, subscriptionKeys: subKeys)
-    let viaInstant = (moment == .notice)
+    let noticeMoment = (moment == .notice)
 
     var raw: [NyxObservation] = []
 
@@ -118,8 +121,11 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
         let alerts = immediateAlerts(afterStoring: m, in: state, now: now, calendar: calendar, notSpending: exclusions)
         let merchantName = m.displayMerchant ?? m.merchant
         let merchantKey = normalizeMerchant(m.merchant ?? "")
+        // Regla del ojo cerrado de plan-1: con el ojo cerrado solo se nombra una tienda, nunca a una persona.
+        let merchantIsShop: Bool = if case .shop = lockScreenCounterparty(for: m) { true } else { false }
 
         for alert in alerts {
+            let viaInstant = noticeMoment && (publishedInstantAlertIDs?.contains(alert.id) ?? true)
             switch alert.kind {
             case .unusualPayment:
                 let previous = index.payments(for: merchantKey)
@@ -132,7 +138,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: .normal,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: merchantName, bank: m.bank, movementID: m.id,
-                                    cents: abs(m.amountCents), usualCents: usual),
+                                    cents: abs(m.amountCents), usualCents: usual, merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .largePayment:
@@ -142,7 +148,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: .normal,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: merchantName, bank: m.bank, movementID: m.id,
-                                    cents: abs(m.amountCents)),
+                                    cents: abs(m.amountCents), merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .duplicateCharge:
@@ -152,7 +158,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: .urgent,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: merchantName, bank: m.bank, movementID: m.id,
-                                    cents: abs(m.amountCents)),
+                                    cents: abs(m.amountCents), merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .subscriptionPriceChange:
@@ -167,7 +173,8 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: up ? .normal : .quiet,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: sub?.merchant ?? merchantName, bank: m.bank, movementID: m.id,
-                                    cents: sub?.amountCents ?? abs(m.amountCents), differenceCents: diff, day: lastDate),
+                                    cents: sub?.amountCents ?? abs(m.amountCents), differenceCents: diff, day: lastDate,
+                                    merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .salary:
@@ -177,7 +184,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: .normal,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: merchantName, bank: m.bank, movementID: m.id,
-                                    cents: abs(m.amountCents)),
+                                    cents: abs(m.amountCents), merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .largeIncome:
@@ -187,7 +194,7 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
                     priority: .normal,
                     observedAt: m.date,
                     facts: NyxFacts(merchant: merchantName, bank: m.bank, movementID: m.id,
-                                    cents: abs(m.amountCents)),
+                                    cents: abs(m.amountCents), merchantIsShop: merchantIsShop),
                     viaInstantAlert: viaInstant))
 
             case .lowBalance:

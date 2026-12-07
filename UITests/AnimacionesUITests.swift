@@ -75,7 +75,7 @@ final class AnimacionesUITests: XCTestCase {
     /// tras el momento (1,6 s), como en Inicio. Al abrir la pantalla nada cae, y al volver a abrirla tampoco.
     @MainActor
     func testBankScreenArrivalDropsTheRowLikeHome() {
-        openBank("ima", ["-MiBancoDemoAnimBankArrival", "3"])
+        openBank("ima", ["-MiBancoDemoAnimBankArrival", "6"])
         XCTAssertEqual(count("bancoNuevas"), 0, "Una fila cayó como nueva al abrir la pantalla: \(probe())")
         XCTAssertTrue(waitUntil(15) { self.count("bancoLlegadas") == 1 }, "La pantalla no vio la llegada: \(probe())")
         XCTAssertTrue(waitUntil(6) { self.count("bancoNuevas") == 1 }, "La fila nueva no cayó: \(probe())")

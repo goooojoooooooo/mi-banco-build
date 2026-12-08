@@ -239,22 +239,26 @@ final class FluidezProTests: XCTestCase {
                               "Al volver a Gasto la fila \(raw) siguió con el importe viejo: \(oldLabel)")
         }
 
-        // Recorrido de presupuesto (I-6): entrar en Presupuestos y guardar un límite bajo en Supermercado.
-        // Ni Avisos ni Ajustes (ocultos) ni la raíz de Gasto (tapada por Presupuestos) deben reevaluarse.
+        // Recorrido de presupuesto (I-6): entrar en Presupuestos y fijar un límite de 1 € en la categoría editada arriba
+        // (garantizado superado). Ni Avisos ni Ajustes (ocultos) ni la raíz de Gasto (tapada) deben reevaluarse.
         let budgetsLink = element("gasto.presupuestos")
         scrollTo(budgetsLink, maxSwipes: 6)
         XCTAssertTrue(budgetsLink.waitForExistence(timeout: 8) && budgetsLink.isHittable, "Falta «Presupuestos» en Gasto")
         budgetsLink.tap()
-        let superField = app.textFields["presupuestos.cat.supermercado"]
+        let budgetField = app.textFields["presupuestos.cat.\(raw)"]
+        let expectedCategory = raw == "supermercado" ? "Supermercado" : "Comer fuera"
         let monthField = app.textFields["presupuestos.mes"]
-        XCTAssertTrue(superField.waitForExistence(timeout: 10) && monthField.exists, "No se abrió Presupuestos")
-        superField.tap()
-        superField.typeText("10")
+        scrollTo(budgetField, maxSwipes: 4)
+        XCTAssertTrue(budgetField.waitForExistence(timeout: 10) && monthField.exists, "No se abrió Presupuestos")
+        // El campo alinea a la derecha (AmountField): tocar el borde derecho borra el límite previo («450,00 €» / «200,00 €»).
+        budgetField.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        budgetField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16) + "1")
         XCTAssertTrue(waitUntil(5) { monthField.isHittable }, "El campo del presupuesto del mes no se puede tocar")
         Thread.sleep(forTimeInterval: 0.5)
         let beforeBudget = fluidez()
         _ = measure("guardar presupuesto con pestanas ocultas") { monthField.tap() }
-        XCTAssertTrue(waitUntil(10) { ((superField.value as? String) ?? "").contains("10") }, "El presupuesto no se guardó")
+        XCTAssertTrue(waitUntil(10) { ((budgetField.value as? String) ?? "").hasPrefix("1,00") },
+                      "El presupuesto no se guardó como 1,00 €: \(String(describing: budgetField.value))")
         let afterBudget = fluidez()
         let bGasto = (afterBudget["ocultaGasto"] ?? 0) - (beforeBudget["ocultaGasto"] ?? 0)
         let bAvisos = (afterBudget["ocultaAvisos"] ?? 0) - (beforeBudget["ocultaAvisos"] ?? 0)
@@ -269,9 +273,10 @@ final class FluidezProTests: XCTestCase {
         tapTab("Avisos")
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 10), "Avisos no cargó al volver")
         let budgetAlert = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Supermercado"))
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", expectedCategory))
             .firstMatch
-        XCTAssertTrue(budgetAlert.waitForExistence(timeout: 8), "Al volver a Avisos no aparece el aviso del presupuesto de Supermercado")
+        XCTAssertTrue(budgetAlert.waitForExistence(timeout: 8),
+                      "Al volver a Avisos no aparece el aviso del presupuesto de \(expectedCategory)")
 
         // Comprobación funcional 3 (Ajustes): cerrar el ojo en Inicio y volver a Ajustes refleja el estado vivo de inmediato.
         tapTab("Inicio")

@@ -60,13 +60,13 @@ import UIKit
             windowTask?.cancel()
             windowTask = nil
         }
+        if link == nil { prepareLink() }
         let now = CACurrentMediaTime()
         activeJourney = journey
         windowStart = now
-        // Fijar `lastFrame = now` garantiza medir también el primer fotograma tras Face ID o un toque en reposo.
+        // Fijar `lastFrame = now` tras asegurar el enlace garantiza medir también el primer fotograma tras Face ID.
         lastFrame = now
         gapsMs = []
-        if link == nil { prepareLink() }
         link?.isPaused = false
         windowTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.windowSeconds))

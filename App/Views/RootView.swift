@@ -330,6 +330,10 @@ struct RootView: View {
         case .share:
             sheetContent(item)
                 .presentationDetents([.medium, .large])
+        case .restore:
+            sheetContent(item)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         case .moveMoney:
             sheetContent(item)
                 .presentationDetents([.large])

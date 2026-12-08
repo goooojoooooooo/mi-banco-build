@@ -399,30 +399,42 @@ struct RollingDigits: View {
         let positions = usesPlan ? plan.map { DigitRoll.position($0, at: t, overshoot: overshoot) } : []
         let visibility = usesPlan ? DigitRoll.leadingVisibility(positions: positions, alwaysShown: alwaysShownColumns) : []
         let activeMotion = rolling || blurAll > 0
-        let mainGlyphs = glyphs.filter { !$0.small }
-        let smallGlyphs = glyphs.filter { $0.small }
-        return HStack(alignment: .lastTextBaseline, spacing: 0) {
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
-                ForEach(mainGlyphs) { g in
-                    glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
-                }
-            }
-            .modifier(RollingEdgeMask(active: activeMotion))
-            if !smallGlyphs.isEmpty {
+        return Group {
+            if heroEuros == nil {
+                // Fluidez pro (punto 5): una sola máscara y un solo pase Metal mientras rueda en `.plain`/`.whole`
+                // (en reposo y con el ojo cerrado en puntos, nada fuera de pantalla).
                 HStack(alignment: .lastTextBaseline, spacing: 0) {
-                    ForEach(smallGlyphs) { g in
+                    ForEach(glyphs) { g in
                         glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
                     }
                 }
-                .modifier(RollingEdgeMask(active: activeMotion))
+                .modifier(RollingRowPass(active: activeMotion))
+            } else {
+                // En `.hero`, euros y céntimos van en dos grupos planos de su propia altura (sin anidar `.mask` dentro
+                // de otro `.drawingGroup()`) para conservar idéntico borde suave en ambos sin pase anidado extra.
+                let mainGlyphs = glyphs.filter { !$0.small }
+                let smallGlyphs = glyphs.filter { $0.small }
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
+                        ForEach(mainGlyphs) { g in
+                            glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
+                        }
+                    }
+                    .modifier(RollingRowPass(active: activeMotion))
+                    if !smallGlyphs.isEmpty {
+                        HStack(alignment: .lastTextBaseline, spacing: 0) {
+                            ForEach(smallGlyphs) { g in
+                                glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
+                            }
+                        }
+                        .modifier(RollingRowPass(active: activeMotion))
+                    }
+                }
             }
         }
         .monospacedDigit()
         .lineLimit(1)
         .modifier(HeroTracking(euros: heroEuros))
-        // Fluidez pro (punto 5): una máscara por grupo de altura (euros / céntimos en `.hero`, una en `.plain`) y un solo
-        // pase Metal mientras rueda (en reposo y con el ojo cerrado en puntos, nada fuera de pantalla).
-        .modifier(RollingRowFlatten(active: activeMotion))
     }
 
     @ViewBuilder
@@ -754,9 +766,9 @@ private struct HeroTracking: ViewModifier {
     }
 }
 
-/// Fluidez pro (punto 5): máscara suave por grupo de altura (euros y céntimos por separado en `.hero` para conservar
-/// idéntico fundido superior e inferior en ambos tamaños, nunca por dígito) únicamente mientras rueda o baraja.
-private struct RollingEdgeMask: ViewModifier {
+/// Fluidez pro (punto 5): máscara vertical suave y aplanado en un único pase Metal (sin anidar `.mask` dentro de otro
+/// `.drawingGroup()`) únicamente mientras los dígitos ruedan o se barajan; en reposo y en puntos, cero pases extra.
+private struct RollingRowPass: ViewModifier {
     let active: Bool
 
     private static let edgeMask = LinearGradient(
@@ -766,20 +778,9 @@ private struct RollingEdgeMask: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if active {
-            content.mask(Self.edgeMask)
-        } else {
             content
-        }
-    }
-}
-
-/// Aplana la fila completa en un solo pase Metal únicamente mientras los dígitos ruedan o se barajan; en reposo, nada.
-private struct RollingRowFlatten: ViewModifier {
-    let active: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content.drawingGroup()
+                .mask(Self.edgeMask)
+                .drawingGroup()
         } else {
             content
         }

@@ -92,4 +92,50 @@ import Testing
             }
         }
     }
+
+    @Test func multipleBalancesAddTotalLineOnlyWhenMoreThanOneBank() {
+        let openMulti = expandedAlertExtras(counterparty: .shop, shopName: "Mercadona", hidden: false,
+                                            monthCount: 2, monthCents: 2_500, todaySpent: 1_250, hasTodaySpent: true,
+                                            totalCents: 377_475, hasMultipleBalances: true)
+        let openText = text(openMulti)
+        #expect(openText.contains("En tus cuentas") && openText.contains("3.774,75"))
+
+        let closedMulti = expandedAlertExtras(counterparty: .shop, shopName: "Mercadona", hidden: true,
+                                              monthCount: 2, monthCents: nil, todaySpent: nil, hasTodaySpent: true,
+                                              totalCents: nil, hasMultipleBalances: true)
+        let closedText = text(closedMulti)
+        #expect(closedText.contains("En tus cuentas"))
+        #expect(!closedText.contains { $0.isNumber }, "con el ojo cerrado, ningún dígito: \(closedText)")
+
+        let singleBank = expandedAlertExtras(counterparty: .shop, shopName: "Mercadona", hidden: false,
+                                             monthCount: 1, monthCents: 1_250, todaySpent: 1_250, hasTodaySpent: true,
+                                             totalCents: 32_770, hasMultipleBalances: false)
+        #expect(!text(singleBank).contains("En tus cuentas"), "con un solo banco no repite el saldo del cuerpo")
+    }
+
+    @Test func closedEyeUserInfoFlagsMultipleBalancesWithoutDigits() {
+        let m = Movement(bank: .rev, amountCents: -500, merchant: "Tienda", kind: .payment,
+                         source: .notification, date: .now, isShop: true)
+        let multi = movementNotificationUserInfo(movement: m, balances: ["rev": 10_000, "ima": 20_000],
+                                                 previousBalance: nil, estimated: false,
+                                                 merchantMonth: nil, todaySpentCents: 500, hidden: true)
+        #expect(multi["balances"] == nil)
+        #expect(multi["hasMultipleBalances"] as? Bool == true)
+
+        let single = movementNotificationUserInfo(movement: m, balances: ["rev": 10_000],
+                                                  previousBalance: nil, estimated: false,
+                                                  merchantMonth: nil, todaySpentCents: 500, hidden: true)
+        #expect(single["hasMultipleBalances"] == nil)
+        #expect(AlertActionID.openMovement == "OPEN_MOVEMENT")
+    }
+
+    @Test func testNoticeSampleExtrasUsesRealSpendOrFallback() {
+        let empty = TestNotice.sampleExtras(todaySpentCents: 0)
+        #expect(empty.merchantMonth.countThisMonth == 1)
+        #expect(empty.merchantMonth.totalThisMonthCents == 1)
+        #expect(empty.todaySpentCents == 1)
+
+        let withReal = TestNotice.sampleExtras(todaySpentCents: 4_250)
+        #expect(withReal.todaySpentCents == 4_250)
+    }
 }

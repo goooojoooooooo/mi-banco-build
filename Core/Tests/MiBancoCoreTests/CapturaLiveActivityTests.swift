@@ -98,6 +98,14 @@ import Testing
         #expect(s.captureEnded(id: "a", current: tapado, eyeClosed: false) == .noFigures)
     }
 
+    /// Seguridad pro (N-1): si una corrección de saldo llega antes de `captureStarted`, nunca se restaura un estado previo.
+    @Test func actualizacionAntesDeCaptureStartedNoRestauraCifrasViejas() {
+        var s = LiveActivityCaptureStash<Estado>()
+        s.updated(id: "a", masked: tapado) { var o = $0; o.saldo = 250; return o }
+        s.captureStarted(id: "a", open: abierto, masked: tapado)
+        #expect(s.captureEnded(id: "a", current: tapado, eyeClosed: false) == .noFigures)
+    }
+
     /// Invariante con todas las secuencias cortas: lo que vuelve es la última versión con cifras o nada.
     @Test func lasCifrasQueVuelvenSonSiempreLasUltimas() {
         enum Paso: CaseIterable { case actualizar, mostrar, mostrarOjoCerrado, cerrarOjo }

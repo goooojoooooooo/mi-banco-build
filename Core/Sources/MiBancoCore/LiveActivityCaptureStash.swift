@@ -37,8 +37,13 @@ public struct LiveActivityCaptureStash<State: Equatable & Sendable>: Sendable {
 
     /// Una actualización durante la grabación: `apply` hace en el estado con cifras lo mismo que habría hecho con el ojo
     /// abierto; `masked` es el estado con máscaras que queda (puede ser idéntico al de antes).
+    /// Seguridad pro (N-1): si aún no había entrada (corrección entre la lectura inicial y `captureStarted`), se apunta
+    /// una entrada sin cifras para que `captureStarted` no la pise con las cifras viejas.
     public mutating func updated(id: String, masked: State, apply: (State) -> State) {
-        guard var entry = entries[id] else { return }
+        guard var entry = entries[id] else {
+            entries[id] = Entry(open: nil, masked: masked)
+            return
+        }
         entry.open = entry.open.map(apply)
         entry.masked = masked
         entries[id] = entry

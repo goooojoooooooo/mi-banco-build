@@ -6,6 +6,14 @@ public enum TestNotice {
     public static let identifier = "onyx-test-notice"
     public static let merchant = "Prueba"
     public static let amountCents = -1
+
+    /// Extras mínimos para que «Probar aviso» y «Probar Isla Dinámica» enseñen de verdad la franja Titanio
+    /// («Este mes en Prueba» y «Hoy has gastado») usando el gasto real de hoy si existe (o el propio céntimo de prueba).
+    public static func sampleExtras(todaySpentCents: Int) -> (merchantMonth: MerchantHistory, todaySpentCents: Int) {
+        let sampleCents = abs(amountCents)
+        let history = MerchantHistory(countThisMonth: 1, totalThisMonthCents: sampleCents, countAllTime: 1, firstDate: nil)
+        return (history, max(todaySpentCents, sampleCents))
+    }
 }
 
 /// El identificador de la petición del aviso de un movimiento: el del movimiento o, para la prueba, siempre el mismo.

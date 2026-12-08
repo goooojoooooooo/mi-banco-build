@@ -38,9 +38,19 @@ public struct ExpandedAlertLine: Equatable, Sendable {
 ///     máscara;
 ///   - con una persona, o sin contraparte, nunca: ni «comercio» ni «compras».
 /// - «Hoy has gastado»: la cifra con el ojo abierto, la máscara con el ojo cerrado.
+/// - «En tus cuentas»: el total combinado cuando hay más de un banco con saldo (nunca repite el saldo único del cuerpo).
 /// Con el ojo cerrado no sale ningún dígito ni ningún nombre.
-public func expandedAlertExtras(counterparty: AlertCounterparty, shopName: String?, hidden: Bool, monthCount: Int?,
-                                monthCents: Int?, todaySpent: Int?, hasTodaySpent: Bool) -> [ExpandedAlertLine] {
+public func expandedAlertExtras(
+    counterparty: AlertCounterparty,
+    shopName: String?,
+    hidden: Bool,
+    monthCount: Int?,
+    monthCents: Int?,
+    todaySpent: Int?,
+    hasTodaySpent: Bool,
+    totalCents: Int? = nil,
+    hasMultipleBalances: Bool = false
+) -> [ExpandedAlertLine] {
     var out: [ExpandedAlertLine] = []
     let mask = AmountMask.text(negative: false, showsPlus: false)
     let name = shopName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -59,8 +69,14 @@ public func expandedAlertExtras(counterparty: AlertCounterparty, shopName: Strin
     }
     if hidden {
         if hasTodaySpent { out.append(ExpandedAlertLine(label: "Hoy has gastado", value: mask)) }
-    } else if let today = todaySpent, today > 0 {
-        out.append(ExpandedAlertLine(label: "Hoy has gastado", value: formatEUR(today)))
+        if hasMultipleBalances { out.append(ExpandedAlertLine(label: "En tus cuentas", value: mask)) }
+    } else {
+        if let today = todaySpent, today > 0 {
+            out.append(ExpandedAlertLine(label: "Hoy has gastado", value: formatEUR(today)))
+        }
+        if hasMultipleBalances, let total = totalCents {
+            out.append(ExpandedAlertLine(label: "En tus cuentas", value: formatEUR(total)))
+        }
     }
     return out
 }

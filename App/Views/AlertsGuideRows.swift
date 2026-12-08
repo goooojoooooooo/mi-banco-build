@@ -9,6 +9,8 @@ struct AlertsGuideRows: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var testState: TestState = .idle
+    @State private var islandState: IslandState = .idle
+    @State private var islandResetTask: Task<Void, Never>?
     /// El icono del botón pasa a ✓ un momento y vuelve al avión: el botón se puede usar otra vez.
     @State private var showsCheck = false
     #if DEBUG
@@ -18,6 +20,7 @@ struct AlertsGuideRows: View {
     #endif
 
     private enum TestState: Equatable { case idle, sending, sent, denied }
+    private enum IslandState: Equatable { case idle, starting, active, disabled, failed }
 
     var body: some View {
         Group {
@@ -72,6 +75,33 @@ struct AlertsGuideRows: View {
                     }
                 }
                 #endif
+
+                Button {
+                    Task { await toggleIslandTest() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if islandState == .starting {
+                            ProgressView()
+                                .tint(Theme.label)
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: islandState == .active ? "xmark.circle" : "rectangle.inset.filled.and.person.filled")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        Text(islandState == .active ? "Quitar Isla Dinámica" : "Probar Isla Dinámica")
+                            .font(Theme.font(.body, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.label)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(Theme.raised, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.pressable)
+                .disabled(islandState == .starting)
+                .accessibilityIdentifier("test-live-activity-button")
+                .padding(.bottom, Theme.Space.tight)
             }
             .listRowBackground(Theme.grouped)
 
@@ -104,8 +134,45 @@ struct AlertsGuideRows: View {
             case .idle, .sending:
                 EmptyView()
             }
+
+            switch islandState {
+            case .active:
+                Label {
+                    Text("Isla Dinámica activa unos 25 s. Mantén pulsada la isla arriba o bloquea el iPhone para verla.")
+                        .font(Theme.font(.footnote))
+                        .foregroundStyle(Theme.label2)
+                } icon: {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(Theme.label)
+                }
+                .transition(.opacity)
+                .listRowBackground(Theme.grouped)
+            case .disabled:
+                Text("Activa «Actividades en directo» para \(AppIdentity.displayName) en Ajustes del iPhone.")
+                    .font(Theme.font(.footnote))
+                    .foregroundStyle(Theme.warning)
+                    .transition(.opacity)
+                    .listRowBackground(Theme.grouped)
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    Label("Abrir Ajustes del iPhone", systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .tint(Theme.label)
+                .listRowBackground(Theme.grouped)
+            case .failed:
+                Text("No se pudo abrir la Isla Dinámica. Comprueba que instalaste \(AppIdentity.displayName) manteniendo las extensiones en SideStore.")
+                    .font(Theme.font(.footnote))
+                    .foregroundStyle(Theme.warning)
+                    .transition(.opacity)
+                    .listRowBackground(Theme.grouped)
+            case .idle, .starting:
+                EmptyView()
+            }
         }
         .animation(reduceMotion ? nil : Theme.Motion.quick, value: testState)
+        .animation(reduceMotion ? nil : Theme.Motion.quick, value: islandState)
         .sensoryFeedback(trigger: testState) { _, new in
             switch new {
             case .sent: SensoryFeedback.success
@@ -113,6 +180,43 @@ struct AlertsGuideRows: View {
             default: nil
             }
         }
+        .sensoryFeedback(trigger: islandState) { _, new in
+            switch new {
+            case .active: SensoryFeedback.success
+            case .disabled, .failed: SensoryFeedback.warning
+            default: nil
+            }
+        }
+        .onDisappear {
+            islandResetTask?.cancel()
+            islandResetTask = nil
+        }
+    }
+
+    /// Construye el movimiento y los extras coherentes para las pruebas (sin tocar el libro de movimientos).
+    private func makeTestPayload() -> (
+        movement: Movement,
+        current: Int?,
+        estimated: Bool,
+        total: Int?,
+        balances: [String: Int],
+        merchantMonth: MerchantHistory,
+        todaySpentCents: Int
+    ) {
+        let now = Date()
+        let movement = Movement(
+            bank: .rev, amountCents: Self.testAmountCents, merchant: Self.testMerchant,
+            kind: .payment, source: .notification, date: now, isShop: true
+        )
+        let snapshot = model.snapshot
+        var balances: [String: Int] = [:]
+        for (bank, info) in snapshot.balances { balances[bank.rawValue] = info.cents }
+        let current = snapshot.balances[.rev]?.cents
+        let estimated = snapshot.balances[.rev]?.estimated ?? false
+        let transfers = spendingExclusions(in: model.state, now: now)
+        let realToday = spentToday(in: model.state.movements, now: now, calendar: Calendar.current, notSpending: transfers)
+        let extras = TestNotice.sampleExtras(todaySpentCents: realToday)
+        return (movement, current, estimated, snapshot.total, balances, extras.merchantMonth, extras.todaySpentCents)
     }
 
     /// Igual que el camino real, pero sin tocar el libro de movimientos.
@@ -128,28 +232,61 @@ struct AlertsGuideRows: View {
             testState = .denied
             return
         }
-        let movement = Movement(
-            bank: .rev, amountCents: Self.testAmountCents, merchant: Self.testMerchant,
-            kind: .payment, source: .notification, date: Date())
-        let snapshot = model.snapshot
-        var balances: [String: Int] = [:]
-        for (bank, info) in snapshot.balances { balances[bank.rawValue] = info.cents }
-        let current = snapshot.balances[.rev]?.cents
-        let estimated = snapshot.balances[.rev]?.estimated ?? false
-        // Un céntimo más antes del "pago" de prueba: así la vista ampliada anima el río de verdad.
-        // Solo el aviso local (`movementAlertPlan`): con la Live Activity, la pantalla bloqueada enseñaría el mismo pago
-        // de prueba dos veces.
+        let payload = makeTestPayload()
+        // Un céntimo más antes del "pago" de prueba y extras reales/de muestra para que la franja Titanio salga llena.
+        // Solo el aviso local (`movementAlertPlan`): la Isla Dinámica tiene su propio botón para no duplicar en bloqueo.
         let plan = movementAlertPlan(isTest: true, activityAlreadyShowing: false)
-        await AlertPoster.post(movement: movement, balance: current, estimated: estimated,
-                               balances: balances, previousBalance: current.map { $0 + 1 }, isTest: true,
-                               passive: plan.localPassive)
+        await AlertPoster.post(
+            movement: payload.movement,
+            balance: payload.current,
+            estimated: payload.estimated,
+            balances: payload.balances,
+            previousBalance: payload.current.map { $0 + 1 },
+            merchantMonth: payload.merchantMonth,
+            todaySpentCents: payload.todaySpentCents,
+            isTest: true,
+            passive: plan.localPassive
+        )
         #if DEBUG
-        testNoticeIDs.insert(movementNotificationIdentifier(movementID: movement.id, isTest: true))
+        testNoticeIDs.insert(movementNotificationIdentifier(movementID: payload.movement.id, isTest: true))
         #endif
         testState = .sent
         showsCheck = true
         try? await Task.sleep(for: .seconds(2))
         showsCheck = false
+    }
+
+    /// Crea y despliega la Live Activity de prueba en la Isla Dinámica y pantalla bloqueada (solo desde primer plano).
+    private func toggleIslandTest() async {
+        islandResetTask?.cancel()
+        islandResetTask = nil
+        if islandState == .active {
+            await LiveActivityController.endTest()
+            islandState = .idle
+            return
+        }
+        islandState = .starting
+        let payload = makeTestPayload()
+        let result = await LiveActivityController.showTest(
+            movement: payload.movement,
+            balance: payload.current,
+            estimated: payload.estimated,
+            total: payload.total,
+            todaySpentCents: payload.todaySpentCents,
+            merchantMonth: payload.merchantMonth,
+            hasMultipleBalances: payload.balances.count > 1
+        )
+        switch result {
+        case .active:
+            islandState = .active
+            islandResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(LiveActivityController.testDuration))
+                guard !Task.isCancelled else { return }
+                if islandState == .active { islandState = .idle }
+            }
+        case .disabled: islandState = .disabled
+        case .failed: islandState = .failed
+        }
     }
 
     private static let testMerchant = TestNotice.merchant

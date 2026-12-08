@@ -79,6 +79,11 @@ struct RootView: View {
     #endif
     /// C8 / 9.5: el banco abierto desde el abanico de Inicio, encima de Inicio (sin cambiar de pestaña).
     @State private var bankOverHome: BankID?
+    /// Abanico de tarjetas («Tus tarjetas»): vive aquí, encima del `TabView` (cubre barra y botón de Nyx sin tocar
+    /// `.toolbar(.tabBar)` ni cambiar el área segura de `GeometryReader` a mitad de apertura).
+    @State private var walletFan: WalletFanRequest?
+    /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco.
+    @State private var fanRemoval: Task<Void, Never>?
     /// Ronda 2 (M-10): el velo de la barra de pestañas la tapa ahora (la pestaña no se puede cambiar).
     @State private var tabBarCovered = false
     /// Cierre: cuántas pestañas tocadas con el velo delante se han rechazado. La barra de cristal cambia de pestaña al
@@ -121,6 +126,7 @@ struct RootView: View {
                                  openMoveMoney: openMoveMoney, openBriefing: openManualBriefing, shareText: shareText,
                                  openSettings: openSettings, openBankSettings: openBankSettings,
                                  openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts,
+                                 openFan: openWalletFan,
                                  onMorningRuleChanged: rescheduleMorningReminder,
                                  presentSheet: present,
                                  requestImport: startImport,
@@ -206,6 +212,7 @@ struct RootView: View {
         // Red de seguridad: si por cualquier camino sube una hoja (o el selector) con el bloqueo puesto o fuera de
         // primer plano, se cierra al instante y se borra el fichero temporal.
         .onChange(of: sheet?.id) { _, id in
+            if id != nil { closeWalletFan() }
             if id != nil && (isLocked || !isForeground || !gate.canPresent) { closeEverything() }
         }
         .onChange(of: importing) { _, on in
@@ -242,7 +249,10 @@ struct RootView: View {
             if new == .alerts && !isLocked { seen.markSeen(warnings) }
             // Ronda 1 (I-1): el banco abierto encima de Inicio es de Inicio: cualquier cambio a otra pestaña (la barra
             // de cristal, una ruta, la demo) lo cierra; no se queda tapando la pestaña nueva.
-            if new != .home, !demoBankStaysOverTabs { bankOverHome = nil }
+            if new != .home {
+                closeWalletFan()
+                if !demoBankStaysOverTabs { bankOverHome = nil }
+            }
             // T1: la entrada de la pestaña ya empezó en el mismo instante del cambio (`entrance(for:)`); aquí solo se
             // fija, sin cambiar su valor, para el siguiente cambio.
             if old != new {
@@ -459,7 +469,7 @@ struct RootView: View {
                 // llamada con la misma pestaña no es un toque que rechazar (M-2).
                 TabView(selection: Binding(get: { tab }, set: { new in
                     guard new != tab else { return }
-                    if tabBarCovered || isLocked { refuseTab() } else { tab = new }
+                    if tabBarCovered || isLocked || walletFan != nil { refuseTab() } else { tab = new }
                 })) {
                     Tab("Inicio", systemImage: "house", value: AppTab.home) {
                         // Regla 10a: lo que cambia sin cambiar lo que Inicio enseña va en `homeFront` (al día arriba).
@@ -475,8 +485,8 @@ struct RootView: View {
                             .tabContentEntrance()
                             .environment(\.tabEntrance, entrance(for: .home))
                             .nyxDockInset()
-                            // Ronda 2 (I-2): con el banco abierto encima de Inicio, el botón no se ve ni existe para VoiceOver.
-                            .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil)
+                            // Ronda 2 (I-2): con el banco o el abanico encima de Inicio, el botón no se ve ni existe para VoiceOver.
+                            .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil && walletFan == nil)
                             // Ronda 2 (I-3): Inicio ya pinta su negro hasta abajo (`TabBarFade`): un solo fundido.
                             .environment(\.nyxDockDrawsBackground, false)
                     }
@@ -527,6 +537,8 @@ struct RootView: View {
                 // Cierre, ronda 2 (`-MiBancoDemoHoldTabBarCurtain`): el botón con que la prueba suelta el velo retenido.
                 .overlay(alignment: .top) { DemoCurtainRelease() }
                 #endif
+                // Abanico de tarjetas encima del `TabView` (tapa barra y franja de Nyx sin tocar `.toolbar`).
+                .overlay { walletFanLayer }
                 // C8 / 9.5: el banco abierto desde el abanico va ENCIMA de Inicio (la pestaña marcada no cambia) y la
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
@@ -629,6 +641,7 @@ struct RootView: View {
         speaker.stop()
         NyxState.shared.dropPendingBanner()
         sheet = nil
+        closeWalletFan()
         bankOverHome = nil
         importing = false
         importKind = .backup
@@ -796,6 +809,56 @@ struct RootView: View {
     /// No se puede volar: bloqueo, fuera de primer plano o la hoja única abierta (la tarjeta se queda como aterrizada).
     private var flightBlocked: Bool { isLocked || scenePhase != .active || sheet != nil }
 
+    /// Abanico de tarjetas encima del `TabView` y debajo del banco y del vuelo.
+    @ViewBuilder private var walletFanLayer: some View {
+        if let fan = walletFan {
+            WalletFan(
+                cards: AccountCard.visible(hasInvestments: portfolio.hasPositions),
+                snapshot: model.homeSnapshot,
+                portfolioSummary: portfolio.summary,
+                request: fan,
+                onPick: pickFromFan,
+                onClose: closeWalletFan
+            )
+        }
+    }
+
+    private func openWalletFan(_ request: WalletFanRequest) {
+        guard walletFan == nil, tab == .home, !isLocked, scenePhase == .active, sheet == nil, bankOverHome == nil else { return }
+        fanRemoval?.cancel()
+        fanRemoval = nil
+        walletFan = request
+        homeFront.fanOpen = true
+    }
+
+    private func closeWalletFan() {
+        fanRemoval?.cancel()
+        fanRemoval = nil
+        if walletFan != nil { walletFan = nil }
+        if homeFront.fanOpen { homeFront.fanOpen = false }
+    }
+
+    /// Una tarjeta tocada en el abanico: un banco abre su pantalla encima de Inicio; «Todo» e «Inversiones» cierran
+    /// primero el abanico de forma limpia y después piden seleccionar esa tarjeta si no era ya la activa.
+    private func pickFromFan(_ card: AccountCard) {
+        if let bank = card.bank {
+            openBankSettings(bank)
+            guard motion.reduce else { closeWalletFan(); return }
+            let wait = motion.fadeDuration
+            fanRemoval?.cancel()
+            fanRemoval = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                closeWalletFan()
+            }
+            return
+        }
+        closeWalletFan()
+        Task { @MainActor in
+            selectHomeCard = card
+        }
+    }
+
     /// Fluidez pro (punto 1): la capa del banco sobre Inicio se monta UNA sola vez en reposo (inerte cuando está
     /// oculta) y reutiliza su `NavigationStack` en cada apertura y al cambiar de banco, reiniciando solo el contenido.
     private var bankOverHomeLayer: some View {
@@ -845,7 +908,8 @@ struct RootView: View {
     private func applyRoute() {
         guard !isLocked, let route = router.pending else { return }
         router.pending = nil
-        // Ronda 1 (I-1): una ruta siempre se ve: el banco que estaba encima de Inicio se cierra antes de aplicarla.
+        // Ronda 1 (I-1): una ruta siempre se ve: el abanico y el banco encima de Inicio se cierran antes de aplicarla.
+        closeWalletFan()
         if !demoBankStaysOverTabs { bankOverHome = nil }
         switch route.destination {
         case .home:

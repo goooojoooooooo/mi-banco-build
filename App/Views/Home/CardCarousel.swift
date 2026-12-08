@@ -469,12 +469,12 @@ struct CardCarousel: View {
         if down {
             guard canLift(card) else { return }
             liftTimer = Task {
-                // El umbral de la pulsación larga: tiempo real del dedo, no el de una animación.
-                try? await Task.sleep(for: .milliseconds(420))
+                // El umbral de la pulsación larga: tiempo real del dedo (ágil, pero por encima de un toque normal).
+                try? await Task.sleep(for: .milliseconds(280))
                 guard !Task.isCancelled, canLift(card) else { return }
                 pressLifted = card
-                // Seguir pulsando medio segundo más (también tiempo del dedo): las tarjetas se abren en abanico.
-                try? await Task.sleep(for: .milliseconds(500))
+                // Seguir pulsando un instante más con el dedo encima: las tarjetas se abren en abanico (~0,54 s total).
+                try? await Task.sleep(for: .milliseconds(260))
                 guard !Task.isCancelled, pressLifted == card else { return }
                 pressLifted = nil
                 liftReleasedAt = Date()
@@ -491,7 +491,7 @@ struct CardCarousel: View {
             // Soltar la tarjeta levantada también abre el abanico, salvo que el botón se soltara porque el carrusel o
             // la lista empezaron a deslizarse (eso se sabe un instante después).
             Task {
-                try? await Task.sleep(for: .milliseconds(60))
+                try? await Task.sleep(for: .milliseconds(50))
                 guard motion.carouselIdle, motion.listIdle, pressLifted == nil, flipped == nil else { return }
                 onFan()
             }

@@ -445,6 +445,16 @@ final class GuideUITests: XCTestCase {
         XCTAssertEqual(probe.value as? String, "1", "Se publicó más de un aviso de prueba")
     }
 
+    /// «Probar Isla Dinámica» aparece justo debajo de «Probar aviso» y cumple el alto mínimo táctil.
+    func testLiveActivityTestButtonExists() throws {
+        openList()
+        let island = app.buttons["test-live-activity-button"]
+        scrollTo(island)
+        XCTAssertTrue(island.waitForExistence(timeout: 5), "Falta «Probar Isla Dinámica» en Avisos al instante")
+        XCTAssertTrue(island.isHittable, "«Probar Isla Dinámica» no se puede tocar")
+        XCTAssertGreaterThanOrEqual(island.frame.height, 44, "El botón no llega a 44 pt: \(island.frame)")
+    }
+
     func testLastStepIsDone() throws {
         openRevolutGuide()
         let next = app.buttons["guide-next"]

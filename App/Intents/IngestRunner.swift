@@ -150,17 +150,21 @@ enum IngestRunner {
             // Una sola alerta: si ya hay una actividad en pantalla, alerta ella y el aviso local va pasivo.
             let plan = movementAlertPlan(isTest: false, activityAlreadyShowing: LiveActivityController.isShowing)
             let month = m.merchant.map { merchantHistory(for: $0, in: state.movements, now: now, calendar: calendar, notSpending: transfers) }
+            let todaySpent = spentToday(in: state.movements, now: now, calendar: calendar, notSpending: transfers)
+            let paymentMonth = m.kind == .payment ? month : nil
             // Primero la actividad: si al final no alertó (terminó entre medias), el aviso local suena normal.
             var activityAlerted = false
             if plan.showsActivity {
                 activityAlerted = await LiveActivityController.show(
                     movement: m, balance: after, estimated: afterEstimated, total: total,
+                    todaySpentCents: todaySpent, merchantMonth: paymentMonth,
+                    hasMultipleBalances: balances.count > 1,
                     alert: plan.activityAlert) == .alerted
             }
             await AlertPoster.post(movement: m, balance: after, estimated: afterEstimated,
                                    balances: balances, previousBalance: before,
-                                   merchantMonth: m.kind == .payment ? month : nil,
-                                   todaySpentCents: spentToday(in: state.movements, now: now, calendar: calendar, notSpending: transfers),
+                                   merchantMonth: paymentMonth,
+                                   todaySpentCents: todaySpent,
                                    passive: plan.localPassive(activityAlerted: activityAlerted))
         }
         // Avisos extra (saldo bajo, pago grande, duplicado...), uno por idea y nunca repetidos.

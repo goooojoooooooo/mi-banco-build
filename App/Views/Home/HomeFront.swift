@@ -12,6 +12,9 @@ import MiBancoCore
 ///   nada; ver `RowActions`).
 @MainActor @Observable final class HomeFront {
     var visible = true
+    /// El abanico de tarjetas está abierto en `RootView` encima de Inicio: solo lo leen las piezas pequeñas
+    /// (`HomeFrontWatch`, accesibilidad del scroll y guardas de llegada), sin reevaluar `HomeView.body`.
+    var fanOpen = false
 
     @ObservationIgnored private(set) var openDetail: (UUID) -> Void = { _ in }
     @ObservationIgnored private(set) var openDetailPlain: (UUID) -> Void = { _ in }
@@ -23,6 +26,7 @@ import MiBancoCore
     @ObservationIgnored private(set) var openBankSettings: (BankID) -> Void = { _ in }
     @ObservationIgnored private(set) var openInvestmentsSettings: () -> Void = {}
     @ObservationIgnored private(set) var openAccounts: () -> Void = {}
+    @ObservationIgnored private(set) var openFan: (WalletFanRequest) -> Void = { _ in }
     /// Fluidez pro (punto 2): cierres para Gasto, Avisos y Ajustes (`.equatable()`), actualizados en cada `RootView.body`.
     @ObservationIgnored private(set) var onMorningRuleChanged: () -> Void = {}
     @ObservationIgnored private(set) var presentSheet: (RootSheet) -> Void = { _ in }
@@ -36,6 +40,7 @@ import MiBancoCore
                 shareText: @escaping (String) -> Void, openSettings: @escaping (BankID?) -> Void,
                 openBankSettings: @escaping (BankID) -> Void, openInvestmentsSettings: @escaping () -> Void,
                 openAccounts: @escaping () -> Void,
+                openFan: @escaping (WalletFanRequest) -> Void = { _ in },
                 onMorningRuleChanged: @escaping () -> Void = {},
                 presentSheet: @escaping (RootSheet) -> Void = { _ in },
                 requestImport: @escaping (ImportKind) -> Void = { _ in },
@@ -51,6 +56,7 @@ import MiBancoCore
         self.openBankSettings = openBankSettings
         self.openInvestmentsSettings = openInvestmentsSettings
         self.openAccounts = openAccounts
+        self.openFan = openFan
         self.onMorningRuleChanged = onMorningRuleChanged
         self.presentSheet = presentSheet
         self.requestImport = requestImport
@@ -59,8 +65,9 @@ import MiBancoCore
     }
 }
 
-/// La única pieza de Inicio que lee `HomeFront.visible`: avisa cuando Inicio deja de estar delante y cuando los
-/// sensores de inclinación deben correr o pararse (`others`: lo demás que piden, `HomeView.tiltOthers`). Vacía.
+/// La única pieza de Inicio que lee `HomeFront.visible` y `HomeFront.fanOpen`: avisa cuando Inicio deja de estar
+/// delante y cuando los sensores de inclinación deben correr o pararse (`others`: lo demás que piden,
+/// `HomeView.tiltOthers`). Vacía.
 struct HomeFrontWatch: View {
     let front: HomeFront
     let others: Bool
@@ -75,7 +82,17 @@ struct HomeFrontWatch: View {
             .onChange(of: front.visible) { _, visible in
                 if !visible { onLeave() }
             }
-            .onChange(of: front.visible && others, initial: true) { _, runs in onTilt(runs) }
+            .onChange(of: front.visible && others && !front.fanOpen, initial: true) { _, runs in onTilt(runs) }
+    }
+}
+
+/// Oculta el contenido desplazable de Inicio a VoiceOver mientras el abanico está abierto en `RootView`, sin provocar
+/// una reevaluación de `HomeView.body` y manteniendo `HomeProbeElement` accesible para las pruebas.
+struct HomeFanAccessibility: ViewModifier {
+    let front: HomeFront
+
+    func body(content: Content) -> some View {
+        content.accessibilityHidden(front.fanOpen)
     }
 }
 

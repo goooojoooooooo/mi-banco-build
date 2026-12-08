@@ -879,6 +879,42 @@ final class MotionHomeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Tus tarjetas"].exists, "El abanico sigue a la vista al volver a Inicio")
     }
 
+    /// Tocar «Todo» en el abanico (tanto viniendo de otro banco como estando ya en «Todo») nunca cierra la app ni
+    /// deja el abanico bloqueado: vuelve a «Todo» con el carrusel y las filas respondiendo.
+    func testWalletFanPickingAllFromAnotherCardSwitchesCleanly() throws {
+        launchHome(["-MiBancoDemoCardElements", "-MiBancoDemoHomeProbes"])
+        XCTAssertTrue(carousel().waitForExistence(timeout: 5), "Falta el carrusel")
+        segment("Revolut").tap()
+        XCTAssertTrue(waitUntil(6) { self.frontCardNumber() == 2 }, "No cambió a Revolut: \(carousel().label)")
+        Thread.sleep(forTimeInterval: 1.0)
+
+        let middle = carousel().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        middle.press(forDuration: 1.0)
+        XCTAssertTrue(waitUntil(5) { self.homeProbe()["abanico"] == "1" }, "El abanico no se abrió desde Revolut: \(homeProbe())")
+        let allCard = app.buttons["wallet-card-all"]
+        let revCard = app.buttons["wallet-card-rev"]
+        XCTAssertTrue(allCard.waitForExistence(timeout: 5) && revCard.waitForExistence(timeout: 5), "Faltan tarjetas en el abanico")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertGreaterThanOrEqual(revCard.frame.minY - allCard.frame.minY, 50,
+                                    "La franja del título de «Todo» queda pisada por Revolut: \(allCard.frame) vs \(revCard.frame)")
+
+        tapFanCard("all")
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "0" }, "Tocar «Todo» no cerró el abanico")
+        XCTAssertTrue(waitUntil(6) { self.frontCardNumber() == 1 }, "Tocar «Todo» no devolvió el carrusel a «Todo»: \(carousel().label)")
+        XCTAssertEqual(homeProbe()["vuelos"], "0", "«Todo» no debe lanzar vuelo")
+        XCTAssertTrue(app.staticTexts["Tu dinero"].exists, "Inicio dejó de estar vivo tras tocar «Todo»")
+
+        // Y volver a abrir el abanico ya estando en «Todo» y tocar «Todo» de nuevo tampoco falla.
+        Thread.sleep(forTimeInterval: 0.6)
+        middle.press(forDuration: 1.0)
+        XCTAssertTrue(waitUntil(5) { self.homeProbe()["abanico"] == "1" }, "El abanico no se abrió desde «Todo»")
+        Thread.sleep(forTimeInterval: 0.8)
+        tapFanCard("all")
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "0" }, "Tocar «Todo» estando ya en «Todo» no cerró el abanico")
+        XCTAssertEqual(frontCardNumber(), 1)
+        XCTAssertTrue(firstRow().waitForExistence(timeout: 5), "Inicio dejó de responder tras cerrar «Todo»")
+    }
+
     // MARK: A7 — tarjeta de inversiones
 
     /// La tarjeta de inversiones enseña la ficha del cambio de hoy; con el ojo cerrado la ficha no lleva cifras.

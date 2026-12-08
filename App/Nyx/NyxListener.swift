@@ -134,8 +134,16 @@ final class NyxListener {
         permissionDenied = self.backend.microphonePermission == .denied || self.backend.speechPermission == .denied
     }
 
+    /// Cacheado una vez por proceso (Animaciones M-2): evita instanciar `SFSpeechRecognizer` en cada `body` en Release.
+    private static let cachedSystemAvailable: Bool = SystemSpeechBackend().isAvailable
+
     /// true solo si este iPhone puede transcribir español sin red.
-    static var isAvailable: Bool { makeBackend().isAvailable }
+    static var isAvailable: Bool {
+        #if DEBUG
+        if DemoMode.isActive { return DemoSpeechBackend().isAvailable }
+        #endif
+        return cachedSystemAvailable
+    }
 
     private static func makeBackend() -> any NyxSpeechBackend {
         #if DEBUG

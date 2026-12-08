@@ -26,6 +26,7 @@ struct MiBancoApp: App {
         }
         // Actualización de bancos en segundo plano (tarea 10): mejor esfuerzo, la decide el sistema.
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
+            await BankingCredentials.warmReadyFlag()
             await BackgroundRefresh.run()
             if !Task.isCancelled {
                 _ = await NyxEngine.shared.run(.background)
@@ -189,6 +190,7 @@ private struct AppShellView: View {
                 // Tirones 2 (`-MiBancoDemoPerfJourneys`): los recorridos medidos, legibles en cualquier pestaña.
                 PerfJourneysElement()
                 PerfHangsElement()
+                FluidezProbeElement()
                 #endif
                 // C-6: mientras se graba o se duplica la pantalla, todo se dibuja con el ojo cerrado.
                 ScreenCaptureWatcher(preferences: preferences)
@@ -277,6 +279,8 @@ private struct AppShellView: View {
                 // Tirones 2 (`-MiBancoDemoNewDay`): la relectura de la vuelta empieza con el bloqueo puesto.
                 model.demoReturnOnNewDay()
                 #endif
+                // Fluidez pro (punto 3): leer del Llavero fuera del hilo principal antes de consultar bancos o pintar vistas.
+                await BankingCredentials.warmReadyFlag()
                 // Arranque en frío (tarea 10): solo tras superar el bloqueo y en primer plano.
                 await MainActor.run {
                     BankSync.refreshOnOpen(isUnlocked: !shell.showsLock)
@@ -290,6 +294,7 @@ private struct AppShellView: View {
                     runNyxOnOpenIfReady()
                 }
                 await logos.prewarm(domains: [])
+                await UpcomingCalendarCache.shared.warm(model: model, accountBook: accountBook)
                 #if DEBUG
                 if DemoMode.isActive {
                     if DemoMode.simulatesArrival {

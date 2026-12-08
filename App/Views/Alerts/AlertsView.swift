@@ -19,12 +19,16 @@ struct AlertsView: View {
     @State private var entrance = Entrance()
 
     var body: some View {
-        let snapshot = model.snapshot
+        #if DEBUG
+        if !isVisible { let _ = FluidezProbe.shared.noteHiddenTab("avisos") }
+        #endif
+        // Fluidez pro (punto 2): oculta no observa `model.snapshot`; al volverse visible lee `alertsSlice` en el mismo fotograma.
+        let slice = isVisible ? model.alertsSlice : model.peekAlertsSlice()
         #if DEBUG
         // Animaciones (`-MiBancoDemoAnimNoInsights`): Avisos sin novedades, para ver el vacío con su sello.
-        let insights = DemoMode.animHidesInsights ? [] : snapshot.insights
+        let insights = DemoMode.animHidesInsights ? [] : slice.insights
         #else
-        let insights = snapshot.insights
+        let insights = slice.insights
         #endif
         NavigationStack {
             ScrollViewReader { proxy in
@@ -54,8 +58,8 @@ struct AlertsView: View {
 
                         AlertRules(
                             model: model,
-                            settings: snapshot.alertSettings,
-                            mutedCount: snapshot.mutedList.count,
+                            settings: slice.alertSettings,
+                            mutedCount: slice.mutedList.count,
                             onMorningRuleChanged: onMorningRuleChanged
                         )
                             .id(AlertsAnchor.rules)
@@ -94,6 +98,9 @@ struct AlertsView: View {
         .onChange(of: tabEntrance) { _, now in
             if !now.suppressed, now.token > 0 { playEntrance() }
         }
+        .onChange(of: isVisible, initial: true) { _, visible in
+            model.setAlertsVisible(visible)
+        }
     }
 
     /// La entrada por capas: los grupos llegan uno tras otro durante 1,2 s del kit. Con Reducir movimiento no hay entrada.
@@ -105,6 +112,15 @@ struct AlertsView: View {
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }
+        }
+    }
+}
+
+/// Fluidez pro (punto 2): Avisos oculto no se reevalúa cuando `RootView` cambia (hojas, insignias, avisos).
+extension AlertsView: Equatable {
+    nonisolated static func == (a: AlertsView, b: AlertsView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.isVisible == b.isVisible
         }
     }
 }

@@ -99,7 +99,7 @@ struct BankLinkView: View {
     }
 
     private var showsForgetEverything: Bool {
-        BankingCredentials.isReady || !model.state.links.isEmpty
+        !model.state.links.isEmpty || BankingCredentialsReady.shared.ready
     }
 
     // MARK: El trámite de conexión, paso a paso
@@ -331,17 +331,16 @@ struct BankLinkView: View {
         #if DEBUG
         // Tirones 2, ronda 2: cuándo se evalúa la pantalla del banco dentro de un recorrido.
         let _ = PerfProbe.shared.journeyMark("banco")
+        let _ = FluidezProbe.shared.noteBankBody()
         #endif
-        // Hora de verdad al dibujar; `TimelineView` solo marca el redibujo de cada minuto (U80).
-        TimelineView(.everyMinute) { _ in
-            let lines = statusLines(now: AppClock.now)
-            let balance = model.snapshot.balances[bank]
-            BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
-                            hidden: preferences.privateMode, headerShown: headerShown) {
-                if warmBankPart != .sheet { header(lines: lines, balance: balance) }
-            } sheet: {
-                if warmBankPart != .header { sheetContent }
-            }
+        let lines = statusLines(now: AppClock.now)
+        let balance = model.snapshot.balances[bank]
+        // Fluidez pro (punto 4): el reloj por minuto vive solo en `BankLiveStatusText`, no alrededor de toda la pantalla.
+        BankHeaderSheet(scroll: scroll, title: bank.displayName, balanceCents: balance?.cents,
+                        hidden: preferences.privateMode, headerShown: headerShown) {
+            if warmBankPart != .sheet { header(lines: lines, balance: balance) }
+        } sheet: {
+            if warmBankPart != .header { sheetContent }
         }
         .bankFreshArrival(model: model, bank: bank, freshID: $freshID)
         .navigationTitle(bank.displayName)
@@ -460,22 +459,15 @@ struct BankLinkView: View {
                             .motionEntrance(1)
                     }
 
-                    Text(lines.primary)
-                        .titan(balance == nil ? .sheetTitle : .option)
-                        .foregroundStyle(Theme.label)
-                        .contentTransition(.numericText())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, balance == nil ? 12 : 6)
-                        .motionEntrance(2)
-
-                    if let secondary = lines.secondary {
-                        Text(secondary)
-                            .titan(.subtitle)
-                            .foregroundStyle(Theme.label2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
-                            .motionEntrance(3)
-                    }
+                    BankLiveStatusText(
+                        bank: bank,
+                        link: link,
+                        estimated: balance?.estimated,
+                        canConnect: canConnect,
+                        syncing: syncStatus.running.contains(bank),
+                        hasBalance: balance != nil,
+                        warmMount: warmMount
+                    )
 
                     if bank == .tr && !canConnect {
                         Text("Trade Republic no se puede conectar gratis. Exporta su extracto en su app (Perfil › Extractos › Exportar transacciones) e impórtalo aquí.")
@@ -965,5 +957,70 @@ private struct FlightDestinationWidth: ViewModifier {
         #else
         content.frame(maxWidth: .infinity, alignment: .leading)
         #endif
+    }
+}
+
+/// Fluidez pro (punto 4): único `TimelineView` por minuto de la pantalla de un banco, acotado exclusivamente a la línea
+/// de estado («Actualizado hace…») para que ningún tick de minuto reevalúe la cabecera, la hoja ni la lista.
+private struct BankLiveStatusText: View {
+    let bank: BankID
+    let link: BankLinkInfo?
+    let estimated: Bool?
+    let canConnect: Bool
+    let syncing: Bool
+    let hasBalance: Bool
+    let warmMount: Bool
+
+    var body: some View {
+        if warmMount {
+            linesView(now: AppClock.now)
+        } else {
+            #if DEBUG
+            if DemoMode.fastMinuteTick {
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    let _ = FluidezProbe.shared.noteBankStatusLine()
+                    linesView(now: AppClock.now)
+                }
+            } else {
+                TimelineView(.everyMinute) { _ in
+                    let _ = FluidezProbe.shared.noteBankStatusLine()
+                    linesView(now: AppClock.now)
+                }
+            }
+            #else
+            TimelineView(.everyMinute) { _ in
+                linesView(now: AppClock.now)
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func linesView(now: Date) -> some View {
+        let computed = bankStatusLines(
+            bank: bank,
+            link: link,
+            estimated: estimated,
+            canConnect: canConnect,
+            now: now,
+            calendar: DateText.madridCalendar
+        )
+        let primary = syncing ? "Conectado · actualizando…" : computed.primary
+        Text(primary)
+            .titan(hasBalance ? .option : .sheetTitle)
+            .foregroundStyle(Theme.label)
+            .contentTransition(.numericText())
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, hasBalance ? 6 : 12)
+            .motionEntrance(2)
+
+        if let secondary = computed.secondary {
+            Text(secondary)
+                .titan(.subtitle)
+                .foregroundStyle(Theme.label2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+                .motionEntrance(3)
+        }
     }
 }

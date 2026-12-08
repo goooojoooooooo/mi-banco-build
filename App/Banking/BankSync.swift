@@ -94,7 +94,7 @@ actor BankSync {
         #if DEBUG
         if DemoMode.isActive { return false }
         #endif
-        return BankingCredentials.isReady
+        return BankingCredentials.cachedIsReady
     }
 
     /// Cabeceras PSU construidas solo con datos locales no identificativos del iPhone (sin modelo de hardware,
@@ -187,6 +187,7 @@ actor BankSync {
         #if DEBUG
         IdleWarmup.noteSideEffect(.refresh)
         #endif
+        await BankingCredentials.ensureReadyFlagWarmed()
         guard Self.isEnabled else { return [:] }
         let banks = bank.map { [$0] } ?? BankID.allCases
         // Integración ronda 1: la consulta de un aviso va con tope de tiempo y puede cancelarse; una apertura o un «tras
@@ -243,6 +244,7 @@ actor BankSync {
     /// Para el diagnóstico de Ajustes: si algún banco conectado todavía no tiene `requiredPSUHeaders` leído
     /// (sesión guardada antes de L1), consulta `GET /aspsps` una sola vez y guarda los nombres requeridos.
     func prefetchMissingRequiredPSUHeaders() async {
+        await BankingCredentials.ensureReadyFlagWarmed()
         guard Self.isEnabled, !prefetchTried else { return }
         prefetchTried = true
         let links = (try? SharedStore.make().load().links) ?? [:]

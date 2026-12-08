@@ -45,7 +45,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
     enum Piece: String, CaseIterable, Hashable, Sendable {
         case pilaUIKit, pila, titulo, navegacion, bancoPiezas, bancoCabecera, bancoHoja, bancoPila, banco, grafico,
-             gastoArriba, gastoAbajo, gasto, campo, presupuesto
+             gastoArriba, gastoAbajo, gasto, campo, presupuesto, moverDinero
     }
 
     /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
@@ -53,6 +53,9 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// El contenedor aparte de lo montado (`WarmIsolated`): se pone con el primer trozo y se quita al acabar (vacío entre
     /// trozos: crear su controlador en cada trozo costaba ~15–20 ms más por trozo).
     private(set) var containerUp = false
+    /// Fluidez pro (punto 1): se enciende en reposo en el trozo `.pila` para montar una sola vez la `NavigationStack`
+    /// persistente de la capa del banco sobre Inicio (inerte y oculta hasta que el dueño abre un banco).
+    private(set) var bankLayerReady = false
 
     @ObservationIgnored private var sequence = IdleWarmSequence(Piece.allCases)
     @ObservationIgnored private var link: CADisplayLink?
@@ -109,9 +112,11 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         #if DEBUG
         recordFrame(now)
         if DemoMode.holdsWarmup, sequence.mounted == nil, canRun(now) {
-            // Solo para la prueba: todas las piezas montadas a la vez y quietas, para mirar que no se ven ni se tocan.
+            // Solo para la prueba: todas las piezas montadas a la vez y quietas (incluida la capa persistente del banco,
+            // M-1), para mirar que no se ven ni se tocan ni duplican identificadores.
             mounted = Piece.allCases
             containerUp = true
+            bankLayerReady = true
             held = true
             stop()
             publishDebug()
@@ -127,6 +132,8 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         case .mount(let piece):
             mounted = [piece]
             containerUp = true
+            // Fluidez pro (punto 1): monta en reposo la `NavigationStack` persistente de la capa del banco (una sola vez).
+            if piece == .pila, !bankLayerReady { bankLayerReady = true }
             // I-4: la sombra de la hoja del banco se pinta aquí (en Release y DEBUG), en reposo, no al abrir el banco.
             if piece == .banco { BankSheetShadow.prepareForWindow() }
             #if DEBUG
@@ -625,6 +632,20 @@ private struct WarmUIKitStack: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 }
 
+/// Despierta las clases de hoja de UIKit (`UISheetPresentationController`) en reposo, sin presentar ninguna hoja.
+private struct WarmUIKitSheet: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.modalPresentationStyle = .pageSheet
+        _ = controller.sheetPresentationController
+        controller.view.accessibilityElementsHidden = true
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+
 /// Dentro de una pila de navegación montada por adelantado: UIKit aloja la pila (su barra y su contenido) en su propio
 /// controlador, al que no llegan los modificadores de accesibilidad de SwiftUI de fuera. Esta vista vacía busca ese
 /// controlador al entrar en la ventana y lo oculta entero para la accesibilidad (`accessibilityElementsHidden`).
@@ -664,14 +685,18 @@ private struct IdleWarmPiece: View {
             // Lo de UIKit de una pila de navegación (el controlador y su barra), antes que la de SwiftUI.
             WarmUIKitStack()
         case .pila:
-            // La primera pila de navegación del proceso, sola (con su barra, sin nada en ella).
-            NavigationStack { Color.clear.warmInert(true).background(WarmStackHider()) }
+            // Fluidez pro (punto 1): la primera `NavigationStack` se monta ya en `PersistentBankLayer` (`bankLayerReady`),
+            // sin duplicar otra pila en este mismo fotograma.
+            EmptyView()
         case .titulo:
-            NavigationStack {
-                Color.clear
-                    .warmInert(true)
-                    .background(WarmStackHider())
-                    .navigationTitle(" ")
+            ZStack {
+                WarmUIKitSheet()
+                NavigationStack {
+                    Color.clear
+                        .warmInert(true)
+                        .background(WarmStackHider())
+                        .navigationTitle(" ")
+                }
             }
         case .navegacion:
             NavigationStack {
@@ -728,6 +753,9 @@ private struct IdleWarmPiece: View {
                 BudgetBar(status: budget, name: "Presupuesto del mes", index: 0, textTrailingInset: 10)
             }
             .padding(.horizontal, 16)
+        case .moverDinero:
+            // Fluidez pro (I-3): trozo propio y acotado para «Mover dinero» (en reposo, inerte, sin tocar `.titulo`).
+            MoveMoneySheet(model: model, accountBook: accountBook, request: MoveRequest())
         }
     }
 

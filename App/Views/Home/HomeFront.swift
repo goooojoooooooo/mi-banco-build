@@ -23,13 +23,24 @@ import MiBancoCore
     @ObservationIgnored private(set) var openBankSettings: (BankID) -> Void = { _ in }
     @ObservationIgnored private(set) var openInvestmentsSettings: () -> Void = {}
     @ObservationIgnored private(set) var openAccounts: () -> Void = {}
+    /// Fluidez pro (punto 2): cierres para Gasto, Avisos y Ajustes (`.equatable()`), actualizados en cada `RootView.body`.
+    @ObservationIgnored private(set) var onMorningRuleChanged: () -> Void = {}
+    @ObservationIgnored private(set) var presentSheet: (RootSheet) -> Void = { _ in }
+    @ObservationIgnored private(set) var requestImport: (ImportKind) -> Void = { _ in }
+    @ObservationIgnored private(set) var importBackup: () -> Void = {}
+    @ObservationIgnored private(set) var importTradeRepublic: () -> Void = {}
 
     func update(openDetail: @escaping (UUID) -> Void, openDetailPlain: @escaping (UUID) -> Void,
                 openPosition: @escaping (String) -> Void,
                 openMoveMoney: @escaping (MoveRequest) -> Void, openBriefing: @escaping () -> Void,
                 shareText: @escaping (String) -> Void, openSettings: @escaping (BankID?) -> Void,
                 openBankSettings: @escaping (BankID) -> Void, openInvestmentsSettings: @escaping () -> Void,
-                openAccounts: @escaping () -> Void) {
+                openAccounts: @escaping () -> Void,
+                onMorningRuleChanged: @escaping () -> Void = {},
+                presentSheet: @escaping (RootSheet) -> Void = { _ in },
+                requestImport: @escaping (ImportKind) -> Void = { _ in },
+                importBackup: @escaping () -> Void = {},
+                importTradeRepublic: @escaping () -> Void = {}) {
         self.openDetail = openDetail
         self.openDetailPlain = openDetailPlain
         self.openPosition = openPosition
@@ -40,6 +51,11 @@ import MiBancoCore
         self.openBankSettings = openBankSettings
         self.openInvestmentsSettings = openInvestmentsSettings
         self.openAccounts = openAccounts
+        self.onMorningRuleChanged = onMorningRuleChanged
+        self.presentSheet = presentSheet
+        self.requestImport = requestImport
+        self.importBackup = importBackup
+        self.importTradeRepublic = importTradeRepublic
     }
 }
 

@@ -191,6 +191,12 @@ struct LedgerSnapshot: Equatable, Sendable {
             && day == other.day && entries == other.entries && searchIndex == other.searchIndex
     }
 
+    /// Fluidez pro (punto 2): lo que enseña la raíz de la pestaña Gasto es igual en las dos instantáneas.
+    func sameForSpending(as other: LedgerSnapshot) -> Bool {
+        spendingMonths == other.spendingMonths && spendingPages == other.spendingPages
+            && budgets == other.budgets && spendingLinks == other.spendingLinks
+    }
+
     init(state: LedgerState, now: Date = Date(), calendar: Calendar = .current, cachedASPSPs: [EBASPSP]? = nil) {
         day = calendar.startOfDay(for: now)
         let ledger = Ledger(state: state)

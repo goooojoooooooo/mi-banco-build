@@ -12,6 +12,7 @@ struct UpcomingCalendarView: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(MerchantLogos.self) private var logos
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var loaded: UpcomingCalendarCache.Entry?
 
     private enum CalendarBlock: Identifiable {
         case day(UpcomingDay)
@@ -28,8 +29,11 @@ struct UpcomingCalendarView: View {
     var body: some View {
         let now = AppClock.now
         let cal = DateText.madridCalendar
-        let days = upcomingCalendar(state: model.state, book: accountBook.book, now: now, calendar: cal)
-        let topUps = calendarTopUps(days: days, floors: accountBook.book.floors)
+        let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: now)
+        // Conserva `loaded` previo mientras se recalcula una generación nueva: nunca parpadea a blanco (Fluidez pro, I-4).
+        let entry = (loaded?.key == key ? loaded : nil) ?? UpcomingCalendarCache.shared.cached(for: key) ?? loaded
+        let days = entry?.days ?? []
+        let topUps = entry?.topUps ?? []
         let topUpsByDay = Dictionary(grouping: topUps, by: \.firstDay)
         let hasAnyActivity = days.contains { !$0.isEmpty || !($0.belowFloor.isEmpty) }
         let blocks = buildBlocks(days: days)
@@ -43,7 +47,9 @@ struct UpcomingCalendarView: View {
                     .padding(.top, 6)
                     .motionEntrance(0, rise: 8)
 
-                if !hasAnyActivity {
+                if entry == nil {
+                    EmptyView()
+                } else if !hasAnyActivity {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sin cobros previstos en los próximos 14 días.")
                             .titan(.option)
@@ -81,6 +87,12 @@ struct UpcomingCalendarView: View {
         .navigationTitle("Próximos cobros")
         .navigationBarTitleDisplayMode(.inline)
         .assemblesOnFirstAppear()
+        .onAppear { FluidityMonitor.shared.begin(.upcoming) }
+        .task(id: key) {
+            loaded = await UpcomingCalendarCache.shared.load(
+                state: model.peekState(), book: accountBook.book, key: key, now: now
+            )
+        }
     }
 
     private func buildBlocks(days: [UpcomingDay]) -> [CalendarBlock] {

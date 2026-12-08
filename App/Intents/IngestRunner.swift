@@ -40,6 +40,7 @@ enum IngestRunner {
     /// por esto. Si la fila del banco llega, el aviso deja de estar «por revisar» (`applyBankFetch`) y sale el aviso de
     /// siempre de Onyx para ese movimiento (las reglas del ojo, las de siempre).
     static func movementWithoutAmount(bank: BankID) async {
+        await BankingCredentials.ensureReadyFlagWarmed()
         guard BankSync.isEnabled else { return }
         let store = SharedStore.make()
         // Sin el primer desbloqueo tras reiniciar no se puede leer el libro (ni el Llavero): no se hace nada y el aviso

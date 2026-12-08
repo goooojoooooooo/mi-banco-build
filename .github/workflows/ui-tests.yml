@@ -32,8 +32,8 @@ jobs:
     # paso falle (no se cancele) y se suban el registro y el `.xcresult`.
     timeout-minutes: 150
     env:
-      # Tirones 2: las clases que miden huecos entre fotogramas (en la bateria completa van aparte, en serie).
-      HITCH_CLASSES: "TironesHomeTests TironesPantallasTests"
+      # Tirones 2 + Fluidez pro: las clases que miden huecos entre fotogramas (en la bateria completa van aparte, en serie).
+      HITCH_CLASSES: "TironesHomeTests TironesPantallasTests FluidezProTests"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Elegir Xcode (26.2 si existe; si no, el mas nuevo)

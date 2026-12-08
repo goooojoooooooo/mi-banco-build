@@ -120,7 +120,12 @@ struct RootView: View {
                                  openPosition: openPosition,
                                  openMoveMoney: openMoveMoney, openBriefing: openManualBriefing, shareText: shareText,
                                  openSettings: openSettings, openBankSettings: openBankSettings,
-                                 openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts)
+                                 openInvestmentsSettings: openInvestmentsSettings, openAccounts: openAccounts,
+                                 onMorningRuleChanged: rescheduleMorningReminder,
+                                 presentSheet: present,
+                                 requestImport: startImport,
+                                 importBackup: { startImport(.backup) },
+                                 importTradeRepublic: { startImport(.tradeRepublic) })
         withNyxHooks(tabsOrWelcome(activeRevealToken: activeRevealToken, warnings: warnings))
         // Inicio delante: solo lo leen las piezas de Inicio que lo necesitan (`HomeFrontWatch`), no su cuerpo.
         .onChange(of: tab == .home && !isLocked, initial: true) { _, front in homeFront.visible = front }
@@ -152,7 +157,7 @@ struct RootView: View {
         .environment(\.presentationGate, gate)
         // La única hoja de la app. Se cierra al bloquear y en cuanto la app deja de estar activa (selector de apps,
         // segundo plano): nunca queda encima del bloqueo ni en la captura del selector, y no se vuelve a abrir sola.
-        .sheet(item: $sheet, onDismiss: deletePending) { item in sheetContent(item) }
+        .sheet(item: $sheet, onDismiss: deletePending) { item in sheetHost(item) }
         // Único selector de archivos de la app: se cierra como la hoja (nunca queda encima del bloqueo).
         .fileImporter(isPresented: $importing, allowedContentTypes: allowedImportTypes) { result in
             handleImport(result)
@@ -190,6 +195,7 @@ struct RootView: View {
         #endif
         .onChange(of: revealToken) { _, _ in
             guard !isLocked else { return }
+            if tab == .home { FluidityMonitor.shared.begin(.home) }
             scheduleBriefingCheck(delay: reduceMotion ? .milliseconds(300) : .milliseconds(1_300))
         }
         .onChange(of: BankConnector.shared.isActive) { old, active in
@@ -220,16 +226,30 @@ struct RootView: View {
         }
         .sensoryFeedback(.error, trigger: deleteErrorTick)
         // Entrar en Avisos (o ver avisos nuevos estando en ella) los da por vistos: la insignia se va.
-        .onChange(of: tab) { old, new in
+        .onChange(of: tab, initial: true) { old, new in
+            model.setTabVisibility(
+                spending: new == .spending && !isLocked,
+                alerts: new == .alerts && !isLocked,
+                settings: new == .settings && !isLocked
+            )
+            if old != new {
+                switch new {
+                case .home: FluidityMonitor.shared.begin(.home)
+                case .spending: FluidityMonitor.shared.begin(.spending)
+                case .alerts, .settings: break
+                }
+            }
             if new == .alerts && !isLocked { seen.markSeen(warnings) }
             // Ronda 1 (I-1): el banco abierto encima de Inicio es de Inicio: cualquier cambio a otra pestaña (la barra
             // de cristal, una ruta, la demo) lo cierra; no se queda tapando la pestaña nueva.
             if new != .home, !demoBankStaysOverTabs { bankOverHome = nil }
             // T1: la entrada de la pestaña ya empezó en el mismo instante del cambio (`entrance(for:)`); aquí solo se
             // fija, sin cambiar su valor, para el siguiente cambio.
-            tabDirection = Self.direction(from: old, to: new)
-            tabChanges += 1
-            lastTab = new
+            if old != new {
+                tabDirection = Self.direction(from: old, to: new)
+                tabChanges += 1
+                lastTab = new
+            }
             #if DEBUG
             LaunchProbe.shared.currentTab = "\(new)"
             #endif
@@ -273,6 +293,11 @@ struct RootView: View {
         }
         .onChange(of: isLocked) { _, locked in
             gate.isLocked = locked
+            model.setTabVisibility(
+                spending: tab == .spending && !locked,
+                alerts: tab == .alerts && !locked,
+                settings: tab == .settings && !locked
+            )
             if locked {
                 closeEverything()
             } else {
@@ -295,21 +320,50 @@ struct RootView: View {
         .environment(\.detailAmountFrames, detailAmountFrames)
     }
 
-    /// El contenido de la hoja única. Aparte de `body` para que el compilador pueda con él.
-    @ViewBuilder private func sheetContent(_ item: RootSheet) -> some View {
+    /// Raíz de la hoja única: `ZoomFromRow` (`.navigationTransition(.zoom)`) y `.presentationDetents` van SIEMPRE por fuera
+    /// de `AnyView` para no romper la transición de zoom ni los detents en iOS 18–26 (Fluidez pro, C-2).
+    @ViewBuilder private func sheetHost(_ item: RootSheet) -> some View {
         switch item {
         case .movement(let route):
-            MovementDetailSheet(model: model, id: route.id, amountOrigin: route.amountOrigin) { id in
-                pendingDelete = id
-                detail = nil
-            }
-            .modifier(ZoomFromRow(route: route, namespace: zoom))
+            sheetContent(item)
+                .modifier(ZoomFromRow(route: route, namespace: zoom))
+        case .share:
+            sheetContent(item)
+                .presentationDetents([.medium, .large])
+        case .restore:
+            sheetContent(item)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        case .moveMoney:
+            sheetContent(item)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        case .confirmDisconnect, .confirmForget, .confirmForgetNyx:
+            sheetContent(item)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        default:
+            sheetContent(item)
+        }
+    }
+
+    /// El contenido de la hoja única. Cada caso devuelve `AnyView` para que abrir una hoja (p. ej. «Mover dinero») no
+    /// instancie los metadatos genéricos de las otras diez hojas en el mismo fotograma (Fluidez pro, punto 7).
+    private func sheetContent(_ item: RootSheet) -> AnyView {
+        switch item {
+        case .movement(let route):
+            return AnyView(
+                MovementDetailSheet(model: model, id: route.id, amountOrigin: route.amountOrigin) { id in
+                    pendingDelete = id
+                    detail = nil
+                }
+            )
         case .position(let instrument):
-            PositionDetailSheet(portfolio: portfolio, instrument: instrument)
+            return AnyView(PositionDetailSheet(portfolio: portfolio, instrument: instrument))
         case .moveMoney(let request):
-            MoveMoneySheet(model: model, accountBook: accountBook, request: request)
+            return AnyView(MoveMoneySheet(model: model, accountBook: accountBook, request: request))
         case .briefing:
-            BriefingSheet(
+            return AnyView(BriefingSheet(
                 model: model,
                 portfolio: portfolio,
                 accountBook: accountBook,
@@ -318,9 +372,9 @@ struct RootView: View {
                 entry: .dailyUpdate,
                 onAction: handleBriefingAction,
                 onNyxAction: handleNyxAction
-            )
+            ))
         case .nyx(let entry):
-            BriefingSheet(
+            return AnyView(BriefingSheet(
                 model: model,
                 portfolio: portfolio,
                 accountBook: accountBook,
@@ -329,16 +383,17 @@ struct RootView: View {
                 entry: entry,
                 onAction: handleBriefingAction,
                 onNyxAction: handleNyxAction
-            )
+            ))
         case .share(let share):
-            ShareSheet(item: share, onFinish: { sheet = nil })
-                .ignoresSafeArea()
-                .presentationDetents([.medium, .large])
-                .onDisappear { if let url = share.fileURL { BackupService.remove(url) } }
+            return AnyView(
+                ShareSheet(item: share, onFinish: { sheet = nil })
+                    .ignoresSafeArea()
+                    .onDisappear { if let url = share.fileURL { BackupService.remove(url) } }
+            )
         case .restore(let preview):
-            RestoreConfirmView(preview: preview, restore: { try restoreBackup(preview.file) }, finished: finishRestore)
+            return AnyView(RestoreConfirmView(preview: preview, restore: { try restoreBackup(preview.file) }, finished: finishRestore))
         case .confirmDisconnect(let bank):
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Desconectar \(bank.displayName)",
                 message: "Se dejan de leer sus movimientos. Lo que ya tienes se queda.",
                 confirmTitle: "Desconectar",
@@ -347,9 +402,9 @@ struct RootView: View {
                     Task { await BankConnector.shared.disconnect(bank) }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .confirmForget:
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Olvidar clave y conexiones",
                 message: "Se borran la clave de Enable Banking y las sesiones de este iPhone. Tus movimientos se quedan.",
                 confirmTitle: "Olvidar clave y conexiones",
@@ -361,9 +416,9 @@ struct RootView: View {
                     }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .confirmForgetNyx:
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Olvidar lo que he aprendido",
                 message: "Nyx olvidará lo que ha visto y lo que ha aprendido de ti. Tus movimientos no se tocan.",
                 confirmTitle: "Olvidar",
@@ -381,9 +436,9 @@ struct RootView: View {
                     }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .savings:
-            SavingsEditorSheet(model: model, onClose: { sheet = nil })
+            return AnyView(SavingsEditorSheet(model: model, onClose: { sheet = nil }))
         }
     }
 
@@ -427,15 +482,19 @@ struct RootView: View {
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
-                                     openDetail: { homeFront.openDetailPlain($0) }, openMoveMoney: openMoveMoney,
+                                     openDetail: { homeFront.openDetailPlain($0) },
+                                     openMoveMoney: { homeFront.openMoveMoney($0) },
                                      openBudgetsRequest: $openBudgetsRequest,
                                      budgetPrefillRequest: $budgetPrefillRequest)
+                            .equatable()
                             .modifier(FadedTabContent(entrance: entrance(for: .spending)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .spending)
                     }
                     Tab("Avisos", systemImage: "bell", value: AppTab.alerts) {
-                        AlertsView(model: model, onOpen: { homeFront.openDetailPlain($0) },
-                                   onMorningRuleChanged: rescheduleMorningReminder)
+                        AlertsView(model: model, isVisible: tab == .alerts && !isLocked,
+                                   onOpen: { homeFront.openDetailPlain($0) },
+                                   onMorningRuleChanged: { homeFront.onMorningRuleChanged() })
+                            .equatable()
                             .modifier(FadedTabContent(entrance: entrance(for: .alerts)))
                             .environment(\.showsNyxDock, showsNyxButton && tab == .alerts)
                     }
@@ -443,13 +502,15 @@ struct RootView: View {
                     Tab("Ajustes", systemImage: "gearshape", value: AppTab.settings) {
                         SettingsScrollHost(scrollRequest: $settingsScroll) {
                             SettingsView(model: model, portfolio: portfolio, accountBook: accountBook, briefing: briefing,
+                                         isVisible: tab == .settings && !isLocked,
                                          focusRequest: $settingsFocus, openAccountsRequest: $openAccountsRequest,
                                          openBankRequest: $openBankRequest,
                                          openGuideTrackRequest: $openGuideTrackRequest,
-                                         present: present,
-                                         requestImport: startImport,
-                                         importBackup: { startImport(.backup) },
-                                         importTradeRepublic: { startImport(.tradeRepublic) })
+                                         present: { homeFront.presentSheet($0) },
+                                         requestImport: { homeFront.requestImport($0) },
+                                         importBackup: { homeFront.importBackup() },
+                                         importTradeRepublic: { homeFront.importTradeRepublic() })
+                                .equatable()
                         }
                         .modifier(FadedTabContent(entrance: entrance(for: .settings)))
                         .environment(\.showsNyxDock, showsNyxButton && tab == .settings)
@@ -721,6 +782,7 @@ struct RootView: View {
     }
 
     private func openBankSettings(_ bank: BankID) {
+        FluidityMonitor.shared.begin(.bank)
         // 9.5: si se llega volando desde el abanico (hay un vuelo pedido hacia este banco), la pantalla del banco se
         // abre encima de Inicio y la pestaña marcada no cambia. Desde cualquier otro sitio, en Ajustes como siempre.
         if tab == .home, cardFlight.request?.bank == bank {
@@ -734,26 +796,17 @@ struct RootView: View {
     /// No se puede volar: bloqueo, fuera de primer plano o la hoja única abierta (la tarjeta se queda como aterrizada).
     private var flightBlocked: Bool { isLocked || scenePhase != .active || sheet != nil }
 
-    /// La pantalla del banco encima de Inicio, con su propia pila de navegación y «Inicio» para volver.
-    @ViewBuilder private var bankOverHomeLayer: some View {
-        if let bank = bankOverHome {
-            NavigationStack {
-                BankLinkView(model: model, portfolio: portfolio, bank: bank, present: present, requestImport: startImport)
-                    .navigationBarBackButtonHidden()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                withAnimation(motion.fade) { bankOverHome = nil }
-                            } label: {
-                                Label("Inicio", systemImage: "chevron.left")
-                            }
-                            .accessibilityIdentifier("bank-over-home-back")
-                        }
-                    }
-            }
-            .background(Theme.canvas.ignoresSafeArea())
-            .transition(.opacity)
-        }
+    /// Fluidez pro (punto 1): la capa del banco sobre Inicio se monta UNA sola vez en reposo (inerte cuando está
+    /// oculta) y reutiliza su `NavigationStack` en cada apertura y al cambiar de banco, reiniciando solo el contenido.
+    private var bankOverHomeLayer: some View {
+        PersistentBankLayer(
+            bank: bankOverHome,
+            model: model,
+            portfolio: portfolio,
+            present: present,
+            requestImport: startImport,
+            onClose: { withAnimation(motion.fade) { bankOverHome = nil } }
+        )
     }
 
     private func openInvestmentsSettings() {
@@ -781,6 +834,7 @@ struct RootView: View {
 
     private func openMoveMoney(_ request: MoveRequest) {
         guard gate.canPresent, !isLocked, isForeground else { return }
+        FluidityMonitor.shared.begin(.moveMoney)
         sheet = .moveMoney(request)
     }
 

@@ -283,6 +283,7 @@ struct BudgetsView: View {
             return refresh(scope)
         }
         model.budgetDrafts[scope] = nil
+        FluidityMonitor.shared.begin(.budgetSaved)
         do {
             switch scope {
             case .month: try model.setMonthlyBudget(cents, draft: text)

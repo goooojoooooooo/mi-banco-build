@@ -29,6 +29,7 @@ struct FillBar: View {
     @Environment(\.entrance) private var entrance
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.fillBarsOnScreen) private var hostOnScreen
+    @Environment(\.singleSheetOpen) private var singleSheetOpen
     /// Su pantalla está delante (entre `onAppear` y `onDisappear`).
     @State private var visible = false
     /// Lo que dicen AHORA quien la aloja y la escena. Van en estado (no se leen del entorno dentro de la espera): la
@@ -87,10 +88,16 @@ struct FillBar: View {
             if animatesOnAppear { fill(to: value, animated: true, entering: true) } else { landed = entrance.token }
         }
         .onDisappear { visible = false }
-        .onChange(of: hostOnScreen, initial: true) { _, now in hostLive = now }
-        .onChange(of: scenePhase, initial: true) { _, now in sceneLive = now == .active }
-        // Se observa la fracción limpia: un NaN (distinto de sí mismo) no relanza el cambio en cada pasada.
-        .onChange(of: value) { _, new in change(to: new) }
+        // Fluidez pro (M-2): un único `.onChange` combinado para no depender del orden entre modificadores; si la barra
+        // vuelve de una pestaña oculta, de detrás de Presupuestos o de debajo de una hoja con un valor ya cruzado en el
+        // mismo fotograma, `old.host` es `false` y pasa a ámbar en silencio sin aviso falso.
+        .onChange(of: BarObservation(value: value, host: hostOnScreen && !singleSheetOpen, active: scenePhase == .active), initial: true) { old, new in
+            hostLive = new.host
+            sceneLive = new.active
+            if old.value != new.value {
+                change(to: new.value, wasOnScreen: visible && old.host && old.active && new.host && new.active)
+            }
+        }
         // Quien la usa sabe en todo momento de qué color va la barra (dentro de la misma animación que el cambio).
         .onChange(of: warned, initial: true) { _, now in onWarnedChange?(now) }
         // Una entrada por capas nueva (se entra en la pestaña): la barra, que ya está vacía (`drawn`), se llena otra vez.
@@ -136,16 +143,22 @@ struct FillBar: View {
         }
     }
 
+    private struct BarObservation: Equatable {
+        let value: Double
+        let host: Bool
+        let active: Bool
+    }
+
     /// La barra se está viendo: su pantalla está delante y la app, activa. Solo entonces avisa.
     private var isOnScreen: Bool { visible && hostLive && sceneLive }
 
-    private func change(to target: Double) {
+    private func change(to target: Double, wasOnScreen: Bool) {
         pending?.cancel()
         latest = target
         fill(to: target, animated: true)
         if isOver(target), !warned {
-            // Sin verse no hay aviso: se queda con el ámbar, sin pulso, sin vibración y sin `onWarn`.
-            guard isOnScreen else {
+            // Sin verse (ni antes ni ahora) no hay aviso: se queda con el ámbar, sin pulso, sin vibración y sin `onWarn`.
+            guard wasOnScreen else {
                 warned = true
                 return
             }

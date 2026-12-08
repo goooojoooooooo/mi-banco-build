@@ -1,5 +1,23 @@
 import Foundation
 import MiBancoCore
+import Observation
+
+/// Fluidez pro (punto 3): copia observable en memoria (solo un booleano, nunca material de clave) para que ninguna vista
+/// consulte el Llavero en `body`. Se llena fuera del hilo principal al arrancar y al guardar o borrar credenciales.
+@MainActor @Observable final class BankingCredentialsReady {
+    static let shared = BankingCredentialsReady()
+    private(set) var ready: Bool = {
+        #if DEBUG
+        if DemoMode.isActive { return DemoMode.banksConnected }
+        #endif
+        return false
+    }()
+
+    fileprivate func update(_ value: Bool) {
+        if ready != value { ready = value }
+        KeyFileReminder.shared.refresh()
+    }
+}
 
 /// Por qué no se pudo leer o guardar la clave. El mensaje nunca incluye el contenido del archivo.
 enum BankingCredentialsError: Error, Equatable {
@@ -64,6 +82,9 @@ enum BankingCredentials {
         return (der, applicationID(fromKeyFileName: url.lastPathComponent))
     }
 
+    /// Estado seguro para hilos de si existen credenciales (solo un booleano; el Llavero se lee aparte en `warmReadyFlag`).
+    private static let readyState = CredentialsReadyState()
+
     static func save(appID: String, pkcs1DER: Data) throws {
         #if DEBUG
         if DemoMode.isActive { throw BankingCredentialsError.demo }
@@ -77,15 +98,53 @@ enum BankingCredentials {
         } catch let error as KeychainError {
             throw BankingCredentialsError.keychain(error)
         }
+        readyState.markSaved()
+        Task { @MainActor in BankingCredentialsReady.shared.update(true) }
     }
 
-    static var isReady: Bool {
+    /// Lectura en memoria (nunca IPC al Llavero). Se alimenta fuera del hilo principal en `warmReadyFlag()` y en `save` / `forgetEverything`.
+    static var cachedIsReady: Bool {
         #if DEBUG
         if DemoMode.isActive { return DemoMode.banksConnected }
         #endif
-        guard let id = try? KeychainVault.data(for: .appID), !id.isEmpty,
-              KeychainVault.hasPrivateKey() else { return false }
-        return true
+        return readyState.isReady
+    }
+
+    /// Garantiza que la bandera en memoria se ha cargado al menos una vez (para App Intents sin interfaz y carreras de arranque).
+    static func ensureReadyFlagWarmed() async {
+        #if DEBUG
+        if DemoMode.isActive {
+            if !readyState.isLoaded { await warmReadyFlag() }
+            return
+        }
+        #endif
+        if !readyState.isLoaded {
+            await warmReadyFlag()
+        }
+    }
+
+    /// Consulta el Llavero fuera del hilo principal (al arrancar o en segundo plano) y actualiza la bandera en memoria.
+    static func warmReadyFlag() async {
+        #if DEBUG
+        if DemoMode.isActive {
+            let demo = DemoMode.banksConnected
+            readyState.set(demo)
+            await MainActor.run { BankingCredentialsReady.shared.update(demo) }
+            return
+        }
+        #endif
+        let token = readyState.beginRefresh()
+        let value = await Task.detached(priority: .userInitiated) {
+            let found: Bool
+            if let id = try? KeychainVault.data(for: .appID), !id.isEmpty,
+               KeychainVault.hasPrivateKey() {
+                found = true
+            } else {
+                found = false
+            }
+            return readyState.finishRefresh(found, expectedGeneration: token)
+        }.value
+        await MainActor.run { BankingCredentialsReady.shared.update(value) }
     }
 
     /// `transport`: el de verdad salvo en una consulta de BankSync, que lo envuelve para saber si llegó al banco.
@@ -123,6 +182,8 @@ enum BankingCredentials {
                     BankConnector.shared.resetForForgetEverything()
                 }
                 try? KeychainVault.deleteAll()
+                readyState.markCleared()
+                await MainActor.run { BankingCredentialsReady.shared.update(false) }
             },
             unlinkLedger: {
                 _ = try? SharedStore.make().update { ledger in

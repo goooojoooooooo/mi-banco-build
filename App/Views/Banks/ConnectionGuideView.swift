@@ -17,7 +17,7 @@ struct ConnectionGuideView: View {
     @State private var pickedDER: Data?
     @State private var appIDText = ""
     @State private var errorText: String?
-    @State private var keySaved = BankingCredentials.isReady
+    @State private var keySaved = BankingCredentialsReady.shared.ready
     @State private var saveTick = 0
     @State private var errorTick = 0
     /// C-1: el archivo `.pem` elegido (solo su nombre y el enlace del selector; nunca su contenido) para pedir que se
@@ -84,6 +84,9 @@ struct ConnectionGuideView: View {
             if locked == true {
                 clearSensitiveState()
             }
+        }
+        .onChange(of: BankingCredentialsReady.shared.ready) { _, ready in
+            if ready { keySaved = true }
         }
         #if DEBUG
         .onAppear {

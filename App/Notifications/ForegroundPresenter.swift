@@ -1,4 +1,5 @@
 import UserNotifications
+import MiBancoCore
 
 /// Sin delegado, iOS no muestra avisos con la app en primer plano. También recibe el toque en un aviso
 /// y se lo pasa a `AlertRouter` (Inicio con la hoja del movimiento, o la pestaña Avisos).
@@ -22,7 +23,8 @@ final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate, @un
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            || response.actionIdentifier == AlertActionID.openMovement else { return }
         let route = AlertRoute(userInfo: response.notification.request.content.userInfo)
         await MainActor.run { AlertRouter.shared.open(route) }
     }

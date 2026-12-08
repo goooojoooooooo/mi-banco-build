@@ -3,9 +3,15 @@ import Foundation
 import MiBancoCore
 
 /// Una sola Live Activity viva, solo local (sin push). Cualquier fallo se ignora: el aviso local ya salió.
+/// Seguridad pro (N-2): todas las operaciones pasan por una cola FIFO en serie (`LiveActivityGate`) para que un
+/// movimiento, una corrección de saldo y el inicio/fin de una grabación de pantalla nunca se pisen entre sí.
 enum LiveActivityController {
     private typealias Live = Activity<MovementActivityAttributes>
     private static let staleAfter: TimeInterval = 15 * 60
+    static let testDuration: TimeInterval = 25
+    private static let gate = LiveActivityGate()
+    @MainActor private static var testActivityID: String?
+    @MainActor private static var testDismissTask: Task<Void, Never>?
 
     /// Las que siguen en pantalla. Una actividad caducada (.stale) sigue siendo válida: actualizarla la reactiva.
     private static var live: [Live] {
@@ -13,7 +19,7 @@ enum LiveActivityController {
     }
 
     /// Qué pasó al mostrar un movimiento en la Live Activity.
-    enum ShowResult: Equatable {
+    enum ShowResult: Equatable, Sendable {
         /// Sin actividad (desactivadas o no se pudo crear).
         case notShown
         /// Creada o actualizada sin alerta propia.
@@ -22,28 +28,232 @@ enum LiveActivityController {
         case alerted
     }
 
+    /// Resultado de «Probar Isla Dinámica» desde Ajustes › Avisos al instante.
+    enum TestResult: Equatable, Sendable {
+        /// Activa y desplegada en la Isla Dinámica (se quita sola a los ~25 s).
+        case active
+        /// «Actividades en directo» está desactivado en Ajustes del iPhone.
+        case disabled
+        /// iOS no dejó crear la actividad (p. ej. instalada sin extensiones).
+        case failed
+    }
+
     @discardableResult
     /// `alert`: la actualización de una actividad que ya estaba en pantalla lleva su propia alerta (y entonces el aviso
     /// local va pasivo: `movementAlertPlan`). Una actividad nueva nunca alerta.
-    static func show(movement: Movement, balance: Int?, estimated: Bool, total: Int?, alert: Bool = false) async -> ShowResult {
+    static func show(
+        movement: Movement,
+        balance: Int?,
+        estimated: Bool,
+        total: Int?,
+        todaySpentCents: Int? = nil,
+        merchantMonth: MerchantHistory? = nil,
+        hasMultipleBalances: Bool = false,
+        alert: Bool = false
+    ) async -> ShowResult {
+        await gate.run {
+            await cancelTestDismissTimer()
+            return await showUnlocked(
+                movement: movement,
+                balance: balance,
+                estimated: estimated,
+                total: total,
+                todaySpentCents: todaySpentCents,
+                merchantMonth: merchantMonth,
+                hasMultipleBalances: hasMultipleBalances,
+                alert: alert
+            )
+        }
+    }
+
+    /// Prueba interactiva desde primer plano («Probar Isla Dinámica»): crea la Live Activity y acto seguido envía un
+    /// `update` con `alertConfiguration` para que iOS la despliegue automáticamente en la Isla Dinámica y la enseñe en la
+    /// pantalla bloqueada. Respeta el ojo cerrado y se quita sola a los ~25 s.
+    static func showTest(
+        movement: Movement,
+        balance: Int?,
+        estimated: Bool,
+        total: Int?,
+        todaySpentCents: Int?,
+        merchantMonth: MerchantHistory?,
+        hasMultipleBalances: Bool
+    ) async -> TestResult {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return .disabled }
+        let createdID: String? = await gate.run {
+            await cancelTestDismissTimer()
+            let staleDate = Date.now.addingTimeInterval(testDuration + 5)
+            let hidden = Self.eyeClosed
+            let (text, content) = composeContent(
+                movement: movement,
+                balance: balance,
+                estimated: estimated,
+                total: total,
+                todaySpentCents: todaySpentCents,
+                merchantMonth: merchantMonth,
+                hasMultipleBalances: hasMultipleBalances,
+                hidden: hidden,
+                staleDate: staleDate
+            )
+            let activity: Live
+            if let existing = live.first {
+                await existing.update(content)
+                for extra in live.dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
+                activity = existing
+            } else {
+                guard let fresh = try? Live.request(attributes: MovementActivityAttributes(), content: content, pushType: nil) else {
+                    return nil
+                }
+                activity = fresh
+            }
+            if hidden, ScreenCapture.isActive {
+                let openState = AppPreferences.storedPrivateMode ? nil : composeContent(
+                    movement: movement,
+                    balance: balance,
+                    estimated: estimated,
+                    total: total,
+                    todaySpentCents: todaySpentCents,
+                    merchantMonth: merchantMonth,
+                    hasMultipleBalances: hasMultipleBalances,
+                    hidden: false,
+                    staleDate: staleDate
+                ).content.state
+                await stashShown(id: activity.id, open: openState, masked: content.state)
+            }
+            // Breve pausa para que ActivityKit registre la actividad y el `update` con `alertConfiguration` despliegue la isla.
+            try? await Task.sleep(for: .milliseconds(320))
+            let eyeNow = Self.eyeClosed
+            let alertBundle = eyeNow == hidden ? (text, content) : composeContent(
+                movement: movement,
+                balance: balance,
+                estimated: estimated,
+                total: total,
+                todaySpentCents: todaySpentCents,
+                merchantMonth: merchantMonth,
+                hasMultipleBalances: hasMultipleBalances,
+                hidden: eyeNow,
+                staleDate: staleDate
+            )
+            let config = AlertConfiguration(
+                title: LocalizedStringResource(stringLiteral: alertBundle.0.title),
+                body: LocalizedStringResource(stringLiteral: alertBundle.0.body),
+                sound: .default
+            )
+            await activity.update(alertBundle.1, alertConfiguration: config)
+            await syncEyeUnlocked()
+            return activity.id
+        }
+        guard let createdID else { return .failed }
+        await MainActor.run {
+            testActivityID = createdID
+            testDismissTask?.cancel()
+            testDismissTask = Task {
+                try? await Task.sleep(for: .seconds(testDuration))
+                guard !Task.isCancelled else { return }
+                await endTest()
+            }
+        }
+        return .active
+    }
+
+    /// Cierra la Live Activity de prueba si sigue activa.
+    static func endTest() async {
+        await gate.run {
+            let targetID = await MainActor.run { () -> String? in
+                testDismissTask?.cancel()
+                testDismissTask = nil
+                let id = testActivityID
+                testActivityID = nil
+                return id
+            }
+            guard let targetID else { return }
+            for activity in Live.activities where activity.id == targetID {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    @MainActor private static func cancelTestDismissTimer() {
+        testDismissTask?.cancel()
+        testDismissTask = nil
+        testActivityID = nil
+    }
+
+    private typealias Composed = (text: (title: String, body: String), content: ActivityContent<MovementActivityAttributes.ContentState>)
+
+    private static func composeContent(
+        movement: Movement,
+        balance: Int?,
+        estimated: Bool,
+        total: Int?,
+        todaySpentCents: Int?,
+        merchantMonth: MerchantHistory?,
+        hasMultipleBalances: Bool,
+        hidden: Bool,
+        staleDate: Date
+    ) -> Composed {
+        let text = alertText(for: movement, balance: balance, estimated: estimated, hidden: hidden)
+        let money = LiveActivityMoneyFields.composed(
+            balance: balance,
+            amountCents: movement.amountCents,
+            total: total,
+            todaySpentCents: todaySpentCents,
+            monthCents: merchantMonth?.totalThisMonthCents,
+            hasMultipleBalances: hasMultipleBalances,
+            hidden: hidden
+        )
+        let person = hasPersonCounterparty(movement)
+        let shop = isLockScreenShop(movement)
+        let monthCount: Int? = if person { nil } else { merchantMonth.flatMap { $0.countThisMonth > 0 ? $0.countThisMonth : nil } }
+        let state = MovementActivityAttributes.ContentState(
+            bank: movement.bank.rawValue,
+            balanceCents: money.balanceCents,
+            estimated: estimated,
+            lastAmountCents: money.lastAmountCents,
+            merchant: lockScreenMerchant(for: movement, hidden: hidden),
+            kind: movement.kind.rawValue,
+            totalCents: money.totalCents,
+            title: text.title,
+            logoDomain: person ? nil : movement.logoDomain,
+            hidden: hidden,
+            hasBalance: money.hasBalance,
+            person: person ? true : nil,
+            shop: shop,
+            todaySpentCents: money.todaySpentCents,
+            hasTodaySpent: money.hasTodaySpent,
+            monthCount: monthCount,
+            monthCents: money.monthCents,
+            hasMultipleBalances: money.hasMultipleBalances
+        )
+        return (text, ActivityContent(state: state, staleDate: staleDate))
+    }
+
+    private static func showUnlocked(
+        movement: Movement,
+        balance: Int?,
+        estimated: Bool,
+        total: Int?,
+        todaySpentCents: Int?,
+        merchantMonth: MerchantHistory?,
+        hasMultipleBalances: Bool,
+        alert: Bool
+    ) async -> ShowResult {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return .notShown }
 
         // La alerta de la Live Activity usa el mismo texto que el aviso: con el ojo cerrado, sin cifras. El texto, el
         // estado y la alerta salen de UNA lectura del ojo.
         let staleDate = Date.now.addingTimeInterval(staleAfter)
-        typealias Composed = (text: (title: String, body: String), content: ActivityContent<MovementActivityAttributes.ContentState>)
         func compose(_ hidden: Bool) -> Composed {
-            let text = alertText(for: movement, balance: balance, estimated: estimated, hidden: hidden)
-            let money = LiveActivityMoneyFields.composed(
-                balance: balance, amountCents: movement.amountCents, total: total, hidden: hidden)
-            let state = MovementActivityAttributes.ContentState(
-                bank: movement.bank.rawValue, balanceCents: money.balanceCents, estimated: estimated,
-                lastAmountCents: money.lastAmountCents, merchant: lockScreenMerchant(for: movement, hidden: hidden),
-                kind: movement.kind.rawValue, totalCents: money.totalCents, title: text.title,
-                logoDomain: hasPersonCounterparty(movement) ? nil : movement.logoDomain,
-                hidden: hidden, hasBalance: money.hasBalance, person: hasPersonCounterparty(movement) ? true : nil,
-                shop: isLockScreenShop(movement))
-            return (text, ActivityContent(state: state, staleDate: staleDate))
+            composeContent(
+                movement: movement,
+                balance: balance,
+                estimated: estimated,
+                total: total,
+                todaySpentCents: todaySpentCents,
+                merchantMonth: merchantMonth,
+                hasMultipleBalances: hasMultipleBalances,
+                hidden: hidden,
+                staleDate: staleDate
+            )
         }
         var hidden = Self.eyeClosed
         var (text, content) = compose(hidden)
@@ -76,7 +286,7 @@ enum LiveActivityController {
                                  masked: content.state)
             }
             // N-4: si el ojo cambió mientras se actualizaba, queda con el de ahora.
-            await syncEye()
+            await syncEyeUnlocked()
             return alert ? .alerted : .shown
         } else {
             refreshed()
@@ -88,7 +298,7 @@ enum LiveActivityController {
                                  masked: content.state)
             }
             // N-4: si el ojo se cerró mientras se creaba (y el aviso del cambio ya pasó por las actividades), se corrige.
-            await syncEye()
+            await syncEyeUnlocked()
             // Una actividad nueva no alerta: si se pidió alerta (la otra terminó entre medias), el aviso local suena.
             return .shown
         }
@@ -97,35 +307,44 @@ enum LiveActivityController {
     /// Corrección del saldo sin movimiento nuevo (p. ej. un aviso duplicado que trae el saldo del banco):
     /// actualiza en silencio, sin alerta ni sonido, y sin alargar la caducidad. Con el ojo cerrado, nunca guarda cifras.
     static func updateBalance(bank: BankID, balance: Int?, estimated: Bool, total: Int?) async {
-        let hidden = Self.eyeClosed
-        for activity in live {
-            var state = activity.content.state
-            if hidden {
-                if state.bank == bank.rawValue {
-                    state.estimated = estimated
+        await gate.run {
+            let hidden = Self.eyeClosed
+            for activity in live {
+                var state = activity.content.state
+                if hidden {
+                    if state.bank == bank.rawValue {
+                        state.estimated = estimated
+                    }
+                    let redacted = LiveActivityMoneyFields.redactedForClosedEye(
+                        balanceCents: state.bank == bank.rawValue ? balance : state.balanceCents,
+                        hasBalance: state.bank == bank.rawValue ? (balance != nil) : state.hasBalance,
+                        todaySpentCents: state.todaySpentCents,
+                        hasTodaySpent: state.hasTodaySpent,
+                        hasMultipleBalances: state.hasMultipleBalances
+                    )
+                    state.balanceCents = redacted.balanceCents
+                    state.lastAmountCents = redacted.lastAmountCents
+                    state.totalCents = redacted.totalCents
+                    state.hasBalance = redacted.hasBalance
+                    state.todaySpentCents = redacted.todaySpentCents
+                    state.hasTodaySpent = redacted.hasTodaySpent
+                    state.monthCents = redacted.monthCents
+                    state.hasMultipleBalances = redacted.hasMultipleBalances
+                    state.hidden = true
+                    if state.shop != true { state.merchant = nil }
+                    if let title = title(of: state, hidden: true) { state.title = title }
+                } else {
+                    state = withFigures(state, bank: bank, balance: balance, estimated: estimated, total: total)
                 }
-                let redacted = LiveActivityMoneyFields.redactedForClosedEye(
-                    balanceCents: state.bank == bank.rawValue ? balance : state.balanceCents,
-                    hasBalance: state.bank == bank.rawValue ? (balance != nil) : state.hasBalance
-                )
-                state.balanceCents = redacted.balanceCents
-                state.lastAmountCents = redacted.lastAmountCents
-                state.totalCents = redacted.totalCents
-                state.hasBalance = redacted.hasBalance
-                state.hidden = true
-                if state.shop != true { state.merchant = nil }
-                if let title = title(of: state, hidden: true) { state.title = title }
-            } else {
-                state = withFigures(state, bank: bank, balance: balance, estimated: estimated, total: total)
+                // Ronda 2 (I-3): grabando, la versión con cifras que se recuerda recibe la misma corrección (aunque el estado
+                // con máscaras quede idéntico y no haga falta actualizarlo): al acabar vuelven las cifras de ahora.
+                if hidden, ScreenCapture.isActive {
+                    await stashUpdated(id: activity.id, masked: state, bank: bank, balance: balance, estimated: estimated,
+                                       total: total)
+                }
+                guard state != activity.content.state else { continue }
+                await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
             }
-            // Ronda 2 (I-3): grabando, la versión con cifras que se recuerda recibe la misma corrección (aunque el estado
-            // con máscaras quede idéntico y no haga falta actualizarlo): al acabar vuelven las cifras de ahora.
-            if hidden, ScreenCapture.isActive {
-                await stashUpdated(id: activity.id, masked: state, bank: bank, balance: balance, estimated: estimated,
-                                   total: total)
-            }
-            guard state != activity.content.state else { continue }
-            await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
         }
     }
 
@@ -179,27 +398,29 @@ enum LiveActivityController {
     /// actividad pasa en silencio a máscaras (`syncEye` con el ojo efectivo cerrado) y se recuerda su estado con cifras;
     /// al acabar vuelven las cifras de AHORA o ninguna (ronda 2, I-3: nunca unas viejas). El ojo guardado no cambia nunca.
     static func captureChanged(_ captured: Bool) async {
-        if captured {
-            var opens: [String: MovementActivityAttributes.ContentState] = [:]
-            for activity in live where activity.content.state.hidden != true {
-                opens[activity.id] = activity.content.state
+        await gate.run {
+            if captured {
+                var opens: [String: MovementActivityAttributes.ContentState] = [:]
+                for activity in live where activity.content.state.hidden != true {
+                    opens[activity.id] = activity.content.state
+                }
+                await syncEyeUnlocked()
+                for activity in live {
+                    // Si un movimiento se mostró entre la lectura y el tapado, su entrada (más nueva) no se pisa.
+                    if let open = opens[activity.id] { await stashStarted(id: activity.id, open: open, masked: activity.content.state) }
+                }
+                return
             }
-            await syncEye()
+            let eyeNow = eyeClosed
             for activity in live {
-                // Si un movimiento se mostró entre la lectura y el tapado, su entrada (más nueva) no se pisa.
-                if let open = opens[activity.id] { await stashStarted(id: activity.id, open: open, masked: activity.content.state) }
+                let restore = await stashEnded(id: activity.id, current: activity.content.state, eyeClosed: eyeNow)
+                if case .figures(let open) = restore {
+                    await activity.update(ActivityContent(state: open, staleDate: activity.content.staleDate))
+                }
             }
-            return
+            await stashClear()
+            await syncEyeUnlocked()
         }
-        let eyeNow = eyeClosed
-        for activity in live {
-            let restore = await stashEnded(id: activity.id, current: activity.content.state, eyeClosed: eyeNow)
-            if case .figures(let open) = restore {
-                await activity.update(ActivityContent(state: open, staleDate: activity.content.staleDate))
-            }
-        }
-        await stashClear()
-        await syncEye()
     }
 
     /// Si hay una Live Activity en pantalla (para repartir la alerta de un movimiento: `movementAlertPlan`).
@@ -223,6 +444,10 @@ enum LiveActivityController {
     /// sin alerta ni sonido y sin alargar su caducidad. Al cerrar el ojo borra también las cifras del estado (SEC-06).
     /// N-4: siempre con el ojo de AHORA (leído aquí, no el del momento en que se pidió).
     static func syncEye() async {
+        await gate.run { await syncEyeUnlocked() }
+    }
+
+    private static func syncEyeUnlocked() async {
         for activity in live {
             var state = activity.content.state
             // Una actividad de la versión anterior (sin saber si es tienda) puede llevar el nombre de una persona: se cierra.
@@ -232,6 +457,7 @@ enum LiveActivityController {
             }
             let eyeNow = eyeClosed
             let needsScrub = eyeNow && (state.balanceCents != nil || state.lastAmountCents != nil || state.totalCents != nil
+                || state.todaySpentCents != nil || state.monthCents != nil
                 || (state.shop != true && state.merchant != nil))
             let reconciled = SharedPrivacy.reconciled(current: state.hidden, eyeNow: eyeNow)
             guard reconciled != nil || needsScrub else { continue }
@@ -239,11 +465,20 @@ enum LiveActivityController {
             state.hidden = hidden
             if hidden {
                 let redacted = LiveActivityMoneyFields.redactedForClosedEye(
-                    balanceCents: state.balanceCents, hasBalance: state.hasBalance)
+                    balanceCents: state.balanceCents,
+                    hasBalance: state.hasBalance,
+                    todaySpentCents: state.todaySpentCents,
+                    hasTodaySpent: state.hasTodaySpent,
+                    hasMultipleBalances: state.hasMultipleBalances
+                )
                 state.balanceCents = redacted.balanceCents
                 state.lastAmountCents = redacted.lastAmountCents
                 state.totalCents = redacted.totalCents
                 state.hasBalance = redacted.hasBalance
+                state.todaySpentCents = redacted.todaySpentCents
+                state.hasTodaySpent = redacted.hasTodaySpent
+                state.monthCents = redacted.monthCents
+                state.hasMultipleBalances = redacted.hasMultipleBalances
                 // I-2 (avisos reales): con el ojo cerrado solo queda el nombre de una tienda.
                 if state.shop != true { state.merchant = nil }
             }
@@ -257,17 +492,19 @@ enum LiveActivityController {
     /// las que no tienen nada que enseñar (un estado de un banco que la app no conoce): nunca se quedan en la pantalla
     /// bloqueada sin sentido.
     static func endStale() async {
-        let now = Date.now
-        for activity in Live.activities {
-            let expired: Bool
-            switch activity.activityState {
-            case .stale: expired = true
-            case .active: expired = activity.content.staleDate.map { $0 < now } ?? false
-            default: expired = false
+        await gate.run {
+            let now = Date.now
+            for activity in Live.activities {
+                let expired: Bool
+                switch activity.activityState {
+                case .stale: expired = true
+                case .active: expired = activity.content.staleDate.map { $0 < now } ?? false
+                default: expired = false
+                }
+                let showable = LiveActivityFace.isShowable(bank: activity.content.state.bank)
+                let live = activity.activityState == .active || activity.activityState == .stale
+                if expired || (live && !showable) { await activity.end(nil, dismissalPolicy: .immediate) }
             }
-            let showable = LiveActivityFace.isShowable(bank: activity.content.state.bank)
-            let live = activity.activityState == .active || activity.activityState == .stale
-            if expired || (live && !showable) { await activity.end(nil, dismissalPolicy: .immediate) }
         }
     }
 
@@ -275,5 +512,31 @@ enum LiveActivityController {
     private static func isLockScreenShop(_ movement: Movement) -> Bool {
         if case .shop = lockScreenCounterparty(for: movement) { return true }
         return false
+    }
+}
+
+/// Cola FIFO asíncrona (Seguridad pro, N-2): serializa todas las operaciones sobre ActivityKit sin bloquear hilos.
+private actor LiveActivityGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T: Sendable>(_ operation: @Sendable () async -> T) async -> T {
+        if busy {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        busy = true
+        defer { release() }
+        return await operation()
+    }
+
+    private func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            busy = false
+        }
     }
 }

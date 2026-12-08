@@ -75,10 +75,6 @@ struct HomeView: View {
     @State private var openRow: UUID?
     /// Lo que hacen las filas al tocarlas, siempre con lo de ahora (las filas no se rehacen si enseñan lo mismo).
     @State private var rowActions = RowActions()
-    /// El abanico de tarjetas, abierto (con el marco de la tarjeta de la que sale).
-    @State private var fan: WalletFanRequest?
-    /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco (se cancela si se vuelve a abrir).
-    @State private var fanRemoval: Task<Void, Never>?
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
@@ -240,11 +236,14 @@ struct HomeView: View {
         .background(Theme.canvas.ignoresSafeArea())
     }
 
-    /// Lo anterior con sus capas: el aviso breve, el abanico de tarjetas y (solo DEBUG) las sondas de las pruebas.
+    /// Lo anterior con sus capas: el aviso breve y (solo DEBUG) las sondas de las pruebas.
+    /// El abanico de tarjetas (`WalletFan`) vive en `RootView` por encima de las pestañas (sin tocar `.toolbar(.tabBar)`
+    /// ni pelear con la franja de Nyx).
     private func layered(_ snapshot: LedgerSnapshot) -> some View {
         scroller(snapshot)
-            // Con el abanico abierto, lo de debajo no se lee ni se recorre con VoiceOver.
-            .accessibilityHidden(fan != nil)
+            // Con el abanico abierto en `RootView`, lo de debajo no se lee ni se recorre con VoiceOver (sin reevaluar
+            // Inicio y dejando `HomeProbeElement` visible para las pruebas).
+            .modifier(HomeFanAccessibility(front: front))
             // Bajo la barra de pestañas de cristal, negro: los últimos 90 pt de la lista se funden a negro, así el
             // cristal no tiene filas que deformar (antes salía «sucio» con trozos de la fila de debajo).
             .overlay(alignment: .bottom) { TabBarFade() }
@@ -261,15 +260,6 @@ struct HomeView: View {
                         .accessibilityAddTraits(.isStaticText)
                 }
             }
-            .overlay {
-                if let fan {
-                    WalletFan(cards: AccountCard.visible(hasInvestments: portfolio.hasPositions),
-                              snapshot: snapshot, portfolioSummary: portfolio.summary, request: fan,
-                              onPick: pickFromFan, onClose: { self.fan = nil })
-                }
-            }
-            // Línea C (lote final, carcasa): con el abanico abierto la barra de pestañas no queda encima de él.
-            .toolbar(fan == nil ? .automatic : .hidden, for: .tabBar)
             #if DEBUG
             // Detrás (no encima): así van los primeros en el orden de accesibilidad y la consulta de la prueba que los lee
             // (que corre en el hilo principal de la app, dentro de la ventana medida) se para en ellos sin recorrer Inicio.
@@ -322,6 +312,7 @@ struct HomeView: View {
                 let cards = AccountCard.visible(hasInvestments: portfolio.hasPositions)
                 guard cards.contains(requested) else { return }
                 closeSearch()
+                guard (selection ?? .all) != requested else { return }
                 withAnimation(kit.reduce ? nil : kit.animation(.snap)) {
                     selection = requested
                 }
@@ -346,9 +337,6 @@ struct HomeView: View {
         view
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { leaveFront() }
-            }
-            .onChange(of: detailOpen) { _, open in
-                if open { fan = nil }
             }
             .onChange(of: searching) { _, on in
                 if !on { query = "" }
@@ -425,7 +413,7 @@ struct HomeView: View {
     /// tarjeta en pantalla (la lista no la ha tapado al subir), sin búsqueda, hoja ni abanico encima, y con efectos
     /// ricos (ni Reducir movimiento ni Bajo consumo).
     private var tiltOthers: Bool {
-        scenePhase == .active && !searching && !detailOpen && fan == nil && !carouselCovered && kit.richEffects
+        scenePhase == .active && !searching && !detailOpen && !carouselCovered && kit.richEffects
     }
 
     // MARK: - Lista que sigue a la tarjeta
@@ -557,7 +545,7 @@ struct HomeView: View {
             let amount = spokenAmount(abs(arrival.amountCents), hidden: preferences.privateMode)
             AccessibilityNotification.Announcement("Nuevo movimiento: \(arrival.title), \(what) \(amount)").post()
         }
-        guard !searching, !detailOpen, fan == nil else { return }
+        guard !searching, !detailOpen, !front.fanOpen else { return }
         openRow = nil
         if motion.listOffset > 4 {
             withAnimation(kit.reduce ? nil : kit.animation(.snap)) { scroll.scrollTo(edge: .top) }
@@ -581,7 +569,7 @@ struct HomeView: View {
     /// minutos después con otro cambio del libro.
     private func landArrival() {
         guard let arrival = arrivalSteps.land() else { return }
-        guard isVisible, scenePhase == .active, !searching, !detailOpen, fan == nil else { return }
+        guard isVisible, scenePhase == .active, !searching, !detailOpen, !front.fanOpen else { return }
         // La tarjeta del banco si está delante; si no, «Todo» (si es la que está delante).
         let target = AccountCard(bank: arrival.bank)
         let front = selection ?? .all
@@ -598,7 +586,7 @@ struct HomeView: View {
     // MARK: - Tirar para actualizar
 
     private func pullReleased() {
-        guard isVisible, scenePhase == .active, !searching, fan == nil, !detailOpen else { return }
+        guard isVisible, scenePhase == .active, !searching, !front.fanOpen, !detailOpen else { return }
         refresh.released(pull: -motion.listOffset, motion: kit, action: refreshEverything)
     }
 
@@ -632,36 +620,12 @@ struct HomeView: View {
 
     // MARK: - Abanico de tarjetas
 
-    /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta.
+    /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta (`RootView`).
     private func openFan() {
-        guard fan == nil, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
-        fanRemoval?.cancel()
-        fanRemoval = nil
+        guard !front.fanOpen, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
         openRow = nil
         flipped = nil
-        fan = WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame)
-    }
-
-    /// Una tarjeta del abanico: la de un banco abre su pantalla (el vuelo ya está apuntado); «Todo» e «Inversiones»
-    /// se quedan delante en el carrusel.
-    private func pickFromFan(_ card: AccountCard) {
-        if let bank = card.bank {
-            openBankSettings(bank)
-            // Con Reducir movimiento la pantalla del banco entra con un fundido: el abanico se queda debajo hasta que
-            // acaba (un fundido cruzado del abanico al banco; antes Inicio asomaba entre los dos).
-            guard kit.reduce else { fan = nil; return }
-            let wait = kit.fadeDuration
-            fanRemoval?.cancel()
-            fanRemoval = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled else { return }
-                fan = nil
-                fanRemoval = nil
-            }
-        } else {
-            fan = nil
-            withAnimation(kit.reduce ? nil : kit.animation(.snap)) { selection = card }
-        }
+        front.openFan(WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame))
     }
 
     // MARK: - Acciones
@@ -679,10 +643,9 @@ struct HomeView: View {
         } catch {}
     }
 
-    /// Inicio deja de estar delante: fuera la búsqueda, el teclado, el abanico y la fila abierta.
+    /// Inicio deja de estar delante: fuera la búsqueda, el teclado y la fila abierta.
     private func leaveFront() {
         closeSearch()
-        fan = nil
         openRow = nil
     }
 

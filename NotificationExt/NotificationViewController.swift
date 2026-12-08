@@ -6,6 +6,8 @@ import UserNotificationsUI
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
     private let model = AlertModel()
     private var host: UIHostingController<AlertView>?
+    /// Último ancho medido para el aviso actual: si `didReceive` llegó con ancho 0, `viewDidLayoutSubviews` vuelve a medir.
+    private var lastFittedWidth: CGFloat = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -26,8 +28,16 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         self.host = host
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = view.bounds.width
+        guard width > 0, abs(width - lastFittedWidth) > 0.5 else { return }
+        fitHeight()
+    }
+
     func didReceive(_ notification: UNNotification) {
         model.receive(notification.request.content)
+        lastFittedWidth = 0
         fitHeight()
     }
 
@@ -35,8 +45,10 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     /// no tiene nada que añadir al texto del aviso.
     private func fitHeight() {
         let width = view.bounds.width
-        guard let height = AlertSizing.fittedHeight(model: model, width: width),
-              height != preferredContentSize.height else { return }
-        preferredContentSize = CGSize(width: width, height: height)
+        guard let height = AlertSizing.fittedHeight(model: model, width: width) else { return }
+        lastFittedWidth = width
+        if abs(height - preferredContentSize.height) > 0.5 || abs(width - preferredContentSize.width) > 0.5 {
+            preferredContentSize = CGSize(width: width, height: height)
+        }
     }
 }

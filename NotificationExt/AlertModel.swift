@@ -21,6 +21,10 @@ final class AlertModel {
     var todaySpent: Int?
     /// true si hoy hubo gasto (aunque `todaySpent` se omitiera por ojo cerrado).
     var hasTodaySpent = false
+    /// Total combinado cuando hay más de un banco con saldo (nil si el ojo estaba cerrado o solo hay un banco).
+    var totalCents: Int?
+    /// true si hay más de un banco con saldo (también con el ojo cerrado, para pintar la máscara sin cifras).
+    var hasMultipleBalances = false
     /// Sube en cada aviso recibido para relanzar el montaje.
     var revision = 0
     /// El ojo de la app estaba cerrado al componer el aviso (lo dice la carga, o no trae cifra): sin importes ni el
@@ -47,6 +51,10 @@ final class AlertModel {
         monthCents = info["monthCents"] as? Int
         todaySpent = info["todaySpent"] as? Int
         hasTodaySpent = ((todaySpent ?? 0) > 0) || ((info["hasTodaySpent"] as? Bool) ?? false)
+        let balances = info["balances"] as? [String: Int]
+        let multiFromBalances = (balances?.count ?? 0) > 1
+        hasMultipleBalances = multiFromBalances || ((info["hasMultipleBalances"] as? Bool) ?? false)
+        totalCents = multiFromBalances ? balances?.values.reduce(0, +) : nil
         hidden = SharedPrivacy.masks(payload: info[SharedPrivacy.key], shared: nil) || rawAmount == nil
         revision += 1
     }

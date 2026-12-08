@@ -20,6 +20,11 @@ public enum AlertCategoryID {
     public static let nyx = "NYX"
 }
 
+/// Acciones rápidas seguras de los avisos locales (siempre en primer plano, pasando por Face ID; nunca escriben en fondo).
+public enum AlertActionID {
+    public static let openMovement = "OPEN_MOVEMENT"
+}
+
 /// Categorías de avisos locales que pueden llevar importes, saldos o nombres (`MOVEMENT`, `INSIGHT` y `NYX`).
 /// `BRIEFING`, `BANK_CONSENT` y los avisos sin leer nunca llevan cifras y se conservan.
 public let sensitiveAlertCategories: Set<String> = [AlertCategoryID.movement, AlertCategoryID.insight, AlertCategoryID.nyx]
@@ -98,6 +103,7 @@ public func movementNotificationUserInfo(
         info["isNegative"] = m.amountCents < 0
         info["hasBalance"] = balances[m.bank.rawValue] != nil
         info["hasTodaySpent"] = (todaySpentCents ?? 0) > 0
+        if balances.count > 1 { info["hasMultipleBalances"] = true }
     } else {
         info["amountCents"] = m.amountCents
         info["balances"] = balances
@@ -108,43 +114,90 @@ public func movementNotificationUserInfo(
 }
 
 /// Campos monetarios de `MovementActivityAttributes.ContentState` según el ojo:
-/// con el ojo cerrado no viaja ninguna cifra (`nil`), solo si existe saldo (`hasBalance`).
+/// con el ojo cerrado no viaja ninguna cifra (`nil`), solo indicadores de presencia (`hasBalance`, `hasTodaySpent`,
+/// `hasMultipleBalances`).
 public struct LiveActivityMoneyFields: Equatable, Sendable {
     public var balanceCents: Int?
     public var lastAmountCents: Int?
     public var totalCents: Int?
     public var hasBalance: Bool?
+    public var todaySpentCents: Int?
+    public var hasTodaySpent: Bool?
+    public var monthCents: Int?
+    public var hasMultipleBalances: Bool?
 
-    public init(balanceCents: Int?, lastAmountCents: Int?, totalCents: Int?, hasBalance: Bool?) {
+    public init(
+        balanceCents: Int?,
+        lastAmountCents: Int?,
+        totalCents: Int?,
+        hasBalance: Bool?,
+        todaySpentCents: Int? = nil,
+        hasTodaySpent: Bool? = nil,
+        monthCents: Int? = nil,
+        hasMultipleBalances: Bool? = nil
+    ) {
         self.balanceCents = balanceCents
         self.lastAmountCents = lastAmountCents
         self.totalCents = totalCents
         self.hasBalance = hasBalance
+        self.todaySpentCents = todaySpentCents
+        self.hasTodaySpent = hasTodaySpent
+        self.monthCents = monthCents
+        self.hasMultipleBalances = hasMultipleBalances
     }
 
-    public static func composed(balance: Int?, amountCents: Int, total: Int?, hidden: Bool) -> LiveActivityMoneyFields {
+    public static func composed(
+        balance: Int?,
+        amountCents: Int,
+        total: Int?,
+        todaySpentCents: Int? = nil,
+        monthCents: Int? = nil,
+        hasMultipleBalances: Bool? = nil,
+        hidden: Bool
+    ) -> LiveActivityMoneyFields {
+        let hasToday = (todaySpentCents ?? 0) > 0
+        let hasMulti = hasMultipleBalances == true
         if hidden {
             return LiveActivityMoneyFields(
                 balanceCents: nil,
                 lastAmountCents: nil,
                 totalCents: nil,
-                hasBalance: balance != nil
+                hasBalance: balance != nil,
+                todaySpentCents: nil,
+                hasTodaySpent: hasToday ? true : nil,
+                monthCents: nil,
+                hasMultipleBalances: hasMulti ? true : nil
             )
         }
         return LiveActivityMoneyFields(
             balanceCents: balance,
             lastAmountCents: amountCents,
             totalCents: total,
-            hasBalance: nil
+            hasBalance: nil,
+            todaySpentCents: hasToday ? todaySpentCents : nil,
+            hasTodaySpent: hasToday ? true : nil,
+            monthCents: monthCents,
+            hasMultipleBalances: hasMulti ? true : nil
         )
     }
 
-    public static func redactedForClosedEye(balanceCents: Int?, hasBalance: Bool?) -> LiveActivityMoneyFields {
-        LiveActivityMoneyFields(
+    public static func redactedForClosedEye(
+        balanceCents: Int?,
+        hasBalance: Bool?,
+        todaySpentCents: Int? = nil,
+        hasTodaySpent: Bool? = nil,
+        hasMultipleBalances: Bool? = nil
+    ) -> LiveActivityMoneyFields {
+        let hasToday = ((todaySpentCents ?? 0) > 0) || (hasTodaySpent == true)
+        return LiveActivityMoneyFields(
             balanceCents: nil,
             lastAmountCents: nil,
             totalCents: nil,
-            hasBalance: (balanceCents != nil) || (hasBalance ?? false)
+            hasBalance: (balanceCents != nil) || (hasBalance ?? false),
+            todaySpentCents: nil,
+            hasTodaySpent: hasToday ? true : nil,
+            monthCents: nil,
+            hasMultipleBalances: hasMultipleBalances == true ? true : nil
         )
     }
 }

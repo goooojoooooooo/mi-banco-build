@@ -76,4 +76,66 @@ import Testing
         #expect(!LiveActivityFace.isShowable(bank: ""))
         #expect(!LiveActivityFace.isShowable(bank: "otro"))
     }
+
+    @Test func extraLinesAndIslandFooterShowTodayTotalAndShopHistory() {
+        let face = LiveActivityFace(
+            bank: "rev", merchant: "Mercadona", isIncome: false, lastAmountCents: -1_250,
+            balanceCents: 32_770, hasBalance: nil, hidden: false,
+            totalCents: 377_475, hasMultipleBalances: true,
+            todaySpentCents: 4_210, hasTodaySpent: true,
+            monthCount: 3, monthCents: 8_940, shop: true
+        )
+        #expect(face.extraLines.count == 2)
+        #expect(face.extraLines[0].label == "Hoy has gastado" && face.extraLines[0].value.contains("42,10"))
+        #expect(face.extraLines[1].label == "En tus cuentas" && face.extraLines[1].value.contains("3.774,75"))
+        #expect(face.islandFooter?.contains("42,10") == true)
+        #expect(face.islandFooter?.contains("3.774,75") == true)
+        #expect(face.spokenExtras.contains("Hoy has gastado") && face.spokenExtras.contains("En tus cuentas"))
+
+        let singleBankShop = LiveActivityFace(
+            bank: "rev", merchant: "Mercadona", isIncome: false, lastAmountCents: -1_250,
+            balanceCents: 32_770, hasBalance: nil, hidden: false,
+            totalCents: 32_770, hasMultipleBalances: false,
+            todaySpentCents: 1_250, hasTodaySpent: true,
+            monthCount: 2, monthCents: 5_000, shop: true
+        )
+        #expect(singleBankShop.extraLines.count == 2)
+        #expect(singleBankShop.extraLines[1].label == "Este mes en Mercadona")
+        #expect(singleBankShop.extraLines[1].value.contains("2 compras") && singleBankShop.extraLines[1].value.contains("50,00"))
+    }
+
+    @Test func closedEyeExtrasNeverLeakDigitsOrPersonName() {
+        let shopClosed = LiveActivityFace(
+            bank: "rev", merchant: "Mercadona", isIncome: false, lastAmountCents: nil,
+            balanceCents: nil, hasBalance: true, hidden: true,
+            totalCents: nil, hasMultipleBalances: true,
+            todaySpentCents: nil, hasTodaySpent: true,
+            monthCount: 4, monthCents: nil, shop: true
+        )
+        #expect(shopClosed.extraLines.count == 2)
+        for line in shopClosed.extraLines {
+            #expect(!hasDigit(line.label) && !hasDigit(line.value), "dígito en extras: \(line)")
+        }
+        #expect(shopClosed.islandFooter.map { !hasDigit($0) } ?? true)
+        #expect(!hasDigit(shopClosed.spokenExtras))
+
+        let personClosed = LiveActivityFace(
+            bank: "ima", merchant: "Nombre Inventado", isIncome: false, lastAmountCents: nil,
+            balanceCents: nil, hasBalance: true, hidden: true, person: true,
+            totalCents: nil, hasMultipleBalances: false,
+            todaySpentCents: nil, hasTodaySpent: false,
+            monthCount: 5, monthCents: nil, shop: false
+        )
+        #expect(personClosed.extraLines.isEmpty)
+        #expect(personClosed.islandFooter == nil)
+        #expect(!personClosed.spokenExtras.contains("Nombre Inventado"))
+
+        let scrubbed = LiveActivityMoneyFields.composed(
+            balance: 10_000, amountCents: -500, total: 50_000,
+            todaySpentCents: 2_000, monthCents: 7_500, hasMultipleBalances: true, hidden: true
+        )
+        #expect(scrubbed.balanceCents == nil && scrubbed.lastAmountCents == nil && scrubbed.totalCents == nil)
+        #expect(scrubbed.todaySpentCents == nil && scrubbed.monthCents == nil)
+        #expect(scrubbed.hasTodaySpent == true && scrubbed.hasMultipleBalances == true)
+    }
 }

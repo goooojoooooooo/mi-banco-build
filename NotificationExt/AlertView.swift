@@ -25,7 +25,8 @@ struct AlertView: View {
     static func lines(_ model: AlertModel) -> [(label: String, value: String)] {
         expandedAlertExtras(counterparty: model.counterparty, shopName: model.merchant, hidden: model.hidden,
                             monthCount: model.monthCount, monthCents: model.monthCents, todaySpent: model.todaySpent,
-                            hasTodaySpent: model.hasTodaySpent)
+                            hasTodaySpent: model.hasTodaySpent, totalCents: model.totalCents,
+                            hasMultipleBalances: model.hasMultipleBalances)
             .map { (label: $0.label, value: $0.value) }
     }
 

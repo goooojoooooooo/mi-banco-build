@@ -42,6 +42,8 @@ struct WalletFan: View {
     @State private var picked: AccountCard?
     @State private var closing = false
     @State private var pickTick = 0
+    @State private var openTask: Task<Void, Never>?
+    @State private var actionTask: Task<Void, Never>?
 
     private static let cardHeight: CGFloat = 168
     /// Lo que mide de verdad la cabecera («Tus tarjetas», la ayuda y la X), medida con el tamaño de texto de ahora.
@@ -70,12 +72,14 @@ struct WalletFan: View {
         GeometryReader { geo in
             let frame = geo.frame(in: .global)
             let count = max(cards.count, 1)
-            let room = geo.size.height - headerHeight - Self.cardHeight - 20
-            let step: CGFloat = count > 1 ? min(78, max(40, room / CGFloat(count - 1))) : 0
+            let room = max(0, geo.size.height - headerHeight - Self.cardHeight - 24)
+            // Mínimo 54 pt cuando cabe: la franja de título (34 pt + margen superior) nunca queda pisada por la tarjeta siguiente.
+            let naturalStep = count > 1 ? room / CGFloat(count - 1) : 0
+            let step: CGFloat = count > 1 ? min(78, max(min(54, naturalStep), naturalStep)) : 0
             // Donde está la tarjeta levantada, en las coordenadas de esta capa.
             let startY: CGFloat = (request.origin?.minY ?? frame.minY + 150) - frame.minY
             ZStack(alignment: .top) {
-                // Negro del todo: Inicio no se transparenta bajo el título ni entre las tarjetas.
+                // Negro del todo: Inicio y la barra inferior quedan tapados de borde a borde, sin tocar `.toolbar`.
                 Color.black
                     .modifier(FanDrawnOpacity(opacity: dark ? 1 : 0, layer: .backdrop, active: probeActive, recording: recording))
                     .ignoresSafeArea()
@@ -86,7 +90,7 @@ struct WalletFan: View {
                     .modifier(FanDrawnOpacity(opacity: headerIn && picked == nil ? 1 : 0, layer: .fan, active: probeActive, recording: recording))
                     .offset(y: headerIn ? 0 : motion.distance(6))
                 ForEach(Array(cards.enumerated()), id: \.element) { index, card in
-                    FanCard(card: card, cents: cents(for: card), labelDelay: labelDelay(index, step: step),
+                    FanCard(card: card, cents: cents(for: card), labelDelay: labelDelay(index),
                             fanned: fanned, action: { pick(card) })
                         .frame(height: Self.cardHeight)
                         .padding(.horizontal, 28)
@@ -113,15 +117,18 @@ struct WalletFan: View {
             open()
         }
         .onDisappear {
+            openTask?.cancel()
+            openTask = nil
+            actionTask?.cancel()
+            actionTask = nil
             #if DEBUG
             HomeProbe.shared.fanOpen = false
             #endif
         }
     }
 
-    /// En dos tiempos, sin doble exposición: primero el negro tapa Inicio (cabecera, título, ojo y la tarjeta grande con
-    /// su total) en 0,10 s; casi al final (a los 0,07 s) las tarjetas salen de debajo, y con el negro ya puesto entra
-    /// «Tus tarjetas» (0,15 s, subiendo 6 pt).
+    /// Ágil y sin doble exposición: el telón negro tapa Inicio en 0,08 s, las tarjetas empiezan a abrirse enseguida
+    /// (a los 0,03 s) y «Tus tarjetas» entra en cuanto el negro ya cubre la cabecera de Inicio (0,07 s).
     private func open() {
         // Con Reducir movimiento, dos fundidos que se solapan: el abanico empieza cuando el negro ya tapa la mayor
         // parte de Inicio (nunca dos cabeceras legibles a la vez) y antes de que acabe (nunca un fotograma en negro).
@@ -137,33 +144,27 @@ struct WalletFan: View {
             }
             return
         }
-        let first: Animation = motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.10))
-        // «Tus tarjetas» entra cuando el negro ya tapa del todo Inicio: nunca las dos cabeceras a la vez.
-        withAnimation(first) {
+        withAnimation(.easeOut(duration: motion.seconds(0.08))) {
             dark = true
-        } completion: {
-            guard !closing, picked == nil else { return }
-            withAnimation(.easeOut(duration: motion.seconds(0.15))) { headerIn = true }
         }
-        // Las tarjetas empiezan a los 0,07 s, con Inicio ya por debajo del ~10 %: no esperan a que el negro acabe
-        // (Pantallas: esperar a su `completion` dejaba un par de fotogramas en negro total antes del montón).
-        let overlap = motion.seconds(0.07)
-        Task { @MainActor in
+        withAnimation(.easeOut(duration: motion.seconds(0.14)).delay(motion.seconds(0.07))) {
+            headerIn = true
+        }
+        let overlap = motion.seconds(0.03)
+        openTask?.cancel()
+        openTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(overlap))
-            guard !closing, picked == nil else { return }
+            guard !Task.isCancelled, !closing, picked == nil else { return }
             withAnimation(motion.calmAnimation(.snap)) { fanned = true }
         }
     }
 
-    /// Cuándo aparecen el nombre y el saldo de la tarjeta `index`: cuando su franja ya se ha separado unos 30 pt de la
-    /// de detrás (su escalón de 60 ms más lo que tarda el muelle en abrir ese tramo). Antes, solo la tarjeta: los textos
-    /// de varias tarjetas nunca se ven montados unos sobre otros.
-    private func labelDelay(_ index: Int, step: CGFloat) -> Double {
-        // La de delante del montón (la última) no la tapa ninguna: su nombre y su saldo se ven desde el primer fotograma
-        // (Pantallas: antes el abanico empezaba con una tarjeta en blanco).
+    /// Cuándo se muestran el nombre y el saldo de cada tarjeta: la de delante del montón está rotulada desde el primer
+    /// fotograma (nunca una tarjeta en blanco) y las demás aparecen en cuanto son opacas (0,04 s), de modo que al
+    /// deslizarse fuera de detrás de la tarjeta delantera ya salen rotuladas en orden limpio de arriba abajo.
+    private func labelDelay(_ index: Int) -> Double {
         guard !motion.reduce, index < cards.count - 1 else { return 0 }
-        let share = step > 6 ? min(1, (30 - 6) / (step - 6)) : 1
-        return motion.stagger(index, firstGap: 0.06, decay: 1) + motion.seconds(0.30 * share)
+        return motion.seconds(0.04)
     }
 
     private var header: some View {
@@ -203,27 +204,49 @@ struct WalletFan: View {
         return snapshot.total
     }
 
-    /// Una tarjeta tocada: las demás caen, se apunta el vuelo y, un instante después (lo que tardan en caer), se abre.
+    /// Una tarjeta tocada:
+    /// - Si es de un banco: las demás caen, se apunta el vuelo y, un instante después, se abre su pantalla.
+    /// - Si es «Todo» o «Inversiones» (sin pantalla de banco): el abanico se recoge limpio antes de volver a Inicio.
     private func pick(_ card: AccountCard) {
         guard picked == nil, !closing else { return }
-        withAnimation(motion.animation(.snap)) { picked = card }
+        openTask?.cancel()
+        openTask = nil
         pickTick += 1
         #if DEBUG
         HomeProbe.shared.fanPicked = card.rawValue
         #endif
-        if let bank = card.bank, let flight,
-           let flightRequest = flight.makeRequest(bank: bank, card: card, cents: cents(for: card)) {
-            // Mientras no exista la capa que hace volar la tarjeta, la cabecera del banco se ve en el acto (`landed`):
-            // abrir el banco funciona como siempre. La capa del vuelo pondrá `landed = false` al despegar.
-            flight.landed = true
-            flight.request = flightRequest
-            #if DEBUG
-            HomeProbe.shared.flightRequests += 1
-            #endif
+        if let bank = card.bank {
+            withAnimation(motion.animation(.snap)) { picked = card }
+            if let flight, let flightRequest = flight.makeRequest(bank: bank, card: card, cents: cents(for: card)) {
+                // Mientras no exista la capa que hace volar la tarjeta, la cabecera del banco se ve en el acto (`landed`):
+                // abrir el banco funciona como siempre. La capa del vuelo pondrá `landed = false` al despegar.
+                flight.landed = true
+                flight.request = flightRequest
+                #if DEBUG
+                HomeProbe.shared.flightRequests += 1
+                #endif
+            }
+            let beat = motion.seconds(motion.reduce ? 0.05 : 0.18)
+            actionTask?.cancel()
+            actionTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(beat))
+                guard !Task.isCancelled else { return }
+                onPick(card)
+            }
+            return
         }
-        let beat = motion.seconds(motion.reduce ? 0.05 : 0.22)
-        Task {
-            try? await Task.sleep(for: .seconds(beat))
+        // «Todo» / «Inversiones»: cierre suave sin soltar tarjetas 300 pt ni cortar de golpe.
+        closing = true
+        withAnimation(motion.calmAnimation(.snap)) {
+            fanned = false
+            headerIn = false
+            dark = false
+        }
+        let wait = motion.seconds(motion.reduce ? 0.14 : 0.22)
+        actionTask?.cancel()
+        actionTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
             onPick(card)
         }
     }
@@ -231,15 +254,19 @@ struct WalletFan: View {
     /// Las tarjetas vuelven bajo la tarjeta de la que salieron y la capa se quita.
     private func close() {
         guard !closing, picked == nil else { return }
+        openTask?.cancel()
+        openTask = nil
         closing = true
         withAnimation(motion.calmAnimation(.snap)) {
             fanned = false
             headerIn = false
             dark = false
         }
-        let wait = motion.seconds(motion.reduce ? 0.22 : 0.34)
-        Task {
+        let wait = motion.seconds(motion.reduce ? 0.18 : 0.24)
+        actionTask?.cancel()
+        actionTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
             onClose()
         }
     }
@@ -316,12 +343,12 @@ private struct FanPlacement: ViewModifier {
     private func place(_ now: Bool) {
         guard now != placed else { return }
         if now {
-            // Aparece en un instante (opaca) y se abre con su escalón.
+            // Aparece en un instante (opaca) y se abre con su escalón corto (38 ms).
             // Con Reducir movimiento, cuando el negro ya tapa casi todo Inicio (ver `WalletFan.open`).
             let appear: Animation = motion.reduce
-                ? motion.fade.delay(motion.pause(reduceDelay)) : .linear(duration: motion.seconds(0.05))
+                ? motion.fade.delay(motion.pause(reduceDelay)) : .linear(duration: motion.seconds(0.04))
             withAnimation(appear) { visible = true }
-            withAnimation(openSpring.delay(motion.stagger(index, firstGap: 0.06, decay: 1))) { placed = true }
+            withAnimation(openSpring.delay(motion.stagger(index, firstGap: 0.038, decay: 1))) { placed = true }
         } else {
             // Al recoger, todas a la vez, apagándose mientras vuelven.
             withAnimation(motion.calmAnimation(.snap)) {
@@ -357,6 +384,7 @@ private struct FanCard: View {
                         Text(card.spokenName)
                             .titan(.cardTitle)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     .modifier(FlightLabelSource(card: card))
                     Spacer(minLength: 8)
@@ -365,6 +393,7 @@ private struct FanCard: View {
                             .titan(.cardTitle)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
+                            .layoutPriority(1)
                     } else {
                         Text("—").titan(.cardTitle)
                     }
@@ -390,7 +419,7 @@ private struct FanCard: View {
                 withTransaction(instant) { labelShown = true }
                 return
             }
-            withAnimation(.easeOut(duration: motion.seconds(0.12)).delay(labelDelay)) { labelShown = true }
+            withAnimation(.easeOut(duration: motion.seconds(0.08)).delay(labelDelay)) { labelShown = true }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(card.spokenName), \(cents.map { spokenAmount($0, hidden: preferences.privateMode) } ?? "sin saldo")")

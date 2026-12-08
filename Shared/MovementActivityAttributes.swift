@@ -29,5 +29,13 @@ struct MovementActivityAttributes: ActivityAttributes {
         /// La contraparte es una tienda (`lockScreenCounterparty`): solo entonces el nombre sigue con el ojo cerrado.
         /// nil = estado de una versión anterior (se cierra al sincronizar el ojo si lleva nombre).
         var shop: Bool? = nil
+        /// Gastado hoy (céntimos; nil con el ojo cerrado) y si hoy hubo gasto (para pintar máscara sin cifras).
+        var todaySpentCents: Int? = nil
+        var hasTodaySpent: Bool? = nil
+        /// Compras este mes en ese comercio (número + importe; `monthCents` es nil con el ojo cerrado).
+        var monthCount: Int? = nil
+        var monthCents: Int? = nil
+        /// true si hay más de un banco con saldo configurado (permite enseñar «En tus cuentas» también enmascarado).
+        var hasMultipleBalances: Bool? = nil
     }
 }

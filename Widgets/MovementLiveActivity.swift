@@ -14,8 +14,23 @@ private extension MovementActivityAttributes.ContentState {
     var showsBalance: Bool { face.showsBalance }
     /// Pantallas: los textos de la pantalla bloqueada salen de `LiveActivityFace` (Core), que nunca deja uno vacío.
     var face: LiveActivityFace {
-        LiveActivityFace(bank: bank, merchant: merchant, isIncome: isIncome, lastAmountCents: lastAmountCents,
-                         balanceCents: balanceCents, hasBalance: hasBalance, hidden: isHidden, person: person ?? false)
+        LiveActivityFace(
+            bank: bank,
+            merchant: merchant,
+            isIncome: isIncome,
+            lastAmountCents: lastAmountCents,
+            balanceCents: balanceCents,
+            hasBalance: hasBalance,
+            hidden: isHidden,
+            person: person ?? false,
+            totalCents: totalCents,
+            hasMultipleBalances: hasMultipleBalances,
+            todaySpentCents: todaySpentCents,
+            hasTodaySpent: hasTodaySpent,
+            monthCount: monthCount,
+            monthCents: monthCents,
+            shop: shop
+        )
     }
     var signedAmount: String { face.amount }
     /// Con el ojo cerrado (o sin cifra en el estado) la cifra no rueda: sin transición numérica.
@@ -144,30 +159,43 @@ struct MovementLiveActivity: Widget {
                         .minimumScaleFactor(0.8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if state.showsBalance {
-                            Text("Te quedan\(state.showsEstimated ? " unos" : "")")
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if state.showsBalance {
+                                Text("Te quedan\(state.showsEstimated ? " unos" : "")")
+                                    .font(Theme.font(size: 13))
+                                    .foregroundStyle(Theme.label2)
+                            }
+                            Text(state.balanceText)
+                                .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
+                                .tracking(state.showsBalance ? -0.5 : 0)
+                                .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
+                                .privacySensitive()
+                                .contentTransition(state.balanceTransition)
+                                .animation(liveSpring, value: state.balanceCents)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                            Spacer(minLength: 4)
+                            Text(state.bankName)
                                 .font(Theme.font(size: 13))
                                 .foregroundStyle(Theme.label2)
+                                .lineLimit(1)
                         }
-                        Text(state.balanceText)
-                            .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
-                            .tracking(state.showsBalance ? -0.5 : 0)
-                            .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
-                            .privacySensitive()
-                            .contentTransition(state.balanceTransition)
-                            .animation(liveSpring, value: state.balanceCents)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Spacer(minLength: 4)
-                        Text(state.bankName)
-                            .font(Theme.font(size: 13))
-                            .foregroundStyle(Theme.label2)
-                            .lineLimit(1)
+                        if let footer = state.face.islandFooter {
+                            Rectangle()
+                                .fill(.white.opacity(0.10))
+                                .frame(height: 0.5)
+                            Text(footer)
+                                .font(Theme.font(size: 12, weight: .medium))
+                                .foregroundStyle(Theme.label2)
+                                .privacySensitive()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
                     }
                     .padding(.horizontal, 6)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(state.spokenBalance)
+                    .accessibilityLabel("\(state.spokenBalance).\(state.face.spokenExtras)")
                 }
             } compactLeading: {
                 // N2: si cambia el comercio, su logo entra creciendo desde 0,7.
@@ -255,12 +283,37 @@ private struct LockScreenView: View {
                 }
             }
             .padding(.top, 12)
+            if !state.face.extraLines.isEmpty {
+                Rectangle()
+                    .fill(.white.opacity(0.10))
+                    .frame(height: 0.5)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(state.face.extraLines.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(line.label)
+                                .font(Theme.font(size: 12))
+                                .foregroundStyle(Theme.card2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 8)
+                            Text(line.value)
+                                .font(Theme.font(size: 12, weight: .semibold))
+                                .foregroundStyle(stale ? Theme.label2 : Theme.label)
+                                .privacySensitive()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(state.material.gradient)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(state.headline), \(state.spokenAmount). \(state.spokenBalance).\(stale ? " Último movimiento." : "")")
+        .accessibilityLabel("\(state.headline), \(state.spokenAmount). \(state.spokenBalance).\(state.face.spokenExtras)\(stale ? " Último movimiento." : "")")
     }
 }

@@ -173,7 +173,13 @@ final class TironesPantallasTests: XCTestCase {
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "La pestaña Gasto no se abrió")
         let scroll = measure("gasto, deslizar") { app.swipeUp() }
         let row = element("gasto.fila.comerFuera")
-        if !(row.exists && row.isHittable) { app.swipeUp() }
+        if !(row.exists && row.isHittable) {
+            if row.exists && row.frame.minY < app.frame.midY {
+                for _ in 0..<2 where !(row.exists && row.isHittable) { app.swipeDown() }
+            }
+            for _ in 0..<3 where !(row.exists && row.isHittable) { app.swipeUp() }
+            for _ in 0..<3 where !(row.exists && row.isHittable) { app.swipeDown() }
+        }
         XCTAssertTrue(waitUntil(10) { row.exists && row.isHittable }, "No se ve la fila de Comer fuera")
         let category = measure("categoría") { row.tap() }
         XCTAssertTrue(element("categoria.total").waitForExistence(timeout: 10), "No se abrió la categoría")

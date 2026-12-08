@@ -427,7 +427,7 @@ struct RollingDigits: View {
                                 glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
                             }
                         }
-                        .modifier(RollingRowPass(active: activeMotion))
+                        .modifier(RollingEdgeMask(active: activeMotion))
                     }
                 }
             }
@@ -771,7 +771,7 @@ private struct HeroTracking: ViewModifier {
 private struct RollingRowPass: ViewModifier {
     let active: Bool
 
-    private static let edgeMask = LinearGradient(
+    static let edgeMask = LinearGradient(
         stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.13),
                 .init(color: .black, location: 0.87), .init(color: .clear, location: 1)],
         startPoint: .top, endPoint: .bottom)
@@ -781,6 +781,19 @@ private struct RollingRowPass: ViewModifier {
             content
                 .mask(Self.edgeMask)
                 .drawingGroup()
+        } else {
+            content
+        }
+    }
+}
+
+/// Máscara vertical suave para el bloque de céntimos de `.hero` (2 dígitos): evita abrir un segundo `.drawingGroup()`.
+private struct RollingEdgeMask: ViewModifier {
+    let active: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content.mask(RollingRowPass.edgeMask)
         } else {
             content
         }

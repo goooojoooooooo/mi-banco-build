@@ -85,6 +85,9 @@ struct ConnectionGuideView: View {
                 clearSensitiveState()
             }
         }
+        .onChange(of: BankingCredentialsReady.shared.ready) { _, ready in
+            if ready { keySaved = true }
+        }
         #if DEBUG
         .onAppear {
             if DemoMode.isActive && DemoMode.demoGuideKey && pickedDER == nil && !keySaved {

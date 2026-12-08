@@ -73,46 +73,28 @@ struct SettingsView: View {
         return !BankingCredentialsReady.shared.ready
     }
 
-    private func bankPrimaryStatus(for bank: BankID, slice: SettingsSlice, now: Date) -> String {
-        if BankSyncStatus.shared.running.contains(bank) {
-            return "Conectado · actualizando…"
-        }
-        return bankStatusLines(
-            bank: bank,
-            link: slice.links[bank],
-            estimated: slice.balances[bank]?.estimated,
-            canConnect: BankConnector.shared.canConnect(bank),
-            now: now,
-            // Saldo 2 ronda 2 (N2): con la hora del iPhone, como la nota de debajo (de viaje, las dos en la misma zona).
-            calendar: .autoupdatingCurrent
-        ).primary
+    /// Sin ninguna pantalla empujada sobre la raíz de Ajustes (independiente de si la pestaña está seleccionada).
+    private var rootUncovered: Bool {
+        pushedBank == nil && !showAccounts && !showConnectionGuide && pushedGuideTrack == nil
     }
 
-    /// «Se actualiza al abrir la app» o «Este banco solo deja 4 consultas al día. Onyx consulta al abrir cada pocas horas;
-    /// la próxima, a partir de las 16:30…». Decide Core; aquí solo se le pasa lo que se sabe del banco.
-    private func bankRefreshNote(for bank: BankID, slice: SettingsSlice, now: Date) -> String? {
-        #if DEBUG
-        if let demo = DemoMode.refreshNoteDemo { return DemoMode.refreshNote(for: bank, demo: demo) }
-        #endif
-        guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
-        // Con una espera en marcha no hay nota: la línea de estado de encima ya la dice. Las horas, del iPhone.
-        return bankOpenRefreshNote(
-            link: slice.links[bank], mode: BankSyncStatus.shared.openMode(for: bank), now: now,
-            calendar: .autoupdatingCurrent)
+    /// Ajustes visible en su raíz (sin pantalla empujada encima): solo entonces observa su porción y corren los relojes.
+    private var atRoot: Bool {
+        isVisible && rootUncovered
     }
 
     var body: some View {
         #if DEBUG
-        if !isVisible { let _ = FluidezProbe.shared.noteHiddenTab("ajustes") }
+        if !atRoot { let _ = FluidezProbe.shared.noteHiddenTab("ajustes") }
         #endif
-        // Fluidez pro (punto 2): oculta no observa `model.snapshot` ni `model.state`; al volverse visible lee `settingsSlice`.
-        let slice = isVisible ? model.settingsSlice : model.peekSettingsSlice()
+        // Fluidez pro (puntos 2 y 4): oculta o cubierta no observa `model.snapshot` ni `model.state`; al volver lee `settingsSlice`.
+        let activeRoot = atRoot
+        let slice = activeRoot ? model.settingsSlice : model.peekSettingsSlice()
         NavigationStack {
-            // `timeline.date` es el comienzo del minuto (hasta 59 s antes de ahora): «hace 4 min» cuando ya son 5. Se dibuja con
-            // la hora de verdad y el `TimelineView` solo marca cuándo volver a dibujar (U80). Oculta se pausa.
-            TimelineView(.everyMinute) { _ in
-                // Remunerada 2: `savingsProxy` lleva hasta la pregunta cuando se llega desde «Todo».
-                ScrollViewReader { savingsProxy in
+            // Remunerada 2: `savingsProxy` lleva hasta la pregunta cuando se llega desde «Todo».
+            // Fluidez pro (I-1): sin `TimelineView(.everyMinute)` sobre todo el `Form`; solo los textos de estado tienen reloj
+            // y únicamente mientras Ajustes está visible en su raíz (`activeRoot`).
+            ScrollViewReader { savingsProxy in
                 let now = AppClock.now
                 Form {
                     // Avisos va primero: los avisos al instante son lo primero que pidió el dueño, y la guía se encuentra
@@ -142,22 +124,12 @@ struct SettingsView: View {
                                         Text(bank.displayName)
                                             .titan(.option)
                                             .foregroundStyle(Theme.label)
-                                        // El estado cambia con un fundido cruzado (conectando, actualizando, al día).
-                                        let primaryStatus = bankPrimaryStatus(for: bank, slice: slice, now: now)
-                                        Text(primaryStatus)
-                                            .titan(.meta)
-                                            .foregroundStyle(Theme.label3)
-                                            .contentTransition(.opacity)
-                                            .animation(motion.calmAnimation(.row), value: primaryStatus)
-                                        // Saldo 2: si se pone al día al abrir o cuándo será la próxima consulta, sin
-                                        // palabras técnicas.
-                                        if let note = bankRefreshNote(for: bank, slice: slice, now: now) {
-                                            Text(note)
-                                                .titan(.meta)
-                                                .foregroundStyle(Theme.label3)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
-                                        }
+                                        SettingsBankStatusText(
+                                            bank: bank,
+                                            link: slice.links[bank],
+                                            estimated: slice.balances[bank]?.estimated,
+                                            active: activeRoot
+                                        )
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: "chevron.right")
@@ -207,7 +179,8 @@ struct SettingsView: View {
                     Section {
                         ForEach(BankID.allCases, id: \.self) { bank in
                             BalanceRow(bank: bank, info: slice.balances[bank], link: slice.links[bank],
-                                       now: now, text: binding(bank), error: errors[bank], saved: savedFlash.contains(bank),
+                                       activeClock: activeRoot, text: binding(bank, slice: slice),
+                                       error: errors[bank], saved: savedFlash.contains(bank),
                                        focused: $focused, onSubmit: { commit(bank) })
                             // La cuenta remunerada va debajo de Revolut: Enable Banking no la da y se sigue aparte.
                             if bank == .rev {
@@ -302,7 +275,7 @@ struct SettingsView: View {
                     SettingsFooter("Si lo activas, \(AppIdentity.displayName) consulta en Google el nombre de las tiendas que no conoce para buscar su logo. Nunca envía tus importes, tus saldos ni a quién envías dinero.")
                 }
 
-                FluidityDiagnosticsSection(diagnosticsText: diagnostics(slice: slice))
+                FluidityDiagnosticsSection(diagnosticsText: diagnostics(slice: slice), isVisible: activeRoot)
                 }
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
@@ -312,7 +285,6 @@ struct SettingsView: View {
                 // Si una ficha la tapaba, la lista se desplaza al volver a verse (`onAppear` tras cerrarse la ficha).
                 .onAppear { scrollToSavingsQuestion(savingsProxy) }
                 .onChange(of: savingsScrollRequest) { _, _ in scrollToSavingsQuestion(savingsProxy) }
-                }
             }
             .navigationTitle("Ajustes")
             .navigationDestination(isPresented: $showAccounts) {
@@ -348,8 +320,7 @@ struct SettingsView: View {
             applyGuideTrackRequest()
             openSavingsQuestion()
             BankSyncStatus.shared.reloadRequiredPSUHeaders(cachedASPSPs: BankConnector.shared.cachedASPSPs)
-            if BankSync.isEnabled,
-               BankID.allCases.contains(where: { model.state.links[$0] != nil && BankSyncStatus.shared.requiredPSUHeaders[$0] == nil }) {
+            if BankID.allCases.contains(where: { model.peekState().links[$0] != nil && BankSyncStatus.shared.requiredPSUHeaders[$0] == nil }) {
                 Task { await BankSync.shared.prefetchMissingRequiredPSUHeaders() }
             }
             #if DEBUG
@@ -371,9 +342,15 @@ struct SettingsView: View {
         .onChange(of: openGuideTrackRequest) { _, _ in applyGuideTrackRequest() }
         // Un intent puede cambiar un saldo con Ajustes abierto: los campos sin tocar lo reflejan.
         .onChange(of: slice.balances) { _, _ in if isVisible { refreshUntouched() } }
-        .onChange(of: isVisible) { _, visible in if visible { refreshUntouched() } }
-        .onChange(of: focused) { old, _ in
+        .onChange(of: rootUncovered, initial: true) { _, uncovered in
+            model.setSettingsAtRoot(uncovered)
+        }
+        .onChange(of: atRoot, initial: true) { _, active in
+            if active { refreshUntouched() }
+        }
+        .onChange(of: focused) { old, new in
             if let old { commit(old) }
+            if let new, !dirty.contains(new) { refresh(new) }
         }
         // Al salir de la app o bloquear se suelta el foco: guarda lo editado y quita el teclado de encima del bloqueo.
         .onChange(of: scenePhase) { _, phase in
@@ -582,10 +559,14 @@ struct SettingsView: View {
         }
     }
 
-    /// Editar marca el campo como tocado y borra el error de ese banco.
-    private func binding(_ bank: BankID) -> Binding<String> {
-        Binding(get: { texts[bank] ?? "" }, set: { new in
-            guard new != (texts[bank] ?? "") else { return }
+    /// Editar marca el campo como tocado y borra el error de ese banco. Los campos sin tocar leen directamente de
+    /// `slice.balances` en `body` para no enseñar nunca un fotograma viejo al volver a Ajustes (Fluidez pro, I-6).
+    private func binding(_ bank: BankID, slice: SettingsSlice) -> Binding<String> {
+        let displayed = (dirty.contains(bank) || focused == bank)
+            ? (texts[bank] ?? (slice.balances[bank].map { formatEUR($0.cents) } ?? ""))
+            : (slice.balances[bank].map { formatEUR($0.cents) } ?? "")
+        return Binding(get: { displayed }, set: { new in
+            guard new != displayed else { return }
             texts[bank] = new
             errors[bank] = nil
             dirty.insert(bank)
@@ -670,7 +651,7 @@ private struct BalanceRow: View {
     let bank: BankID
     let info: BalanceInfo?
     var link: BankLinkInfo? = nil
-    var now: Date = Date()
+    var activeClock = true
     @Binding var text: String
     let error: String?
     let saved: Bool
@@ -694,7 +675,7 @@ private struct BalanceRow: View {
                     BankLogo(bank: bank, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bank.displayName).titan(.option).foregroundStyle(Theme.label)
-                        Text(status).titan(.meta).foregroundStyle(Theme.label3)
+                        BalanceRowStatusText(info: info, isConnected: isConnected, active: activeClock)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -752,9 +733,88 @@ private struct BalanceRow: View {
         .listRowBackground(Theme.grouped)
         .listRowSeparatorTint(Theme.separator)
     }
+}
 
-    private var status: String {
-        if link != nil {
+/// Fluidez pro (I-1): reloj por minuto acotado únicamente al subtítulo de estado de cada fila de banco en Ajustes;
+/// cuando Ajustes está oculto o con otra pantalla empujada (`!active`), no crea ningún `TimelineView`.
+private struct SettingsBankStatusText: View {
+    let bank: BankID
+    let link: BankLinkInfo?
+    let estimated: Bool?
+    let active: Bool
+
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        if active {
+            TimelineView(.everyMinute) { _ in
+                content(now: AppClock.now)
+            }
+        } else {
+            content(now: AppClock.now)
+        }
+    }
+
+    @ViewBuilder
+    private func content(now: Date) -> some View {
+        let primaryStatus = primary(now: now)
+        Text(primaryStatus)
+            .titan(.meta)
+            .foregroundStyle(Theme.label3)
+            .contentTransition(.opacity)
+            .animation(motion.calmAnimation(.row), value: primaryStatus)
+        if let note = refreshNote(now: now) {
+            Text(note)
+                .titan(.meta)
+                .foregroundStyle(Theme.label3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
+        }
+    }
+
+    private func primary(now: Date) -> String {
+        if BankSyncStatus.shared.running.contains(bank) {
+            return "Conectado · actualizando…"
+        }
+        return bankStatusLines(
+            bank: bank,
+            link: link,
+            estimated: estimated,
+            canConnect: BankConnector.shared.canConnect(bank),
+            now: now,
+            calendar: .autoupdatingCurrent
+        ).primary
+    }
+
+    private func refreshNote(now: Date) -> String? {
+        #if DEBUG
+        if let demo = DemoMode.refreshNoteDemo { return DemoMode.refreshNote(for: bank, demo: demo) }
+        #endif
+        guard BankSync.isEnabled, !BankSyncStatus.shared.running.contains(bank) else { return nil }
+        return bankOpenRefreshNote(
+            link: link, mode: BankSyncStatus.shared.openMode(for: bank), now: now,
+            calendar: .autoupdatingCurrent)
+    }
+}
+
+/// Fluidez pro (I-1): reloj por minuto acotado únicamente al subtítulo de una fila de saldo en Ajustes.
+private struct BalanceRowStatusText: View {
+    let info: BalanceInfo?
+    let isConnected: Bool
+    let active: Bool
+
+    var body: some View {
+        if active && isConnected {
+            TimelineView(.everyMinute) { _ in
+                Text(status(now: AppClock.now)).titan(.meta).foregroundStyle(Theme.label3)
+            }
+        } else {
+            Text(status(now: AppClock.now)).titan(.meta).foregroundStyle(Theme.label3)
+        }
+    }
+
+    private func status(now: Date) -> String {
+        if isConnected {
             guard let info else { return "Sin saldo todavía" }
             return connectedBalanceRowStatus(
                 estimated: info.estimated,
@@ -782,6 +842,18 @@ private struct BalanceRow: View {
                 return !info.estimated ? "Exacto · del aviso \(whenExact)" : "Estimado · desde el aviso \(whenFrom)"
             }
             return "Estimado · corregido \(whenCorrected)"
+        }
+    }
+}
+
+/// Fluidez pro (punto 2): Ajustes oculto no se reevalúa cuando `RootView` cambia (hojas, insignias, avisos).
+extension SettingsView: Equatable {
+    nonisolated static func == (a: SettingsView, b: SettingsView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.portfolio === b.portfolio && a.accountBook === b.accountBook
+                && a.briefing === b.briefing && a.isVisible == b.isVisible
+                && a.focusRequest == b.focusRequest && a.openAccountsRequest == b.openAccountsRequest
+                && a.openBankRequest == b.openBankRequest && a.openGuideTrackRequest == b.openGuideTrackRequest
         }
     }
 }
@@ -972,15 +1044,17 @@ struct SettingsFooter: View {
 /// arranque en frío) y el panel solo numérico de recorridos. Vive aparte para que `SettingsView` no observe el medidor.
 private struct FluidityDiagnosticsSection: View {
     let diagnosticsText: String
+    let isVisible: Bool
 
     private var monitor: FluidityMonitor { FluidityMonitor.shared }
 
     var body: some View {
-        let enabled = monitor.isEnabled
-        let readings = monitor.readings
+        // Fluidez pro (I-5): con Ajustes oculto no observa `FluidityMonitor.shared` para no reevaluarse al medir otras pestañas.
+        let enabled = isVisible ? monitor.isEnabled : false
+        let readings: [FluidityJourney: FluidityReading] = isVisible ? monitor.readings : [:]
         Section {
             Toggle(isOn: Binding(
-                get: { monitor.isEnabled },
+                get: { enabled },
                 set: { monitor.setEnabled($0) }
             )) {
                 OptionLabel(

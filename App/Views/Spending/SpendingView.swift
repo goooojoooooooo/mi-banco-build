@@ -22,8 +22,6 @@ struct SpendingView: View {
     @State private var tick = 0
     @State private var path: [SpendingRoute] = []
     @State private var activeBudgetPrefill: BudgetPrefillRequest?
-    /// La hoja única de `RootView` está abierta y tapa Gasto: sus barras no avisan (necesidad del lote 2, ya en el kit).
-    @Environment(\.singleSheetOpen) private var singleSheetOpen
     /// El cambio de pestaña que anuncia `RootView`: juega la entrada de Gasto.
     @Environment(\.tabEntrance) private var tabEntrance
     /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin las rutas de la demo.
@@ -35,7 +33,7 @@ struct SpendingView: View {
         #if DEBUG
         // Tirones 2, ronda 2: cuándo se evalúa Gasto dentro de un recorrido (p. ej. al guardar un presupuesto encima).
         let _ = PerfProbe.shared.journeyMark(warmMount ? "gastoAdelantado" : "gasto")
-        if !isVisible && !warmMount { let _ = FluidezProbe.shared.noteHiddenTab("gasto") }
+        if (!isVisible || !path.isEmpty) && !warmMount { let _ = FluidezProbe.shared.noteHiddenTab("gasto") }
         #endif
         // Fluidez pro (punto 2): oculta (otra pestaña o con pantalla empujada) no observa `model.snapshot`;
         // al volverse visible lee `spendingSnapshot` en el mismo fotograma, sin un solo fotograma viejo.
@@ -156,8 +154,8 @@ struct SpendingView: View {
                 }
                 .padding(.bottom, Theme.Space.section)
                 // Las barras de la raíz solo avisan (ámbar con pulso y vibración) si Gasto es la pestaña que se ve y no
-                // tiene ninguna pantalla empujada encima: la raíz sigue viva debajo y cruzaría el límite a la vez.
-                .environment(\.fillBarsOnScreen, isVisible && !singleSheetOpen && path.isEmpty)
+                // tiene ninguna pantalla empujada encima (`FillBar` comprueba además `singleSheetOpen`).
+                .environment(\.fillBarsOnScreen, isVisible && path.isEmpty)
             }
             .scrollIndicators(.hidden)
             .background(Theme.canvas.ignoresSafeArea())
@@ -178,7 +176,7 @@ struct SpendingView: View {
                     }
                 }
                 // Lo mismo para cada pantalla empujada: solo avisa la que está arriba del todo, con Gasto a la vista.
-                .environment(\.fillBarsOnScreen, isVisible && !singleSheetOpen && path.last == route)
+                .environment(\.fillBarsOnScreen, isVisible && path.last == route)
             }
             // Deslizar en horizontal cambia de mes (umbral 60 pt, y más horizontal que vertical).
             .simultaneousGesture(
@@ -231,6 +229,9 @@ struct SpendingView: View {
             guard !now.suppressed, now.token > 0, !motion.reduce else { return }
             begin(.assembly)
         }
+        .onChange(of: path.isEmpty, initial: true) { _, empty in
+            if !warmMount { model.setSpendingAtRoot(empty) }
+        }
     }
 
     /// Qué mitad se construye: entera en la app; montada por adelantado, la del trozo.
@@ -273,6 +274,16 @@ struct SpendingView: View {
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }
+        }
+    }
+}
+
+/// Fluidez pro (punto 2): Gasto oculto no se reevalúa cuando `RootView` cambia (hojas, insignias, avisos).
+extension SpendingView: Equatable {
+    nonisolated static func == (a: SpendingView, b: SpendingView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.accountBook === b.accountBook && a.isVisible == b.isVisible
+                && a.openBudgetsRequest == b.openBudgetsRequest && a.budgetPrefillRequest == b.budgetPrefillRequest
         }
     }
 }

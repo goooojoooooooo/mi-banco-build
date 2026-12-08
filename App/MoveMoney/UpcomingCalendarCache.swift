@@ -3,7 +3,7 @@ import MiBancoCore
 
 /// Fluidez pro (punto 7): calcula `upcomingCalendar(...)` y `calendarTopUps(...)` fuera del hilo principal y guarda
 /// el resultado por generación de libro (`LedgerModel.stateGeneration`), cuaderno (`AccountBookModel.generation`) y día.
-/// Así ni `UpcomingCalendarView.body` ni `MoveMoneySheet.onAppear` bloquean el hilo principal ni comparan `LedgerState`.
+/// Coalesce tareas concurrentes para la misma clave y nunca sobrescribe una generación más nueva con una más vieja.
 @MainActor
 final class UpcomingCalendarCache {
     static let shared = UpcomingCalendarCache()
@@ -18,6 +18,13 @@ final class UpcomingCalendarCache {
             self.bookGeneration = bookGeneration
             self.dayStart = DateText.madridCalendar.startOfDay(for: now).timeIntervalSince1970
         }
+
+        /// True si `self` es al menos igual de reciente que `other` en los tres ejes de generación.
+        func isAtLeastAsNew(as other: Key) -> Bool {
+            stateGeneration >= other.stateGeneration
+                && bookGeneration >= other.bookGeneration
+                && dayStart >= other.dayStart
+        }
     }
 
     struct Entry: Sendable {
@@ -28,6 +35,7 @@ final class UpcomingCalendarCache {
     }
 
     private var cachedEntry: Entry?
+    private var inFlight: (key: Key, task: Task<Entry, Never>)?
 
     func cached(for key: Key) -> Entry? {
         guard let cachedEntry, cachedEntry.key == key else { return nil }
@@ -41,14 +49,22 @@ final class UpcomingCalendarCache {
         now: Date
     ) async -> Entry {
         if let hit = cached(for: key) { return hit }
-        let built = await Task.detached(priority: .userInitiated) { () -> Entry in
+        if let current = inFlight, current.key == key {
+            return await current.task.value
+        }
+        let task = Task.detached(priority: .userInitiated) { () -> Entry in
             let cal = DateText.madridCalendar
             let days = upcomingCalendar(state: state, book: book, now: now, calendar: cal)
             let topUps = calendarTopUps(days: days, floors: book.floors)
             let charges7d = Array(days.prefix(7).flatMap(\.charges))
             return Entry(key: key, days: days, topUps: topUps, charges7d: charges7d)
-        }.value
-        cachedEntry = built
+        }
+        inFlight = (key, task)
+        let built = await task.value
+        if inFlight?.key == key { inFlight = nil }
+        if cachedEntry == nil || key.isAtLeastAsNew(as: cachedEntry!.key) {
+            cachedEntry = built
+        }
         return built
     }
 

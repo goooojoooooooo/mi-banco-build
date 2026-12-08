@@ -399,46 +399,71 @@ struct RollingDigits: View {
         let positions = usesPlan ? plan.map { DigitRoll.position($0, at: t, overshoot: overshoot) } : []
         let visibility = usesPlan ? DigitRoll.leadingVisibility(positions: positions, alwaysShown: alwaysShownColumns) : []
         let activeMotion = rolling || blurAll > 0
+        let mainGlyphs = glyphs.filter { !$0.small }
+        let smallGlyphs = glyphs.filter { $0.small }
         return HStack(alignment: .lastTextBaseline, spacing: 0) {
-            ForEach(glyphs) { g in
-                if let d = g.digit {
-                    let still = g.fixed ?? Double(String(g.char)) ?? 0
-                    let pos = usesPlan ? positions[d] : still
-                    let speed = usesPlan && motion.richEffects ? DigitRoll.speed(plan[d], at: t, overshoot: overshoot) : 0
-                    DigitCell(position: pos, blur: max(blurAll, min(1, speed / 16) * 0.85), blurRadius: blurRadius(g.small))
-                        .cellFont(font(g.small))
-                        .cellStyle(glyphStyle(g.small))
-                        .opacity(usesPlan ? visibility[d] : 1)
-                } else if let dot = g.dot, let digit = closingCells[dot] {
-                    // Cerrando el ojo: el punto aún no ha salido y su casilla sigue con el dígito al azar del último
-                    // fotograma del barajado (nunca vacía: sin el «, €» suelto).
-                    DigitCell(position: Double(digit), blur: 0, blurRadius: blurRadius(g.small))
-                        .cellFont(font(g.small))
-                        .cellStyle(glyphStyle(g.small))
-                        // m-4: el dígito al azar se va de golpe cuando sale su punto (nunca los dos superpuestos).
-                        .transition(.identity)
-                } else if let dot = g.dot {
-                    // La máscara es el «•» de la propia tipografía, en la fuente de su celda (grande en euros, pequeña
-                    // en céntimos), con el avance del propio glifo.
-                    BulletCell(visible: dotVisible(dot))
-                        .cellFont(font(g.small))
-                        .cellStyle(glyphStyle(g.small))
-                } else {
-                    Text(String(g.char))
-                        .accessibilityLabel(cellLabel(g.char))
-                        .cellFont(font(g.small))
-                        .cellStyle(glyphStyle(g.small))
-                        // El punto de millar se ve lo que la columna que tiene a su izquierda.
-                        .opacity(usesPlan ? (g.after.map { visibility[$0] } ?? 1) : 1)
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                ForEach(mainGlyphs) { g in
+                    glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
                 }
+            }
+            .modifier(RollingEdgeMask(active: activeMotion))
+            if !smallGlyphs.isEmpty {
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    ForEach(smallGlyphs) { g in
+                        glyphCell(g, usesPlan: usesPlan, positions: positions, visibility: visibility, at: t, blurAll: blurAll)
+                    }
+                }
+                .modifier(RollingEdgeMask(active: activeMotion))
             }
         }
         .monospacedDigit()
         .lineLimit(1)
         .modifier(HeroTracking(euros: heroEuros))
-        // Fluidez pro (punto 5): una sola máscara para toda la fila de dígitos y un solo pase Metal mientras rueda
-        // (en reposo y con el ojo cerrado en puntos, nada fuera de pantalla).
-        .modifier(RollingRowPass(active: activeMotion))
+        // Fluidez pro (punto 5): una máscara por grupo de altura (euros / céntimos en `.hero`, una en `.plain`) y un solo
+        // pase Metal mientras rueda (en reposo y con el ojo cerrado en puntos, nada fuera de pantalla).
+        .modifier(RollingRowFlatten(active: activeMotion))
+    }
+
+    @ViewBuilder
+    private func glyphCell(
+        _ g: Glyph,
+        usesPlan: Bool,
+        positions: [Double],
+        visibility: [Double],
+        at t: Double,
+        blurAll: Double
+    ) -> some View {
+        if let d = g.digit {
+            let still = g.fixed ?? Double(String(g.char)) ?? 0
+            let pos = usesPlan ? positions[d] : still
+            let speed = usesPlan && motion.richEffects ? DigitRoll.speed(plan[d], at: t, overshoot: overshoot) : 0
+            DigitCell(position: pos, blur: max(blurAll, min(1, speed / 16) * 0.85), blurRadius: blurRadius(g.small))
+                .cellFont(font(g.small))
+                .cellStyle(glyphStyle(g.small))
+                .opacity(usesPlan ? visibility[d] : 1)
+        } else if let dot = g.dot, let digit = closingCells[dot] {
+            // Cerrando el ojo: el punto aún no ha salido y su casilla sigue con el dígito al azar del último
+            // fotograma del barajado (nunca vacía: sin el «, €» suelto).
+            DigitCell(position: Double(digit), blur: 0, blurRadius: blurRadius(g.small))
+                .cellFont(font(g.small))
+                .cellStyle(glyphStyle(g.small))
+                // m-4: el dígito al azar se va de golpe cuando sale su punto (nunca los dos superpuestos).
+                .transition(.identity)
+        } else if let dot = g.dot {
+            // La máscara es el «•» de la propia tipografía, en la fuente de su celda (grande en euros, pequeña
+            // en céntimos), con el avance del propio glifo.
+            BulletCell(visible: dotVisible(dot))
+                .cellFont(font(g.small))
+                .cellStyle(glyphStyle(g.small))
+        } else {
+            Text(String(g.char))
+                .accessibilityLabel(cellLabel(g.char))
+                .cellFont(font(g.small))
+                .cellStyle(glyphStyle(g.small))
+                // El punto de millar se ve lo que la columna que tiene a su izquierda.
+                .opacity(usesPlan ? (g.after.map { visibility[$0] } ?? 1) : 1)
+        }
     }
 
     /// La etiqueta de una celda de texto suelta («€», la coma, el signo). VoiceOver no las lee (el importe entero es UN
@@ -729,9 +754,9 @@ private struct HeroTracking: ViewModifier {
     }
 }
 
-/// Fluidez pro (punto 5): una sola máscara suave sobre la fila del importe (en vez de una por dígito), aplanada con
-/// `.drawingGroup()` únicamente mientras los dígitos ruedan o se barajan; en reposo, sin pase fuera de pantalla.
-private struct RollingRowPass: ViewModifier {
+/// Fluidez pro (punto 5): máscara suave por grupo de altura (euros y céntimos por separado en `.hero` para conservar
+/// idéntico fundido superior e inferior en ambos tamaños, nunca por dígito) únicamente mientras rueda o baraja.
+private struct RollingEdgeMask: ViewModifier {
     let active: Bool
 
     private static let edgeMask = LinearGradient(
@@ -741,9 +766,20 @@ private struct RollingRowPass: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if active {
+            content.mask(Self.edgeMask)
+        } else {
             content
-                .mask(Self.edgeMask)
-                .drawingGroup()
+        }
+    }
+}
+
+/// Aplana la fila completa en un solo pase Metal únicamente mientras los dígitos ruedan o se barajan; en reposo, nada.
+private struct RollingRowFlatten: ViewModifier {
+    let active: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content.drawingGroup()
         } else {
             content
         }

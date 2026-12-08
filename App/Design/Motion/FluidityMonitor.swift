@@ -6,6 +6,8 @@ import UIKit
 /// Fluidez pro (punto 8): medidor de fluidez en el iPhone real (120 Hz), accesible desde Ajustes › Diagnóstico.
 /// Arranca SIEMPRE apagado en cada arranque en frío (nunca se guarda en disco ni en `UserDefaults`).
 /// Con el interruptor apagado no existe ningún `CADisplayLink`, temporizador ni observador: coste cero.
+/// Con el interruptor encendido el `CADisplayLink` permanece pausado en reposo y solo corre a 120 Hz durante la
+/// ventana activa de 1,5 s de cada recorrido, evitando consumo ocioso y falsos tirones de ProMotion a 60 Hz.
 /// Solo guarda en memoria nombres fijos de recorridos (`FluidityJourney`) y cifras de huecos entre fotogramas:
 /// nunca importes, comercios, personas ni texto del dueño; nada de red, ni registros, ni escritura en disco.
 @MainActor @Observable final class FluidityMonitor {
@@ -36,7 +38,7 @@ import UIKit
         guard enabled != isEnabled else { return }
         isEnabled = enabled
         if enabled {
-            startLink()
+            prepareLink()
             installSceneObservers()
             #if DEBUG
             FluidezProbe.shared.setFluidityLinkActive(true)
@@ -58,9 +60,14 @@ import UIKit
             windowTask?.cancel()
             windowTask = nil
         }
+        let now = CACurrentMediaTime()
         activeJourney = journey
-        windowStart = CACurrentMediaTime()
+        windowStart = now
+        // Fijar `lastFrame = now` garantiza medir también el primer fotograma tras Face ID o un toque en reposo.
+        lastFrame = now
         gapsMs = []
+        if link == nil { prepareLink() }
+        link?.isPaused = false
         windowTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.windowSeconds))
             guard !Task.isCancelled else { return }
@@ -73,12 +80,15 @@ import UIKit
         readings.removeAll()
     }
 
-    private func startLink() {
+    private func prepareLink() {
         guard link == nil else { return }
         lastFrame = nil
         let target = FrameTarget { [weak self] link in self?.tick(link) }
         let displayLink = CADisplayLink(target: target, selector: #selector(FrameTarget.step(_:)))
-        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        // 120 Hz fijos solo durante las ventanas activas de 1,5 s (en reposo `isPaused = true`): evita falsos tirones
+        // cuando ProMotion bajaría a 60 Hz en el tramo quieto de la ventana.
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        displayLink.isPaused = true
         displayLink.add(to: .main, forMode: .common)
         link = displayLink
     }
@@ -105,8 +115,9 @@ import UIKit
             UIApplication.didEnterBackgroundNotification,
         ]
         for name in names {
+            // `queue: .main` entrega síncronamente en el hilo principal antes de suspenderse: pausa el enlace en el acto.
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.handleScenePause()
                 }
             }
@@ -115,6 +126,7 @@ import UIKit
     }
 
     private func handleScenePause() {
+        link?.isPaused = true
         lastFrame = nil
         windowTask?.cancel()
         windowTask = nil
@@ -137,11 +149,13 @@ import UIKit
     private func finishActiveJourney() {
         windowTask?.cancel()
         windowTask = nil
+        link?.isPaused = true
         guard let journey = activeJourney else { return }
         let elapsed = windowStart.map { max(0.05, CACurrentMediaTime() - $0) } ?? Self.windowSeconds
         let samples = gapsMs
         activeJourney = nil
         windowStart = nil
+        lastFrame = nil
         gapsMs = []
         guard !samples.isEmpty else { return }
         readings[journey] = FluidityCalculator.summarize(

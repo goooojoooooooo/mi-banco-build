@@ -100,7 +100,7 @@ final class MerchantLogos {
 
     /// Logo de un banco (ya en memoria tras `prewarm`).
     func bankImage(_ bank: BankID) -> UIImage? {
-        bundledSlot(for: bank.logoDomain).image
+        bundledSlot(for: bank.logoDomain).image ?? BundledLogos.cached(domain: bank.logoDomain)
     }
 
     /// Carga y decodifica fuera del hilo principal los logos que va a pintar la lista; luego avisa solo a las claves nuevas.

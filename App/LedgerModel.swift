@@ -123,8 +123,23 @@ final class LedgerModel {
     private(set) var movementCount = 0
     /// Fluidez pro (punto 7): generación barata de `state` para no comparar el libro entero en `.onChange`.
     private(set) var stateGeneration = 0
-    /// Fluidez pro (punto 2): porciones por pestaña (como `homeSnapshot`), publicadas solo si cambian.
+    /// Fluidez pro (punto 2): porciones por pestaña (como `homeSnapshot`), actualizadas siempre en memoria pero
+    /// notificadas vía `Observation` únicamente cuando esa pestaña está visible en su raíz. Así ningún callback
+    /// residual de `withObservationTracking` vuelve a evaluar una pestaña oculta; al volverse visible lee el valor
+    /// ya actualizado en el mismo fotograma (cero fotogramas viejos).
     @ObservationIgnored private var spendingSnapshotValue = LedgerSnapshot()
+    @ObservationIgnored private var alertsSliceValue = AlertsSlice()
+    @ObservationIgnored private var settingsSliceValue = SettingsSlice()
+    @ObservationIgnored private var spendingTabSelected = false
+    @ObservationIgnored private var spendingAtRoot = true
+    @ObservationIgnored private var alertsTabSelected = false
+    @ObservationIgnored private var settingsTabSelected = false
+    @ObservationIgnored private var settingsAtRoot = true
+
+    private var spendingTabVisible: Bool { spendingTabSelected && spendingAtRoot }
+    private var alertsTabVisible: Bool { alertsTabSelected }
+    private var settingsTabVisible: Bool { settingsTabSelected && settingsAtRoot }
+
     private(set) var spendingSnapshot: LedgerSnapshot {
         get {
             access(keyPath: \.spendingSnapshot)
@@ -134,8 +149,34 @@ final class LedgerModel {
             withMutation(keyPath: \.spendingSnapshot) { spendingSnapshotValue = newValue }
         }
     }
-    private(set) var alertsSlice = AlertsSlice()
-    private(set) var settingsSlice = SettingsSlice()
+    private(set) var alertsSlice: AlertsSlice {
+        get {
+            access(keyPath: \.alertsSlice)
+            return alertsSliceValue
+        }
+        set {
+            withMutation(keyPath: \.alertsSlice) { alertsSliceValue = newValue }
+        }
+    }
+    private(set) var settingsSlice: SettingsSlice {
+        get {
+            access(keyPath: \.settingsSlice)
+            return settingsSliceValue
+        }
+        set {
+            withMutation(keyPath: \.settingsSlice) { settingsSliceValue = newValue }
+        }
+    }
+
+    func setTabVisibility(spending: Bool, alerts: Bool, settings: Bool) {
+        spendingTabSelected = spending
+        alertsTabSelected = alerts
+        settingsTabSelected = settings
+    }
+
+    func setSpendingAtRoot(_ atRoot: Bool) { spendingAtRoot = atRoot }
+    func setAlertsVisible(_ visible: Bool) { alertsTabSelected = visible }
+    func setSettingsAtRoot(_ atRoot: Bool) { settingsAtRoot = atRoot }
 
     /// Lecturas sin registrar observación: para tareas fuera de `body` y pestañas ocultas (Fluidez pro, puntos 2 y 7).
     func peekState() -> LedgerState { stateValue }
@@ -346,15 +387,23 @@ final class LedgerModel {
             homeVersion += 1
         }
         if snapshotValue.warningInsightIDs != warningIDs { warningIDs = snapshotValue.warningInsightIDs }
-        if snapshotValue.sameForSpending(as: spendingSnapshotValue) {
+        if !spendingTabVisible || snapshotValue.sameForSpending(as: spendingSnapshotValue) {
             spendingSnapshotValue = snapshotValue
         } else {
             spendingSnapshot = snapshotValue
         }
         let nextAlerts = peekAlertsSlice()
-        if nextAlerts != alertsSlice { alertsSlice = nextAlerts }
+        if !alertsTabVisible || nextAlerts == alertsSliceValue {
+            alertsSliceValue = nextAlerts
+        } else {
+            alertsSlice = nextAlerts
+        }
         let nextSettings = peekSettingsSlice()
-        if nextSettings != settingsSlice { settingsSlice = nextSettings }
+        if !settingsTabVisible || nextSettings == settingsSliceValue {
+            settingsSliceValue = nextSettings
+        } else {
+            settingsSlice = nextSettings
+        }
     }
 
     private func refreshStateInputs() {
@@ -362,7 +411,11 @@ final class LedgerModel {
         if stateValue.links != homeLinks { homeLinks = stateValue.links }
         if stateValue.movements.count != movementCount { movementCount = stateValue.movements.count }
         let nextSettings = peekSettingsSlice()
-        if nextSettings != settingsSlice { settingsSlice = nextSettings }
+        if !settingsTabVisible || nextSettings == settingsSliceValue {
+            settingsSliceValue = nextSettings
+        } else {
+            settingsSlice = nextSettings
+        }
     }
 
     /// Para comparar aparte la instantánea que se está haciendo con lo que ve Inicio ahora.

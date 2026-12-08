@@ -8,16 +8,9 @@ extension DemoMode {
     /// `-MiBancoDemoFluidezProbe`: publica `perf-fluidez` con recuentos estructurales para las pruebas de Fluidez pro.
     static let exposesFluidezProbe: Bool = isActive && arguments.contains("-MiBancoDemoFluidezProbe")
 
-    /// `-MiBancoDemoFastMinuteTick`: el reloj por minuto de `BankLinkView` y `CardBack` dispara cada 2 s en la demo
+    /// `-MiBancoDemoFastMinuteTick`: el reloj por minuto de `BankLinkView` dispara cada 2 s en la demo
     /// para comprobar en CI que solo se reevalúa la línea de estado y no la pantalla entera.
     static let fastMinuteTick: Bool = isActive && arguments.contains("-MiBancoDemoFastMinuteTick")
-}
-
-/// Reloj de minutos para `TimelineView`: en la app real (y sin bandera), siempre `.everyMinute`.
-enum MinuteSchedule {
-    static var intervalSeconds: TimeInterval? {
-        DemoMode.fastMinuteTick ? 2 : nil
-    }
 }
 
 /// Sonda estructural de Fluidez pro: cuenta montajes de la pila del banco, evaluaciones de pestañas ocultas,

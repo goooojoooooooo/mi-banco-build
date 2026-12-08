@@ -41,7 +41,6 @@ struct PersistentBankLayer: View {
                                     }
                                 }
                                 .background(Theme.canvas.ignoresSafeArea())
-                                .transition(.opacity)
                         } else {
                             Color.clear
                                 .navigationBarBackButtonHidden()

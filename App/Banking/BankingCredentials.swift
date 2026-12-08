@@ -110,6 +110,19 @@ enum BankingCredentials {
         return readyState.isReady
     }
 
+    /// Garantiza que la bandera en memoria se ha cargado al menos una vez (para App Intents sin interfaz y carreras de arranque).
+    static func ensureReadyFlagWarmed() async {
+        #if DEBUG
+        if DemoMode.isActive {
+            if !readyState.isLoaded { await warmReadyFlag() }
+            return
+        }
+        #endif
+        if !readyState.isLoaded {
+            await warmReadyFlag()
+        }
+    }
+
     /// Consulta el Llavero fuera del hilo principal (al arrancar o en segundo plano) y actualiza la bandera en memoria.
     static func warmReadyFlag() async {
         #if DEBUG
@@ -120,12 +133,16 @@ enum BankingCredentials {
             return
         }
         #endif
+        let token = readyState.beginRefresh()
         let value = await Task.detached(priority: .userInitiated) {
-            readyState.refresh {
-                guard let id = try? KeychainVault.data(for: .appID), !id.isEmpty,
-                      KeychainVault.hasPrivateKey() else { return false }
-                return true
+            let found: Bool
+            if let id = try? KeychainVault.data(for: .appID), !id.isEmpty,
+               KeychainVault.hasPrivateKey() {
+                found = true
+            } else {
+                found = false
             }
+            return readyState.finishRefresh(found, expectedGeneration: token)
         }.value
         await MainActor.run { BankingCredentialsReady.shared.update(value) }
     }

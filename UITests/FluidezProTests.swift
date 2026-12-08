@@ -229,7 +229,7 @@ final class FluidezProTests: XCTestCase {
         XCTAssertEqual(dAvisos, 0, "Avisos oculto se reevaluó \(dAvisos) veces al editar en Inicio")
         XCTAssertEqual(dAjustes, 0, "Ajustes oculto se reevaluó \(dAjustes) veces al editar en Inicio")
 
-        // Comprobación funcional: al volver a Gasto el cambio es visible de inmediato; Avisos y Ajustes responden al día.
+        // Comprobación funcional 1 (Gasto): al volver a Gasto el cambio de categoría es visible de inmediato.
         tapTab("Gasto")
         XCTAssertTrue(app.navigationBars["Gasto"].waitForExistence(timeout: 10), "Gasto no cargó al volver")
         if let oldLabel = beforeGastoRows[raw] {
@@ -238,10 +238,52 @@ final class FluidezProTests: XCTestCase {
             XCTAssertNotEqual(updatedRow.label, oldLabel,
                               "Al volver a Gasto la fila \(raw) siguió con el importe viejo: \(oldLabel)")
         }
+
+        // Recorrido de presupuesto (I-6): entrar en Presupuestos y guardar un límite bajo en Supermercado.
+        // Ni Avisos ni Ajustes (ocultos) ni la raíz de Gasto (tapada por Presupuestos) deben reevaluarse.
+        let budgetsLink = element("gasto.presupuestos")
+        scrollTo(budgetsLink, maxSwipes: 6)
+        XCTAssertTrue(budgetsLink.waitForExistence(timeout: 8) && budgetsLink.isHittable, "Falta «Presupuestos» en Gasto")
+        budgetsLink.tap()
+        let superField = app.textFields["presupuestos.cat.supermercado"]
+        let monthField = app.textFields["presupuestos.mes"]
+        XCTAssertTrue(superField.waitForExistence(timeout: 10) && monthField.exists, "No se abrió Presupuestos")
+        superField.tap()
+        superField.typeText("10")
+        XCTAssertTrue(waitUntil(5) { monthField.isHittable }, "El campo del presupuesto del mes no se puede tocar")
+        Thread.sleep(forTimeInterval: 0.5)
+        let beforeBudget = fluidez()
+        _ = measure("guardar presupuesto con pestanas ocultas") { monthField.tap() }
+        XCTAssertTrue(waitUntil(10) { ((superField.value as? String) ?? "").contains("10") }, "El presupuesto no se guardó")
+        let afterBudget = fluidez()
+        let bGasto = (afterBudget["ocultaGasto"] ?? 0) - (beforeBudget["ocultaGasto"] ?? 0)
+        let bAvisos = (afterBudget["ocultaAvisos"] ?? 0) - (beforeBudget["ocultaAvisos"] ?? 0)
+        let bAjustes = (afterBudget["ocultaAjustes"] ?? 0) - (beforeBudget["ocultaAjustes"] ?? 0)
+        print("FLUIDEZPRO punto2 presupuesto deltas gasto=\(bGasto) avisos=\(bAvisos) ajustes=\(bAjustes)")
+        XCTAssertEqual(bGasto, 0, "Gasto tapado por Presupuestos se reevaluó \(bGasto) veces al guardar presupuesto")
+        XCTAssertEqual(bAvisos, 0, "Avisos oculto se reevaluó \(bAvisos) veces al guardar presupuesto")
+        XCTAssertEqual(bAjustes, 0, "Ajustes oculto se reevaluó \(bAjustes) veces al guardar presupuesto")
+
+        // Comprobación funcional 2 (Avisos): al volver a Avisos el aviso del presupuesto recién guardado ya está a la vista.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         tapTab("Avisos")
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 10), "Avisos no cargó al volver")
+        let budgetAlert = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Supermercado"))
+            .firstMatch
+        XCTAssertTrue(budgetAlert.waitForExistence(timeout: 8), "Al volver a Avisos no aparece el aviso del presupuesto de Supermercado")
+
+        // Comprobación funcional 3 (Ajustes): cerrar el ojo en Inicio y volver a Ajustes refleja el estado vivo de inmediato.
+        tapTab("Inicio")
+        let eye = app.buttons["Ocultar importes"]
+        XCTAssertTrue(eye.waitForExistence(timeout: 8), "Falta el ojo en Inicio")
+        eye.tap()
         tapTab("Ajustes")
         XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 10), "Ajustes no cargó al volver")
+        let privacySwitch = app.switches["settings-private-mode"]
+        scrollTo(privacySwitch, maxSwipes: 6)
+        XCTAssertTrue(privacySwitch.waitForExistence(timeout: 8), "Falta «Modo privado» en Ajustes")
+        XCTAssertEqual((privacySwitch.value as? String), "1", "Al volver a Ajustes «Modo privado» no refleja el cambio hecho en Inicio")
     }
 
     // MARK: Punto 4 · TimelineView de cada minuto acotado

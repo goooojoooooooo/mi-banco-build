@@ -45,7 +45,7 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
     /// al guardar un presupuesto. Las piezas sueltas van antes que la pantalla entera: así ningún trozo es largo.
     enum Piece: String, CaseIterable, Hashable, Sendable {
         case pilaUIKit, pila, titulo, navegacion, bancoPiezas, bancoCabecera, bancoHoja, bancoPila, banco, grafico,
-             gastoArriba, gastoAbajo, gasto, campo, presupuesto
+             gastoArriba, gastoAbajo, gasto, campo, presupuesto, moverDinero
     }
 
     /// Lo montado ahora (fuera de la vista). Lo dibuja `IdleWarmupHost`.
@@ -112,9 +112,11 @@ enum WarmSpendingPart: Sendable { case whole, top, bottom }
         #if DEBUG
         recordFrame(now)
         if DemoMode.holdsWarmup, sequence.mounted == nil, canRun(now) {
-            // Solo para la prueba: todas las piezas montadas a la vez y quietas, para mirar que no se ven ni se tocan.
+            // Solo para la prueba: todas las piezas montadas a la vez y quietas (incluida la capa persistente del banco,
+            // M-1), para mirar que no se ven ni se tocan ni duplican identificadores.
             mounted = Piece.allCases
             containerUp = true
+            bankLayerReady = true
             held = true
             stop()
             publishDebug()
@@ -689,7 +691,12 @@ private struct IdleWarmPiece: View {
         case .titulo:
             ZStack {
                 WarmUIKitSheet()
-                MoveMoneySheet(model: model, accountBook: accountBook, request: MoveRequest())
+                NavigationStack {
+                    Color.clear
+                        .warmInert(true)
+                        .background(WarmStackHider())
+                        .navigationTitle(" ")
+                }
             }
         case .navegacion:
             NavigationStack {
@@ -746,6 +753,9 @@ private struct IdleWarmPiece: View {
                 BudgetBar(status: budget, name: "Presupuesto del mes", index: 0, textTrailingInset: 10)
             }
             .padding(.horizontal, 16)
+        case .moverDinero:
+            // Fluidez pro (I-3): trozo propio y acotado para «Mover dinero» (en reposo, inerte, sin tocar `.titulo`).
+            MoveMoneySheet(model: model, accountBook: accountBook, request: MoveRequest())
         }
     }
 

@@ -30,7 +30,8 @@ struct UpcomingCalendarView: View {
         let now = AppClock.now
         let cal = DateText.madridCalendar
         let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: now)
-        let entry = (loaded?.key == key ? loaded : nil) ?? UpcomingCalendarCache.shared.cached(for: key)
+        // Conserva `loaded` previo mientras se recalcula una generación nueva: nunca parpadea a blanco (Fluidez pro, I-4).
+        let entry = (loaded?.key == key ? loaded : nil) ?? UpcomingCalendarCache.shared.cached(for: key) ?? loaded
         let days = entry?.days ?? []
         let topUps = entry?.topUps ?? []
         let topUpsByDay = Dictionary(grouping: topUps, by: \.firstDay)

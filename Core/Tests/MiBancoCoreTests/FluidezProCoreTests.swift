@@ -29,7 +29,24 @@ import Testing
         // Borrar todo («Olvidar todo») limpia la bandera en memoria.
         state.markCleared()
         #expect(!state.isReady)
+        #expect(state.isLoaded)
         #expect(queries == 1)
+    }
+
+    @Test func banderaCredencialesArrancaSinCargarYNoDejaQueUnRefrescoTardioPiseGuardar() {
+        let state = CredentialsReadyState()
+        #expect(!state.isLoaded)
+        #expect(!state.isReady)
+
+        // Un refresco de arranque comienza con el Llavero vacío, pero el dueño guarda la clave antes de terminar.
+        let token = state.beginRefresh()
+        state.markSaved()
+        #expect(state.isLoaded)
+        #expect(state.isReady)
+
+        let effective = state.finishRefresh(false, expectedGeneration: token)
+        #expect(effective)
+        #expect(state.isReady)
     }
 
     @Test func resumenFluidezVacioYFluidoA120Hz() {

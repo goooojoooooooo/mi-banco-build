@@ -98,6 +98,9 @@ struct AlertsView: View {
         .onChange(of: tabEntrance) { _, now in
             if !now.suppressed, now.token > 0 { playEntrance() }
         }
+        .onChange(of: isVisible, initial: true) { _, visible in
+            model.setAlertsVisible(visible)
+        }
     }
 
     /// La entrada por capas: los grupos llegan uno tras otro durante 1,2 s del kit. Con Reducir movimiento no hay entrada.
@@ -109,6 +112,15 @@ struct AlertsView: View {
         Task {
             try? await Task.sleep(for: .seconds(window))
             if entrance.token == token { entrance.active = false }
+        }
+    }
+}
+
+/// Fluidez pro (punto 2): Avisos oculto no se reevalúa cuando `RootView` cambia (hojas, insignias, avisos).
+extension AlertsView: Equatable {
+    nonisolated static func == (a: AlertsView, b: AlertsView) -> Bool {
+        MainActor.assumeIsolated {
+            a.model === b.model && a.isVisible == b.isVisible
         }
     }
 }

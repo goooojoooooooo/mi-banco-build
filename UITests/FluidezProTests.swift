@@ -125,6 +125,20 @@ final class FluidezProTests: XCTestCase {
         }
     }
 
+    /// Cambia de pestaña aunque en iOS 26 (Liquid Glass) la barra se haya encogido a una píldora colapsada tras deslizar.
+    private func tapTab(_ name: String) {
+        let button = app.tabBars.buttons[name]
+        if !(button.exists && button.isHittable) {
+            let collapsed = app.tabBars.buttons.firstMatch
+            if collapsed.waitForExistence(timeout: 5) {
+                collapsed.tap()
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "Falta la pestaña «\(name)»")
+        button.tap()
+    }
+
     // MARK: Punto 1 · Capa del banco siempre montada
 
     /// Abrir Revolut, volver, abrir Revolut una segunda vez y luego imagin: la pila de navegación se monta UNA sola vez
@@ -170,7 +184,7 @@ final class FluidezProTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 30), "Inicio no aparece")
 
         // Visitar las 3 pestañas para que TabView las mantenga vivas.
-        app.tabBars.buttons["Gasto"].tap()
+        tapTab("Gasto")
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 15), "No abrió Gasto")
         app.swipeUp()
         var beforeGastoRows: [String: String] = [:]
@@ -178,11 +192,11 @@ final class FluidezProTests: XCTestCase {
             let catRow = element("gasto.fila.\(cat)")
             if catRow.waitForExistence(timeout: 3) { beforeGastoRows[cat] = catRow.label }
         }
-        app.tabBars.buttons["Avisos"].tap()
+        tapTab("Avisos")
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 15), "No abrió Avisos")
-        app.tabBars.buttons["Ajustes"].tap()
+        tapTab("Ajustes")
         XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 15), "No abrió Ajustes")
-        app.tabBars.buttons["Inicio"].tap()
+        tapTab("Inicio")
         XCTAssertTrue(app.staticTexts["Tu dinero"].waitForExistence(timeout: 15), "No volvió a Inicio")
 
         // Dar un respiro para asentar el cambio de pestaña y tomar la línea base de ocultas.
@@ -216,7 +230,7 @@ final class FluidezProTests: XCTestCase {
         XCTAssertEqual(dAjustes, 0, "Ajustes oculto se reevaluó \(dAjustes) veces al editar en Inicio")
 
         // Comprobación funcional: al volver a Gasto el cambio es visible de inmediato; Avisos y Ajustes responden al día.
-        app.tabBars.buttons["Gasto"].tap()
+        tapTab("Gasto")
         XCTAssertTrue(app.navigationBars["Gasto"].waitForExistence(timeout: 10), "Gasto no cargó al volver")
         if let oldLabel = beforeGastoRows[raw] {
             let updatedRow = element("gasto.fila.\(raw)")
@@ -224,9 +238,9 @@ final class FluidezProTests: XCTestCase {
             XCTAssertNotEqual(updatedRow.label, oldLabel,
                               "Al volver a Gasto la fila \(raw) siguió con el importe viejo: \(oldLabel)")
         }
-        app.tabBars.buttons["Avisos"].tap()
+        tapTab("Avisos")
         XCTAssertTrue(app.navigationBars["Avisos"].waitForExistence(timeout: 10), "Avisos no cargó al volver")
-        app.tabBars.buttons["Ajustes"].tap()
+        tapTab("Ajustes")
         XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 10), "Ajustes no cargó al volver")
     }
 
@@ -267,7 +281,7 @@ final class FluidezProTests: XCTestCase {
         app.navigationBars["Mover dinero"].buttons["Cerrar"].tap()
 
         // Próximos cobros desde Gasto
-        app.tabBars.buttons["Gasto"].tap()
+        tapTab("Gasto")
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 15), "No se abrió Gasto")
         let upcomingLink = element("gasto.proximos")
         scrollTo(upcomingLink)
@@ -301,10 +315,10 @@ final class FluidezProTests: XCTestCase {
         XCTAssertTrue(waitUntil(5) { (toggle.value as? String) == "1" }, "No se encendió «Medir fluidez»")
         XCTAssertTrue(waitUntil(5) { self.fluidez()["fluidezEnlace"] == 1 }, "Al encender debe arrancar el medidor")
 
-        app.tabBars.buttons["Gasto"].tap()
+        tapTab("Gasto")
         XCTAssertTrue(element("gasto.total").waitForExistence(timeout: 10), "No abrió Gasto")
         Thread.sleep(forTimeInterval: 2.0)
-        app.tabBars.buttons["Ajustes"].tap()
+        tapTab("Ajustes")
         XCTAssertTrue(app.navigationBars["Ajustes"].waitForExistence(timeout: 10), "No volvió a Ajustes")
 
         let panel = element("settings-fluidity-panel")

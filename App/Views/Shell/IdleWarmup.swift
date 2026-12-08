@@ -630,6 +630,20 @@ private struct WarmUIKitStack: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 }
 
+/// Despierta las clases de hoja de UIKit (`UISheetPresentationController`) en reposo, sin presentar ninguna hoja.
+private struct WarmUIKitSheet: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.modalPresentationStyle = .pageSheet
+        _ = controller.sheetPresentationController
+        controller.view.accessibilityElementsHidden = true
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+
 /// Dentro de una pila de navegación montada por adelantado: UIKit aloja la pila (su barra y su contenido) en su propio
 /// controlador, al que no llegan los modificadores de accesibilidad de SwiftUI de fuera. Esta vista vacía busca ese
 /// controlador al entrar en la ventana y lo oculta entero para la accesibilidad (`accessibilityElementsHidden`).
@@ -673,11 +687,9 @@ private struct IdleWarmPiece: View {
             // sin duplicar otra pila en este mismo fotograma.
             EmptyView()
         case .titulo:
-            NavigationStack {
-                Color.clear
-                    .warmInert(true)
-                    .background(WarmStackHider())
-                    .navigationTitle(" ")
+            ZStack {
+                WarmUIKitSheet()
+                MoveMoneySheet(model: model, accountBook: accountBook, request: MoveRequest())
             }
         case .navegacion:
             NavigationStack {

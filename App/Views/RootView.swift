@@ -301,21 +301,24 @@ struct RootView: View {
         .environment(\.detailAmountFrames, detailAmountFrames)
     }
 
-    /// El contenido de la hoja única. Aparte de `body` para que el compilador pueda con él.
-    @ViewBuilder private func sheetContent(_ item: RootSheet) -> some View {
+    /// El contenido de la hoja única. Cada caso devuelve `AnyView` para que abrir una hoja (p. ej. «Mover dinero») no
+    /// instancie los metadatos genéricos de las otras diez hojas en el mismo fotograma (Fluidez pro, punto 7).
+    private func sheetContent(_ item: RootSheet) -> AnyView {
         switch item {
         case .movement(let route):
-            MovementDetailSheet(model: model, id: route.id, amountOrigin: route.amountOrigin) { id in
-                pendingDelete = id
-                detail = nil
-            }
-            .modifier(ZoomFromRow(route: route, namespace: zoom))
+            return AnyView(
+                MovementDetailSheet(model: model, id: route.id, amountOrigin: route.amountOrigin) { id in
+                    pendingDelete = id
+                    detail = nil
+                }
+                .modifier(ZoomFromRow(route: route, namespace: zoom))
+            )
         case .position(let instrument):
-            PositionDetailSheet(portfolio: portfolio, instrument: instrument)
+            return AnyView(PositionDetailSheet(portfolio: portfolio, instrument: instrument))
         case .moveMoney(let request):
-            MoveMoneySheet(model: model, accountBook: accountBook, request: request)
+            return AnyView(MoveMoneySheet(model: model, accountBook: accountBook, request: request))
         case .briefing:
-            BriefingSheet(
+            return AnyView(BriefingSheet(
                 model: model,
                 portfolio: portfolio,
                 accountBook: accountBook,
@@ -324,9 +327,9 @@ struct RootView: View {
                 entry: .dailyUpdate,
                 onAction: handleBriefingAction,
                 onNyxAction: handleNyxAction
-            )
+            ))
         case .nyx(let entry):
-            BriefingSheet(
+            return AnyView(BriefingSheet(
                 model: model,
                 portfolio: portfolio,
                 accountBook: accountBook,
@@ -335,16 +338,18 @@ struct RootView: View {
                 entry: entry,
                 onAction: handleBriefingAction,
                 onNyxAction: handleNyxAction
-            )
+            ))
         case .share(let share):
-            ShareSheet(item: share, onFinish: { sheet = nil })
-                .ignoresSafeArea()
-                .presentationDetents([.medium, .large])
-                .onDisappear { if let url = share.fileURL { BackupService.remove(url) } }
+            return AnyView(
+                ShareSheet(item: share, onFinish: { sheet = nil })
+                    .ignoresSafeArea()
+                    .presentationDetents([.medium, .large])
+                    .onDisappear { if let url = share.fileURL { BackupService.remove(url) } }
+            )
         case .restore(let preview):
-            RestoreConfirmView(preview: preview, restore: { try restoreBackup(preview.file) }, finished: finishRestore)
+            return AnyView(RestoreConfirmView(preview: preview, restore: { try restoreBackup(preview.file) }, finished: finishRestore))
         case .confirmDisconnect(let bank):
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Desconectar \(bank.displayName)",
                 message: "Se dejan de leer sus movimientos. Lo que ya tienes se queda.",
                 confirmTitle: "Desconectar",
@@ -353,9 +358,9 @@ struct RootView: View {
                     Task { await BankConnector.shared.disconnect(bank) }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .confirmForget:
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Olvidar clave y conexiones",
                 message: "Se borran la clave de Enable Banking y las sesiones de este iPhone. Tus movimientos se quedan.",
                 confirmTitle: "Olvidar clave y conexiones",
@@ -367,9 +372,9 @@ struct RootView: View {
                     }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .confirmForgetNyx:
-            BankConfirmSheet(
+            return AnyView(BankConfirmSheet(
                 title: "Olvidar lo que he aprendido",
                 message: "Nyx olvidará lo que ha visto y lo que ha aprendido de ti. Tus movimientos no se tocan.",
                 confirmTitle: "Olvidar",
@@ -387,9 +392,9 @@ struct RootView: View {
                     }
                 },
                 onCancel: { sheet = nil }
-            )
+            ))
         case .savings:
-            SavingsEditorSheet(model: model, onClose: { sheet = nil })
+            return AnyView(SavingsEditorSheet(model: model, onClose: { sheet = nil }))
         }
     }
 

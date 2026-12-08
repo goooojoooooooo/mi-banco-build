@@ -18,6 +18,8 @@ struct MoveMoneySheet: View {
     @Environment(\.motion) private var motion
     @Environment(\.openURL) private var openURL
     @Environment(AppPreferences.self) private var preferences
+    /// Montada por adelantado en reposo (`IdleWarmup`): sin tareas, ni sondas, ni accesibilidad.
+    @Environment(\.warmMount) private var warmMount
 
     private enum Step: Equatable {
         case target
@@ -93,33 +95,28 @@ struct MoveMoneySheet: View {
                     .padding(.top, 4)
                     .padding(.bottom, 8)
                     .accessibilityIdentifier("move-money-explainer")
-                Group {
-                    switch step {
-                    case .target:
-                        targetStep
-                    case .amount:
-                        amountStep
-                    case let .ready(from, target, cents, kind):
-                        readyStep(from: from, target: target, amountCents: cents, kind: kind)
-                    }
-                }
-                .frame(maxHeight: .infinity)
+                stepContent
+                    .frame(maxHeight: .infinity)
             }
             .background(Theme.canvas.ignoresSafeArea())
+            .warmInert(warmMount)
+            .background { if warmMount { WarmStackHider() } }
             #if DEBUG
             .overlay(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    DrawnTextAuditProbe()
-                    HomeProbeElement()
+                if !warmMount {
+                    VStack(spacing: 0) {
+                        DrawnTextAuditProbe()
+                        HomeProbeElement()
+                    }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
             }
             #endif
-            .navigationTitle("Mover dinero")
+            .navigationTitle(warmMount ? "" : "Mover dinero")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if case .amount = step, request.target == nil {
+                    if !warmMount, case .amount = step, request.target == nil {
                         Button("Atrás") {
                             withAnimation(motion.reduce ? nil : motion.calmAnimation(.snap)) {
                                 step = .target
@@ -129,15 +126,17 @@ struct MoveMoneySheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cerrar") { dismiss() }
-                        .foregroundStyle(Theme.label)
+                    if !warmMount {
+                        Button("Cerrar") { dismiss() }
+                            .foregroundStyle(Theme.label)
+                    }
                 }
             }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .overlay {
-            if scenePhase != .active && !demoKeepsVisible {
+            if !warmMount && scenePhase != .active && !demoKeepsVisible {
                 Theme.canvas
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
@@ -155,13 +154,15 @@ struct MoveMoneySheet: View {
             }
         }
         .onAppear {
+            guard !warmMount else { return }
             configureInitialState()
             let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: AppClock.now)
             if let hit = UpcomingCalendarCache.shared.cached(for: key) {
                 cachedUpcoming = hit.charges7d
             }
         }
-        .task(id: UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: AppClock.now)) {
+        .task(id: warmMount ? nil : UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: AppClock.now)) {
+            guard !warmMount else { return }
             let now = AppClock.now
             let key = UpcomingCalendarCache.Key(stateGeneration: model.stateGeneration, bookGeneration: accountBook.generation, now: now)
             let entry = await UpcomingCalendarCache.shared.load(
@@ -172,6 +173,18 @@ struct MoveMoneySheet: View {
         // Preparar no es enviar (regla D9): un toque ligero, nunca la háptica de éxito.
         .sensoryFeedback(.impact(weight: .light), trigger: preparedTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
+    }
+
+    /// Borra el tipo de cada paso para que abrir la hoja en el paso 1 no construya los metadatos del teclado ni del paso listo.
+    private var stepContent: AnyView {
+        switch step {
+        case .target:
+            return AnyView(targetStep)
+        case .amount:
+            return AnyView(amountStep)
+        case let .ready(from, target, cents, kind):
+            return AnyView(readyStep(from: from, target: target, amountCents: cents, kind: kind))
+        }
     }
 
     // MARK: - Paso 1: ¿A dónde?

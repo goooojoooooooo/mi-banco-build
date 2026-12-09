@@ -96,6 +96,16 @@ struct HomeFanAccessibility: ViewModifier {
     }
 }
 
+/// Lo que hace el carrusel al abrir el abanico, siempre con el estado vivo de `HomeView` (como `RowActions`,
+/// para que un botón del carrusel nunca conserve un cierre de antes del desbloqueo o de otra fase de escena).
+@MainActor final class CardActions {
+    private(set) var openFan: () -> Void = {}
+
+    func update(openFan: @escaping () -> Void) {
+        self.openFan = openFan
+    }
+}
+
 /// Inicio se vuelve a evaluar solo si cambia algo que enseña o que recibe por valor; `front` es siempre la misma caja
 /// (lo que cambia dentro se observa o se pone al día sin evaluar Inicio).
 extension HomeView: Equatable {

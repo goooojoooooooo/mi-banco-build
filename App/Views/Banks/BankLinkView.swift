@@ -347,7 +347,7 @@ struct BankLinkView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $importPreview) { preview in
             ImportStatementView(model: model, portfolio: portfolio, bank: bank, preview: preview) {
-                importPreview = nil
+                if importPreview == preview { importPreview = nil }
             }
         }
         .onDisappear {

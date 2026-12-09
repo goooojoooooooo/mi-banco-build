@@ -63,7 +63,7 @@ private let requestVerbs: Set<String> = [
 /// («Usa Revolut Pay» no lo es).
 private let useVerbs: Set<String> = ["usa", "use", "introduce", "enter"]
 /// Nombres de un código. También vale como palabra de código cualquier palabra que empiece por «verif».
-private let codeNouns: Set<String> = ["codigo", "code", "clave", "pin", "otp"]
+private let codeNouns: Set<String> = ["codigo", "code", "clave", "pin", "otp", "passcode"]
 /// Lo que puede ir delante de un nombre de código que abre una frase («Tu código…», «Your code…»).
 private let leadingDeterminers: Set<String> = ["tu", "su", "el", "la", "your", "the", "mi", "este", "esta", "this", "un", "una"]
 /// Lo que se pide confirmar: tras un imperativo de petición, aunque vaya con mayúscula («Confirm Payment»), no es el
@@ -128,7 +128,7 @@ private let ignoredStems = ["rechaz", "deneg", "declin", "fallid", "insuficien",
 /// Palabras enteras de un envío a otra persona en el cuerpo de un aviso: las de `personPaymentWords` más las que en un
 /// aviso hablan de la operación («envío realizado», «enviaste», «sent»). También vale cualquier palabra que empiece
 /// por "transfer". Se normalizan con `foldedWords`, como las del comercio.
-let notificationSendWords: Set<String> = personPaymentWords.union(["enviaste", "envio", "envios", "send", "sent"])
+let notificationSendWords: Set<String> = personPaymentWords.union(["enviaste", "envio", "send", "sent"])
 
 /// Frases de pago explícitas: ganan a cualquier palabra de ingreso ("recibo de" es una factura, no "recibido").
 /// «cargado» se comprueba como palabra entera en `sign(of:)` para no confundirlo con «recargado».
@@ -351,7 +351,7 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
     var merchant: String?
     var isShop = false
     let after = String(pay.line[pay.range.upperBound...])
-    let hit = [" at ", " en ", " a ", " de "]
+    let hit = [" at ", " en ", " a ", " de ", " to ", " from "]
         .compactMap { word in after.range(of: word, options: .caseInsensitive).map { (word, $0) } }
         .min { $0.1.lowerBound < $1.1.lowerBound }
     if let hit {
@@ -395,8 +395,8 @@ public func parseNotification(bank: BankID, title: String?, subtitle: String?, b
                                     isPending: words.contains { $0 == "pendiente" || $0 == "pending" }))
 }
 
-/// Frases con las que un aviso dice que alguien te ha mandado dinero («Lucía Prados te ha enviado dinero»).
-private let senderPhrases = ["te ha enviado", "te ha mandado", "te ha transferido", "te ha hecho un bizum"]
+/// Frases con las que un aviso dice que alguien te ha mandado dinero («Lucía Prados te ha enviado dinero», «Alex sent you €20»).
+private let senderPhrases = ["te ha enviado", "te ha mandado", "te ha transferido", "te ha hecho un bizum", "sent you", "paid you"]
 
 /// Nombres de las apps que pueden ir delante del texto (si iOS los añade): no son parte del nombre de quien envía.
 private let appNamePrefixes = ["trade republic", "traderepublic", "imaginbank", "imagin", "revolut"]
@@ -436,8 +436,8 @@ private let businessRefundWords = ["reembolso", "devoluci", "refund", "abono", "
 private func isBusinessRefund(phrase: String, after: String) -> Bool {
     guard !phrase.contains("bizum") else { return false }
     var rest = after.trimmingCharacters(in: .whitespaces)
-    guard !rest.hasPrefix("dinero") else { return false }
-    for article in ["un ", "una ", "el ", "la ", "tu ", "su "] where rest.hasPrefix(article) {
+    guard !rest.hasPrefix("dinero"), !rest.hasPrefix("money") else { return false }
+    for article in ["un ", "una ", "el ", "la ", "tu ", "su ", "a ", "an ", "the ", "your "] where rest.hasPrefix(article) {
         rest = String(rest.dropFirst(article.count))
         break
     }
@@ -1090,8 +1090,21 @@ private func codeNumberSpans(_ piece: String) -> [Range<Int>] {
         var end = index
         while end < chars.count, chars[end].isASCII, chars[end].isNumber { end += 1 }
         let start = index
+        // Código agrupado en dos bloques de 3 cifras («482 913», «482-913»), sin un tercer bloque pegado (teléfonos).
+        if end - start == 3,
+           end + 3 < chars.count,
+           (chars[end] == " " || chars[end] == "\u{00A0}" || chars[end] == "-"),
+           chars[end + 1].isASCII, chars[end + 1].isNumber,
+           chars[end + 2].isASCII, chars[end + 2].isNumber,
+           chars[end + 3].isASCII, chars[end + 3].isNumber,
+           (end + 4 == chars.count || !chars[end + 4].isNumber),
+           !(end + 5 < chars.count && (chars[end + 4] == " " || chars[end + 4] == "\u{00A0}" || chars[end + 4] == "-") && chars[end + 5].isNumber),
+           !(start >= 2 && (chars[start - 1] == " " || chars[start - 1] == "\u{00A0}" || chars[start - 1] == "-") && chars[start - 2].isNumber) {
+            end += 4
+        }
         index = end
-        guard (4...8).contains(end - start) else { continue }
+        let digitCount = chars[start..<end].filter(\.isNumber).count
+        guard (4...8).contains(digitCount) else { continue }
         // Ni decimales ni miles: nada de «.»/«,» pegado delante, ni detrás seguido de otra cifra.
         if start > 0, chars[start - 1] == "." || chars[start - 1] == "," { continue }
         if end + 1 < chars.count, chars[end] == "." || chars[end] == ",", chars[end + 1].isNumber { continue }
@@ -1123,12 +1136,25 @@ func maskingVerificationCodes(_ text: String) -> String {
     let chars = Array(text)
     var out = ""
     var pieceStart = 0
+    var pendingCodeInNextPiece = false
     func flush(_ end: Int) {
         guard pieceStart < end else { return }
         let piece = String(chars[pieceStart..<end])
+        let pieceWords = fold(piece).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let hasWord = pieceWords.contains(where: isCodeWord)
+        let shouldMask = hasWord || pendingCodeInNextPiece
+        guard shouldMask else {
+            out.append(piece)
+            return
+        }
         let spans = codeNumberSpans(piece)
         if spans.isEmpty {
             out.append(piece)
+            if hasWord {
+                pendingCodeInNextPiece = true
+            } else if !piece.trimmingCharacters(in: .whitespaces).isEmpty {
+                pendingCodeInNextPiece = false
+            }
         } else {
             let pieceChars = Array(piece)
             var position = 0
@@ -1138,6 +1164,7 @@ func maskingVerificationCodes(_ text: String) -> String {
                 position = span.upperBound
             }
             out.append(contentsOf: pieceChars[position...])
+            pendingCodeInNextPiece = false
         }
     }
     for (i, c) in chars.enumerated() {
@@ -1302,7 +1329,8 @@ private func isFailureStatedWithNegation(_ scanned: [String]) -> Bool {
             folded = folded.replacing(numberAbbreviationPattern, with: " ")
             let words: [String] = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             for (i, word) in words.enumerated() where negationWords.contains(word) {
-                if words[..<i].contains(where: { $0 == "si" || $0 == "if" }) { break }
+                let conditionStart = max(0, i - 4)
+                if words[conditionStart..<i].contains(where: { $0 == "si" || $0 == "if" }) { continue }
                 var next = i + 1
                 var gap = 0
                 while next < words.count, negationGapWords.contains(words[next]), gap < 3 {

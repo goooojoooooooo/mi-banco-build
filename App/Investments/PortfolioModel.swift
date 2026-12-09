@@ -45,7 +45,7 @@ final class PortfolioModel {
     @ObservationIgnored private let priceService: PriceService
     @ObservationIgnored private var lastPriceAttempt: Date?
     @ObservationIgnored private var summaryDay: Date
-    @ObservationIgnored private var observer: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var observer: Task<Void, Never>?
     #if DEBUG
     @ObservationIgnored private var demoSafetyCopy: Portfolio?
     @ObservationIgnored private var demoTempSafetyCopy: Portfolio?
@@ -87,6 +87,10 @@ final class PortfolioModel {
                 self.reload()
             }
         }
+    }
+
+    deinit {
+        observer?.cancel()
     }
 
     /// Relee la cartera de disco o recalcula el resumen si ha cambiado el día de Madrid.

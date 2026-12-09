@@ -770,11 +770,12 @@ struct RootView: View {
         }
     }
 
-    /// Tras restaurar: la hoja se cierra y Inicio se vuelve a montar con lo restaurado.
+    /// Tras restaurar: la hoja se cierra (si sigue siendo la de restaurar) y Inicio se vuelve a montar con lo restaurado.
     private func finishRestore() {
-        sheet = nil
+        if case .restore = sheet { sheet = nil }
         restoreToken += 1
         rescheduleMorningReminder()
+        Task { await LiveActivityController.endAll() }
     }
 
     private func openSettings(_ bank: BankID?) {
@@ -1139,14 +1140,18 @@ struct RootView: View {
             primaryActionTitle: primaryTitle,
             onOpen: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
                 openNyx(.message(decision.observation.id))
             },
             onAction: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
                 if let primaryAction {
                     // Ronda 1 (I-1 de la revisión A): las acciones de fila («No es mío», silenciar, apagar un aviso) se
                     // aplican también desde el aviso; el mensaje solo queda hecho si la acción se aplicó de verdad.
@@ -1166,13 +1171,17 @@ struct RootView: View {
             },
             onDismiss: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
             },
             onFinished: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
             }
         )
         // Ronda 1 (I-2, I-4): solo lo que de verdad se enseña cuenta como «Te lo dije en la app» y gasta cupo.

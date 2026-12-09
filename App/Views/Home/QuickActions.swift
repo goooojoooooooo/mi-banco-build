@@ -12,6 +12,7 @@ struct QuickActions: View {
     let onShareIBAN: (String) -> Void
     let onOpenAccounts: () -> Void
 
+    @Environment(AppPreferences.self) private var preferences
     @State private var copyTick = 0
 
     var body: some View {
@@ -37,8 +38,10 @@ struct QuickActions: View {
                             copyTick += 1
                             onCopyIBAN("IBAN copiado · se borra en 3 min")
                         }
-                        chip("Compartir IBAN", systemImage: "square.and.arrow.up") {
-                            onShareIBAN("Mi IBAN de \(bank.displayName): \(formatIBAN(iban))")
+                        if !preferences.privateMode {
+                            chip("Compartir IBAN", systemImage: "square.and.arrow.up") {
+                                onShareIBAN("Mi IBAN de \(bank.displayName): \(formatIBAN(iban))")
+                            }
                         }
                     } else {
                         chip("Añadir IBAN", systemImage: "creditcard") {

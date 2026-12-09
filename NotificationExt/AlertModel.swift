@@ -54,7 +54,11 @@ final class AlertModel {
         let balances = info["balances"] as? [String: Int]
         let multiFromBalances = (balances?.count ?? 0) > 1
         hasMultipleBalances = multiFromBalances || ((info["hasMultipleBalances"] as? Bool) ?? false)
-        totalCents = multiFromBalances ? balances?.values.reduce(0, +) : nil
+        if let explicitTotal = info["totalCents"] as? Int, hasMultipleBalances {
+            totalCents = explicitTotal
+        } else {
+            totalCents = multiFromBalances ? balances?.values.reduce(0, +) : nil
+        }
         hidden = SharedPrivacy.masks(payload: info[SharedPrivacy.key], shared: nil) || rawAmount == nil
         revision += 1
     }

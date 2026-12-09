@@ -17,7 +17,8 @@ public func formatEUR(_ cents: Int) -> String {
 /// El último `,`/`.` seguido de 1 o 2 dígitos al final es el decimal ("12.5" = 12,50);
 /// seguido de 3 dígitos es de miles ("1.234" = 1.234,00).
 public func parseAmountToCents(_ raw: Substring) -> Int? {
-    let s = String(raw).replacing("EUR", with: "").filter { !$0.isWhitespace && $0 != "€" && $0 != "-" }
+    let s = String(raw).lowercased().replacing("eur", with: "")
+        .filter { !$0.isWhitespace && $0 != "€" && $0 != "-" && $0 != "\u{2212}" && $0 != "+" }
     guard !s.isEmpty, s.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == "," || $0 == ".") }) else { return nil }
     let digits = s.filter { $0.isNumber }
     guard !digits.isEmpty, digits.count <= 12, let value = Int(digits) else { return nil }

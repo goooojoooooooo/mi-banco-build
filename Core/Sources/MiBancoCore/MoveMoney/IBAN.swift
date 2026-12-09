@@ -93,6 +93,16 @@ public func maskedIBAN(_ iban: String) -> String {
     return "\(clean.prefix(4)) •••• \(clean.suffix(4))"
 }
 
+/// Versión hablada para VoiceOver sin viñetas («IBAN ES91, acabado en 1332»).
+public func spokenMaskedIBAN(_ iban: String) -> String {
+    let clean = normalizeIBAN(iban)
+    guard !clean.isEmpty else { return "IBAN oculto" }
+    if clean.count >= 12 {
+        return "IBAN \(clean.prefix(4)), acabado en \(clean.suffix(4))"
+    }
+    return "IBAN acabado en \(clean.suffix(2))"
+}
+
 /// Móvil español (con o sin +34 / 0034, con espacios o guiones) -> "+34 612 345 678"; otra cosa -> nil.
 public func normalizeSpanishMobile(_ raw: String) -> String? {
     var digits = String(raw.unicodeScalars.filter { $0.isASCII && ($0.properties.numericType != nil || $0 == "+") }.map(Character.init))

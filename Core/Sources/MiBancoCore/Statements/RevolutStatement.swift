@@ -74,7 +74,8 @@ func parseRevolutStatement(_ table: CSVTable, calendar: Calendar) throws -> Pars
         // No a tus bolsillos ni a tus cuentas en otra divisa: «To USD», «To EUR Savings», «To pocket …» (M-1).
         let saysTransfer = typeText.contains("transfer") || normalizeHeader(text).hasPrefix("to ")
         let words = foldedWords(text)
-        let toOwnPocket = mentionsOwnAccount(text) || (words.first == "to" && words.count > 1 && currencyCodes.contains(words[1]))
+        let toOwnPocket = mentionsOwnAccount(text)
+            || ((words.first == "to" || words.first == "a") && words.count > 1 && currencyCodes.contains(words[1]))
         records.append(BankRecord(
             ref: ref, bank: .rev, amountCents: cents, timing: .exact(startedAt), status: .booked,
             merchant: name.isEmpty ? nil : name,

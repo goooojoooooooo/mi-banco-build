@@ -388,9 +388,14 @@ final class BankConnector {
             },
             unlinkLedger: {
                 _ = try? SharedStore.make().update { ledger in
+                    let now = Date()
+                    let displayed = ledger.balance(bank)?.cents
+                    let previousSetAt = ledger.state.balances[bank]?.setAt
+                    let wasBank = ledger.state.balances[bank]?.origin == .bank
                     ledger.setLink(bank, nil)
-                    if let balance = ledger.state.balances[bank], balance.origin == .bank {
-                        ledger.adoptBalance(bank, cents: balance.cents, at: balance.setAt, origin: .manual)
+                    if wasBank, let displayed {
+                        // C-4: congela el último saldo mostrado en `now` (sin perder pendientes/cierre ni restar dos veces).
+                        ledger.setBalance(bank, cents: displayed, now: max(now, previousSetAt ?? now))
                     }
                 }
                 await MainActor.run {

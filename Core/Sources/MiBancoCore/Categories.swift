@@ -51,6 +51,15 @@ private struct KeywordRule: Sendable {
 /// clases), «24 horas» (le quitaría la farmacia o el parking a «Farmacia 24 horas»), «envio» (mensajerías) y «pub»
 /// (abreviatura de «público» en conceptos: «TASA ADMON PUB»). Barberías, peluquerías y estéticas van a «Salud y
 /// cuidado» (`.salud`); «barber» y «unas» solo en expresiones de tienda («Royal Barber», «Salón de uñas»).
+/// Expresiones de cuidado personal (`.salud`, `careShopWords`): en un pago a una persona no cuentan, como las de un local
+/// («Bizum a Ana Peluquería» es una amiga). Una sola fuente para `keywordRules` y `careShopWords`.
+private let careShopEntries: [String] = [
+    "barberia", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura",
+    "barber shop", "barber studio", "barber club", "royal barber", "kings barber", "the barber",
+    "classic barber", "urban barber", "vintage barber", "gentlemen barber", "old barber",
+    "salon de unas", "centro de unas", "estudio de unas",
+]
+
 private let keywordRules: [KeywordRule] = {
     let lists: [(SpendingCategory, [String])] = [
         (.supermercado, ["super", "supermercado", "mercado", "alimentacion", "fruteria", "carniceria", "panaderia",
@@ -72,16 +81,14 @@ private let keywordRules: [KeywordRule] = {
                        "horno de lena"]),
         (.transporte, ["gasolinera", "parking", "aparcamiento", "taxi", "metro", "emt", "bus", "peaje", "cabify", "uber",
                        "autoescuela", "taller mecanico", "neumaticos", "itv"]),
-        (.casa, ["luz", "agua", "iberdrola", "endesa", "naturgy", "alquiler", "comunidad", "seguro", "seguros",
+        (.casa, ["luz", "recibo luz", "recibo de luz", "factura luz", "factura de luz", "agua", "iberdrola", "endesa",
+                 "naturgy", "alquiler", "comunidad", "seguro", "seguros",
                  "movistar", "vodafone", "fibra", "lavanderia", "tintoreria"]),
         (.salud, ["farmacia", "farmacias", "clinica", "dentista", "optica", "hospital", "fisio", "fisioterapia",
-                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria",
-                  // Cuidado personal (`careShopWords`). «barber» y «unas» solas no: «Barber» es apellido y «unas»,
+                  "herbolario", "parafarmacia", "parafarmacias", "botica", "ortopedia", "veterinario", "veterinaria"]
+                  // Cuidado personal (`careShopEntries`). «barber» y «unas» solas no: «Barber» es apellido y «unas»,
                   // artículo («Unas Entradas»). Solo en expresiones de tienda; «Uñas» con «ñ», ver `hasNailWord`.
-                  "barberia", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura",
-                  "barber shop", "barber studio", "barber club", "royal barber", "kings barber", "the barber",
-                  "classic barber", "urban barber", "vintage barber", "gentlemen barber", "old barber",
-                  "salon de unas", "centro de unas", "estudio de unas"]),
+                  + careShopEntries),
         (.viajes, ["hotel", "hostal", "airbnb", "booking", "vueling", "iberia", "ryanair", "aeropuerto"]),
         (.ocio, ["cine", "teatro", "concierto", "entradas", "gimnasio", "gym", "museo"]),
         (.efectivo, ["cajero", "retirada", "atm", "reintegro"]),
@@ -171,11 +178,11 @@ private let eatingOutHintRuns: [[String]] = [["time", "out"]]
 
 private let eatingOutRules: [KeywordRule] = keywordRules.filter { $0.category == .comerFuera }
 
-/// Palabras de cuidado personal (barbería, peluquería, estética, uñas): en un pago a una persona no cuentan, como las de
+/// Palabras de cuidado personal (derivadas de `careShopEntries`): en un pago a una persona no cuentan, como las de
 /// un local («Bizum a Ana Peluquería» es una amiga).
-private let careShopWords: Set<String> = [
-    "barberia", "barber", "barbershop", "peluqueria", "peluqueros", "estetica", "manicura", "unas",
-]
+private let careShopWords: Set<String> = Set(
+    careShopEntries.flatMap { $0.split(separator: " ").map(String.init) }
+).subtracting(["de", "the", "shop", "studio", "club", "royal", "kings", "classic", "urban", "vintage", "gentlemen", "old", "salon", "centro", "estudio"])
 
 /// true si el texto ORIGINAL lleva la palabra «uñas» escrita con «ñ» («Uñas Bonitas», «UÑAS GLAM»): una tienda de
 /// manicura. Sin la «ñ» («Unas Entradas», «Unas Cañas») es el artículo y no cuenta.
@@ -327,8 +334,8 @@ func foldedWords(_ text: String) -> [String] {
     normalizeMerchant(text).split(separator: " ").map(String.init)
 }
 
-/// Prefijos de lector de tarjetas: el texto que empieza así es el cobro de un comercio («SumUp *Bar Sol»).
-private let cardReaderPrefixes: Set<String> = ["sumup"]
+/// Prefijos de lector de tarjetas: el texto que empieza así es el cobro de un comercio («SumUp *Bar Sol», «Zettle *Café», «SQ *Tienda»).
+private let cardReaderPrefixes: Set<String> = ["sumup", "zettle", "izettle", "sq", "square"]
 
 /// true si el texto empieza por un prefijo de lector de tarjetas y lleva algo detrás («SUMUP *LUCIA» sí; «Sumup» solo no).
 func opensWithCardReader(_ text: String?) -> Bool {

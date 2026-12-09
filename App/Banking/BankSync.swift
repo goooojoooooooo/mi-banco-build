@@ -533,8 +533,16 @@ actor BankSync {
                 psuHeaders: effectivePSU, store: store, calendar: calendar)
         } catch {
             // Una cancelación (caducó la tarea de fondo, la app se va) o un fallo local (disco) no son un fallo del
-            // banco: no se anotan.
-            if error is CancellationError || Task.isCancelled || !isBankFailure(error) { return nil }
+            // banco: no se anotan. Si no llegó a salir a la red, se devuelve el hueco del cupo diario.
+            if error is CancellationError || Task.isCancelled || !isBankFailure(error) {
+                if !(await reach.mayHaveReachedBank) {
+                    _ = try? store.update { ledger in
+                        guard let current = ledger.state.links[bank], current.sessionID == session.sessionID else { return }
+                        ledger.setLink(bank, current.recordingUnreachedAttempt(at: attemptAt))
+                    }
+                }
+                return nil
+            }
             if effectivePSU != nil, isPSUHeaderRejection(error) {
                 return await handlePSURejection(
                     bank: bank, trigger: trigger, session: session, client: client,

@@ -269,13 +269,27 @@ private func resolveMonth(_ month: AssistantMonth, now: Date, calendar: Calendar
                          isCurrent: isCurrent, isFuture: isFuture, phrase: phrase, bareName: bareName)
 }
 
+private enum ClosedMerchantKind {
+    case person
+    case unnamed
+
+    var phrase: String {
+        switch self {
+        case .person: "esa persona"
+        case .unnamed: "ese nombre"
+        }
+    }
+}
+
 /// Asistente y ojo: cómo se nombra, con el ojo cerrado, a quien recibe los pagos de una pregunta por nombre (la regla de la
-/// pantalla de bloqueo, `lockScreenCounterparty`): si alguno es una persona, «esa persona»; si alguno no tiene nombre
-/// seguro, «ese nombre»; si todos son tiendas (o no hay ninguno), nil: se conserva el nombre.
-func spendingClosedWho(_ payments: [Movement]) -> String? {
+/// pantalla de bloqueo, `lockScreenCounterparty`): si alguno es una persona, `.person`; si alguno no tiene nombre seguro,
+/// lleva cifras (SEC-06) o viene sin validar de la pregunta, `.unnamed`; si todos son tiendas limpias, nil.
+private func spendingClosedWho(_ payments: [Movement], display: String, unverifiedQueryEcho: Bool) -> ClosedMerchantKind? {
     let counterparties = payments.map(lockScreenCounterparty(for:))
-    if counterparties.contains(.person) { return "esa persona" }
-    if counterparties.contains(.unnamed) { return "ese nombre" }
+    if counterparties.contains(.person) { return .person }
+    if counterparties.contains(.unnamed) || payments.isEmpty || display.contains(where: \.isNumber) || unverifiedQueryEcho {
+        return .unnamed
+    }
     return nil
 }
 
@@ -441,13 +455,14 @@ private func spendingAnswer(month: AssistantMonth, category: SpendingCategory?, 
             let line = resolved.isCurrent
                 ? "Este mes no tienes pagos en \(display)\(bankSuffix)."
                 : "No tienes pagos en \(display)\(bankSuffix) \(resolved.phrase)."
+            let unverifiedEcho = distinctNames.count != 1 && subscriptionShopName(display, counterparty: nil) == nil
             let who = spendingClosedWho(state.movements.filter { m in
                 m.kind == .payment && movementMatchesMerchant(m, queryKey: key, queryDomain: qDomain)
-            })
+            }, display: display, unverifiedQueryEcho: unverifiedEcho)
             let closedLine = who.map { who in
                 resolved.isCurrent
-                    ? "Este mes no tienes pagos a \(who)\(bankSuffix)."
-                    : "No tienes pagos a \(who)\(bankSuffix) \(closedPhrase)."
+                    ? "Este mes no tienes pagos a \(who.phrase)\(bankSuffix)."
+                    : "No tienes pagos a \(who.phrase)\(bankSuffix) \(closedPhrase)."
             }
             return ([BriefingLine(id: "spend-merchant-empty", parts: [.text(line)],
                                   closedParts: closedLine.map { [.text($0)] })], [])
@@ -457,12 +472,13 @@ private func spendingAnswer(month: AssistantMonth, category: SpendingCategory?, 
         let headParts: [BriefingPart] = resolved.isCurrent
             ? [.text("Este mes llevas "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
             : [.text("\(assistantCapitalized(resolved.phrase)) gastaste "), .amount(total), .text(" en \(display)\(bankSuffix) \(countText).")]
-        // Con una persona, «esa persona» (como antes); sin nombre seguro (`.unnamed`), «ese nombre»; solo tiendas, nil.
-        let closedHead: String? = spendingClosedWho(matched).map { who in
-            let isPerson = who == "esa persona"
+        // Con una persona, «esa persona» (como antes); sin nombre seguro (`.unnamed`), «ese nombre»; solo tiendas limpias, nil.
+        let unverifiedEcho = distinctNames.count != 1 && subscriptionShopName(display, counterparty: nil) == nil
+        let closedHead: String? = spendingClosedWho(matched, display: display, unverifiedQueryEcho: unverifiedEcho).map { who in
+            let isPerson = who == .person
             return resolved.isCurrent
-                ? "Este mes \(isPerson ? "has hecho" : "tienes") pagos a \(who)\(bankSuffix)."
-                : "\(assistantCapitalized(closedPhrase)) \(isPerson ? "hiciste" : "tuviste") pagos a \(who)\(bankSuffix)."
+                ? "Este mes \(isPerson ? "has hecho" : "tienes") pagos a \(who.phrase)\(bankSuffix)."
+                : "\(assistantCapitalized(closedPhrase)) \(isPerson ? "hiciste" : "tuviste") pagos a \(who.phrase)\(bankSuffix)."
         }
         var lines = [BriefingLine(id: "spend-merchant", parts: headParts,
                                   action: matched.count == 1 ? .openMovement(matched[0].id) : nil,

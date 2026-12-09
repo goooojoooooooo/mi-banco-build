@@ -75,9 +75,12 @@ let nonShopMCC: Set<String> = ["4829", "6010", "6011", "6012", "6051", "6540"]
 /// Códigos de comercio de un envío de dinero (4829: transferencia; 6540: envío o recarga de dinero): señal de pago a persona.
 let transferMCC: Set<String> = ["4829", "6540"]
 
-/// true si el tipo de operación es una transferencia emitida (familia ISO 20022 «ICDT») o su descripción lo dice.
+/// true si el tipo de operación es una transferencia emitida (familia ISO 20022 «ICDT» o forma compacta «PMNT-ICDT…») o su descripción lo dice.
 func isTransferCode(_ code: EBBankTransactionCode) -> Bool {
-    code.code?.uppercased() == "ICDT" || saysPersonPayment(code.description)
+    if let upper = code.code?.uppercased(), upper == "ICDT" || upper.hasPrefix("PMNT-ICDT") || upper.contains("-ICDT-") {
+        return true
+    }
+    return saysPersonPayment(code.description)
 }
 
 /// "2026-11-18" (o "2026-11-18T10:00:00...") -> ese día al mediodía en `calendar`; nil si no es una fecha válida.

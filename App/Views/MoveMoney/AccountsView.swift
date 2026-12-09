@@ -7,7 +7,6 @@ struct AccountsView: View {
     let accountBook: AccountBookModel
 
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.presentationGate) private var gate
@@ -68,7 +67,7 @@ struct AccountsView: View {
                 }
 
                 Button {
-                    withAnimation(reduceMotion ? nil : Theme.Motion.reveal) {
+                    withAnimation(motion.reduce ? nil : motion.calmAnimation(.row)) {
                         addingPayee.toggle()
                         payeeError = nil
                     }
@@ -77,7 +76,7 @@ struct AccountsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.row)
+                .buttonStyle(RowPressStyle(background: Theme.raised))
                 .accessibilityIdentifier("accounts-add-payee")
                 .listRowBackground(Theme.grouped)
                 .listRowSeparatorTint(Theme.separator)
@@ -113,12 +112,24 @@ struct AccountsView: View {
         .onChange(of: focusedField) { old, _ in
             if case .floor(let bank) = old { commitFloor(bank) }
         }
-        // SEC-05: al cerrarse el ojo mientras se edita un colchón mínimo, soltar el foco en el acto y sin animación.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Hecho") {
+                    focusedField = nil
+                }
+                .fontWeight(.semibold)
+                .foregroundStyle(Theme.label)
+            }
+        }
+        // SEC-05 + grabación de pantalla: al activarse el modo privado, ocultar IBAN/teléfonos revelados y borradores al instante.
         .onChange(of: preferences.privateMode) { _, on in
-            guard on, case .floor = focusedField else { return }
+            guard on else { return }
             var still = Transaction()
             still.disablesAnimations = true
-            withTransaction(still) { focusedField = nil }
+            withTransaction(still) {
+                clearSensitiveState()
+            }
         }
         #if DEBUG
         .onChange(of: focusedField) { _, field in
@@ -143,7 +154,8 @@ struct AccountsView: View {
     @ViewBuilder
     private func bankSectionRow(_ bank: BankID) -> some View {
         let iban = accountBook.book.ibans[bank]
-        let isRevealed = revealedBank == bank && scenePhase == .active && gate?.isLocked != true
+        let canReveal = scenePhase == .active && gate?.isLocked != true && !preferences.privateMode
+        let isRevealed = revealedBank == bank && canReveal
         let stacked = typeSize.isAccessibilitySize
 
         VStack(alignment: .leading, spacing: 12) {
@@ -175,7 +187,7 @@ struct AccountsView: View {
                     Spacer(minLength: 8)
                     Button {
                         // Con VoiceOver el doble toque alterna; sin VoiceOver la pulsación mantenida se sigue en `HoldRevealButtonStyle` (U27).
-                        guard UIAccessibility.isVoiceOverRunning, scenePhase == .active, gate?.isLocked != true else { return }
+                        guard UIAccessibility.isVoiceOverRunning, canReveal else { return }
                         revealedBank = isRevealed ? nil : bank
                     } label: {
                         Text("Ver")
@@ -189,16 +201,18 @@ struct AccountsView: View {
                     }
                     .buttonStyle(HoldRevealButtonStyle { pressed in
                         if pressed {
-                            guard scenePhase == .active, gate?.isLocked != true else { return }
+                            guard canReveal else { return }
                             revealedBank = bank
                         } else if revealedBank == bank {
                             endReveal { if revealedBank == bank { revealedBank = nil } }
                         }
                     })
+                    .disabled(!canReveal)
+                    .opacity(canReveal ? 1 : 0.45)
                     .accessibilityLabel("Mantén pulsado para ver el IBAN de \(bank.displayName)")
                     .accessibilityIdentifier("accounts-reveal-iban-\(bank.rawValue)")
                     .accessibilityAction(named: isRevealed ? "Ocultar IBAN" : "Ver IBAN") {
-                        guard scenePhase == .active, gate?.isLocked != true else { return }
+                        guard canReveal else { return }
                         revealedBank = isRevealed ? nil : bank
                     }
                 }
@@ -261,6 +275,21 @@ struct AccountsView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.pressable)
+                        if iban != nil {
+                            Spacer(minLength: 4)
+                            Button {
+                                removeIBAN(bank)
+                            } label: {
+                                Text("Quitar IBAN")
+                                    .titan(.subtitle)
+                                    .foregroundStyle(Theme.warning)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityIdentifier("accounts-remove-iban-\(bank.rawValue)")
+                        }
                     }
                 }
             }
@@ -319,7 +348,8 @@ struct AccountsView: View {
     // MARK: - Contactos
 
     private func payeeRow(_ payee: Payee) -> some View {
-        let isRevealed = revealedPayee == payee.id && scenePhase == .active && gate?.isLocked != true
+        let canReveal = scenePhase == .active && gate?.isLocked != true && !preferences.privateMode
+        let isRevealed = revealedPayee == payee.id && canReveal
         return HStack(spacing: 12) {
             ContactMonogramTile(name: payee.name, size: 30)
             VStack(alignment: .leading, spacing: 2) {
@@ -343,7 +373,7 @@ struct AccountsView: View {
             Spacer(minLength: 8)
             if payee.iban != nil || payee.phone != nil {
                 Button {
-                    guard UIAccessibility.isVoiceOverRunning, scenePhase == .active, gate?.isLocked != true else { return }
+                    guard UIAccessibility.isVoiceOverRunning, canReveal else { return }
                     revealedPayee = isRevealed ? nil : payee.id
                 } label: {
                     Text("Ver")
@@ -357,15 +387,17 @@ struct AccountsView: View {
                 }
                 .buttonStyle(HoldRevealButtonStyle { pressed in
                     if pressed {
-                        guard scenePhase == .active, gate?.isLocked != true else { return }
+                        guard canReveal else { return }
                         revealedPayee = payee.id
                     } else if revealedPayee == payee.id {
                         endReveal { if revealedPayee == payee.id { revealedPayee = nil } }
                     }
                 })
+                .disabled(!canReveal)
+                .opacity(canReveal ? 1 : 0.45)
                 .accessibilityLabel("Mantén pulsado para ver los datos de \(payee.name)")
                 .accessibilityAction(named: isRevealed ? "Ocultar datos" : "Ver datos") {
-                    guard scenePhase == .active, gate?.isLocked != true else { return }
+                    guard canReveal else { return }
                     revealedPayee = isRevealed ? nil : payee.id
                 }
             }
@@ -454,7 +486,7 @@ struct AccountsView: View {
     private func startEditingIBAN(_ bank: BankID) {
         ibanDraft = ""
         ibanError = nil
-        withAnimation(reduceMotion ? nil : Theme.Motion.reveal) {
+        withAnimation(motion.reduce ? nil : motion.calmAnimation(.row)) {
             editingIBANBank = bank
         }
         focusedField = .iban(bank)
@@ -477,6 +509,22 @@ struct AccountsView: View {
             saveTick += 1
         } catch {
             ibanError = "No se pudo guardar. Inténtalo de nuevo."
+            errorTick += 1
+        }
+    }
+
+    /// B-1: permite borrar un IBAN propio guardado y marca `autoIBANDismissed` en Core para que el banco no lo vuelva a rellenar solo.
+    private func removeIBAN(_ bank: BankID) {
+        focusedField = nil
+        do {
+            try accountBook.setIBAN(nil, for: bank)
+            if revealedBank == bank { revealedBank = nil }
+            editingIBANBank = nil
+            ibanDraft = ""
+            ibanError = nil
+            saveTick += 1
+        } catch {
+            ibanError = "No se pudo borrar. Inténtalo de nuevo."
             errorTick += 1
         }
     }
@@ -539,10 +587,10 @@ struct AccountsView: View {
 
     private func flashFloorSaved(_ bank: BankID) {
         saveTick += 1
-        withAnimation(reduceMotion ? nil : Theme.Motion.quick) { _ = floorSaved.insert(bank) }
+        withAnimation(motion.reduce ? nil : motion.calmAnimation(.snap)) { _ = floorSaved.insert(bank) }
         Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.3)) { _ = floorSaved.remove(bank) }
+            try? await Task.sleep(for: .seconds(motion.seconds(1.4)))
+            withAnimation(motion.fade) { _ = floorSaved.remove(bank) }
         }
     }
 
@@ -662,13 +710,13 @@ private func endReveal(_ hide: @escaping @MainActor () -> Void) {
 
 private struct HoldRevealButtonStyle: ButtonStyle {
     let onPressedChange: (Bool) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
-            .animation(configuration.isPressed ? Theme.Motion.pressIn : Theme.Motion.pressOut, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !motion.reduce ? 0.97 : 1)
+            .opacity(configuration.isPressed && motion.reduce ? 0.7 : 1)
+            .animation(configuration.isPressed ? motion.animation(.pressIn) : motion.calmAnimation(.snap), value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 onPressedChange(pressed)
             }

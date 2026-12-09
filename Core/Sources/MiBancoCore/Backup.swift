@@ -111,6 +111,13 @@ func sanitizedForRestore(_ state: LedgerState) -> LedgerState {
         s.unread[i].text = maskingVerificationCodes(
             sanitizeNoticeField(s.unread[i].text, maxLength: Ledger.unreadTextLimit) ?? "")
     }
+    if var savings = s.savings {
+        let minDate = Date(timeIntervalSince1970: 946_684_800) // 2000-01-01 UTC
+        if savings.baselineAt < minDate { savings.baselineAt = minDate }
+        savings.baselineCents = min(max(savings.baselineCents, 0), 100_000_000_000)
+        savings.annualRateBasisPoints = min(max(savings.annualRateBasisPoints, 0), 10_000)
+        s.savings = savings
+    }
     return s
 }
 
@@ -120,11 +127,11 @@ private func datePart(_ date: Date, calendar: Calendar) -> String {
 }
 
 public func backupFileName(exportedAt: Date, calendar: Calendar) -> String {
-    "MiBanco-\(datePart(exportedAt, calendar: calendar)).json"
+    "Onyx-\(datePart(exportedAt, calendar: calendar)).json"
 }
 
 public func movementsCSVFileName(exportedAt: Date, calendar: Calendar) -> String {
-    "MiBanco-movimientos-\(datePart(exportedAt, calendar: calendar)).csv"
+    "Onyx-movimientos-\(datePart(exportedAt, calendar: calendar)).csv"
 }
 
 /// Hora del movimiento para el CSV. Vacía cuando el movimiento no tiene hora real (R13): filas del banco de solo día.
@@ -168,7 +175,7 @@ public func movementsCSV(_ state: LedgerState, now: Date, calendar: Calendar) ->
             csvTime(of: m, calendar: calendar),
             csvText(m.bank.displayName),
             m.kind == .payment ? "Pago" : "Ingreso",
-            csvText(m.merchant ?? ""),
+            csvText(m.displayMerchant ?? ""),
             csvText(category),
             csvAmount(m.amountCents),
             csvText(m.note ?? ""),

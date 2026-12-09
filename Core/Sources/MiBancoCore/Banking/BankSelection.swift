@@ -35,7 +35,8 @@ public func consentValidUntil(for aspsp: EBASPSP, now: Date) -> Date {
 /// Solo cuentas corrientes en euros (tipo CACC o sin tipo).
 public func selectAccounts(_ accounts: [EBAccount]) -> [EBAccount] {
     accounts.filter {
-        ($0.currency ?? "").uppercased() == "EUR" && ($0.cashAccountType == nil || $0.cashAccountType == "CACC")
+        ($0.currency ?? "").uppercased() == "EUR"
+            && ($0.cashAccountType == nil || $0.cashAccountType?.uppercased() == "CACC")
     }
 }
 

@@ -331,7 +331,7 @@ enum LiveActivityController {
                     state.monthCents = redacted.monthCents
                     state.hasMultipleBalances = redacted.hasMultipleBalances
                     state.hidden = true
-                    if state.shop != true { state.merchant = nil }
+                    if state.shop != true || state.merchant?.contains(where: \.isNumber) == true { state.merchant = nil }
                     if let title = title(of: state, hidden: true) { state.title = title }
                 } else {
                     state = withFigures(state, bank: bank, balance: balance, estimated: estimated, total: total)
@@ -479,8 +479,8 @@ enum LiveActivityController {
                 state.hasTodaySpent = redacted.hasTodaySpent
                 state.monthCents = redacted.monthCents
                 state.hasMultipleBalances = redacted.hasMultipleBalances
-                // I-2 (avisos reales): con el ojo cerrado solo queda el nombre de una tienda.
-                if state.shop != true { state.merchant = nil }
+                // I-2 (avisos reales) + SEC-06: con el ojo cerrado solo queda el nombre de una tienda sin cifras.
+                if state.shop != true || state.merchant?.contains(where: \.isNumber) == true { state.merchant = nil }
             }
             // M-2: el título sigue al ojo (al abrirlo vuelve «Has pagado…» si hay cifra; al cerrarlo, «Pago en…»).
             if let title = title(of: state, hidden: hidden) { state.title = title }

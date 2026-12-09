@@ -42,11 +42,13 @@ struct MonthChart: View {
         #endif
     }
 
+    private static let chartHeight: CGFloat = 124
+
     @ViewBuilder private var drawn: some View {
         let hidden = preferences.privateMode
         VStack(alignment: .leading, spacing: 8) {
             handDrawn(hidden: hidden)
-                .frame(height: 124)
+                .frame(height: Self.chartHeight)
             HStack(spacing: 14) {
                 key(Theme.label, title)
                 key(Self.previousColor, previousTitle)
@@ -113,13 +115,14 @@ struct MonthChart: View {
                     Color.clear.frame(width: 0)
                     ForEach(ticks, id: \.self) { tick in
                         Text(hidden ? "•••" : formatEURWhole(tick))
-                            .font(.caption2)
+                            .titan(.meta)
                             .foregroundStyle(Theme.label3)
+                            .privacySensitive()
                             .fixedSize()
-                            .alignmentGuide(.top) { d in d.height / 2 - 124 * scale.y(tick) }
+                            .alignmentGuide(.top) { d in d.height / 2 - Self.chartHeight * scale.y(tick) }
                     }
                 }
-                .frame(height: 124, alignment: .topLeading)
+                .frame(height: Self.chartHeight, alignment: .topLeading)
             }
         }
         .opacity(on ? 1 : 0)

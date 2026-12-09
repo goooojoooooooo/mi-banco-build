@@ -42,10 +42,10 @@ public func personHeadline(kind: MovementKind) -> String {
 }
 
 /// El comercio que puede verse encima del bloqueo (aviso, vista ampliada y Live Activity): con el ojo cerrado, solo
-/// el de una tienda (`lockScreenCounterparty`).
+/// el de una tienda (`lockScreenCounterparty`) y sin cifras (SEC-06: «100 Montaditos», «O2», «MERCADONA 4521»...).
 public func lockScreenMerchant(for m: Movement, hidden: Bool) -> String? {
     guard hidden else { return m.merchant }
-    if case .shop(let name) = lockScreenCounterparty(for: m) { return name }
+    if case .shop(let name) = lockScreenCounterparty(for: m), !name.contains(where: \.isNumber) { return name }
     return nil
 }
 
@@ -160,12 +160,13 @@ private func withoutDigits(
 /// El resumen semanal sin cifras (el mismo texto que ya llevan los domingos aún sin datos).
 public let weeklyDigestNeutralText = (title: "Resumen semanal", body: "Tu resumen semanal está listo")
 
-/// El recordatorio del día antes de cobrarse una suscripción. Ojo cerrado: sin el importe.
-public func subscriptionReminderText(merchant: String, amountCents: Int, bank: BankID, hidden: Bool) -> (title: String, body: String) {
+/// El recordatorio del día antes de cobrarse una suscripción. Ojo cerrado: sin el importe y respetando `counterparty`.
+public func subscriptionReminderText(merchant: String, amountCents: Int, bank: BankID, hidden: Bool,
+                                     counterparty: LockScreenCounterparty? = nil) -> (title: String, body: String) {
     let body = "En \(bank.displayName)"
     guard hidden else { return ("Mañana se cobra \(merchant): \(formatEUR(amountCents))", body) }
-    // Ojo cerrado: el nombre solo de una tienda que el directorio conoce sin ambigüedad.
-    guard subscriptionShopName(merchant, counterparty: nil) != nil else { return (upcomingChargeTitle, body) }
+    // Ojo cerrado: el nombre solo de una tienda (el dato de la suscripción o el directorio sin alias ambiguos).
+    guard subscriptionShopName(merchant, counterparty: counterparty) != nil else { return (upcomingChargeTitle, body) }
     return withoutDigits(("Mañana se cobra \(merchant)", body), else: ("Mañana se cobra una suscripción", body))
 }
 

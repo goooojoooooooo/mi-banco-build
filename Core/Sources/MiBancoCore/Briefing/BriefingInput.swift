@@ -174,7 +174,10 @@ private let staleBankSeconds: TimeInterval = 172_800
 /// Primer momento en que la app supo de un movimiento: un aviso o pago de Cartera, el día de su fecha (enlazarlo después
 /// a una fila del banco no lo mueve a otro periodo); una fila del banco o de un extracto, cuando se importó si fue después.
 func movementKnownAt(_ m: Movement) -> Date {
-    m.source.isBankSourced ? max(m.date, m.importedAt ?? m.date) : m.date
+    // Las filas del banco de solo día se guardan a mediodía de Madrid: antes de las 12:00 el inicio del día evita que
+    // `max(mediodía, importedAt)` quede en el futuro y esconda el movimiento hasta la tarde.
+    let base = m.dayOnly ? madridCalendar.startOfDay(for: m.date) : m.date
+    return m.source.isBankSourced ? max(base, m.importedAt ?? base) : m.date
 }
 
 /// Movimientos que la app conoció en `(since, now]`, descartando los de más de 7 días antes de `since`, los marcados

@@ -152,17 +152,19 @@ enum IngestRunner {
             let month = m.merchant.map { merchantHistory(for: $0, in: state.movements, now: now, calendar: calendar, notSpending: transfers) }
             let todaySpent = spentToday(in: state.movements, now: now, calendar: calendar, notSpending: transfers)
             let paymentMonth = m.kind == .payment ? month : nil
+            let multiBalances = (balances.count + (state.savings != nil ? 1 : 0)) > 1
             // Primero la actividad: si al final no alertó (terminó entre medias), el aviso local suena normal.
             var activityAlerted = false
             if plan.showsActivity {
                 activityAlerted = await LiveActivityController.show(
                     movement: m, balance: after, estimated: afterEstimated, total: total,
                     todaySpentCents: todaySpent, merchantMonth: paymentMonth,
-                    hasMultipleBalances: balances.count > 1,
+                    hasMultipleBalances: multiBalances,
                     alert: plan.activityAlert) == .alerted
             }
             await AlertPoster.post(movement: m, balance: after, estimated: afterEstimated,
                                    balances: balances, previousBalance: before,
+                                   totalCents: total, hasMultipleBalances: multiBalances,
                                    merchantMonth: paymentMonth,
                                    todaySpentCents: todaySpent,
                                    passive: plan.localPassive(activityAlerted: activityAlerted))

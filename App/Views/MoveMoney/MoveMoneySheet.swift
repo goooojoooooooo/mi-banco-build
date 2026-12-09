@@ -133,8 +133,16 @@ struct MoveMoneySheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Hecho") {
+                    fieldFocused = false
+                }
+                .fontWeight(.semibold)
+                .foregroundStyle(Theme.label)
+            }
+        }
         .overlay {
             if !warmMount && scenePhase != .active && !demoKeepsVisible {
                 Theme.canvas
@@ -144,13 +152,12 @@ struct MoveMoneySheet: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                fieldFocused = false
-                inlineIBAN = ""
-                inlineIBANError = nil
-                newPayeeName = ""
-                newPayeeIBAN = ""
-                newPayeePhone = ""
-                newPayeeError = nil
+                clearSensitiveDrafts()
+            }
+        }
+        .onChange(of: preferences.privateMode) { _, on in
+            if on {
+                clearSensitiveDrafts()
             }
         }
         .onAppear {
@@ -706,10 +713,11 @@ struct MoveMoneySheet: View {
                     .successEntrance(2, calm: true)
                 }
 
-                if kind == .iban, let value = clipboardValue(for: target)?.value {
+                if let clip = clipboardValue(for: target) {
+                    let buttonTitle = clip.kind == .phone ? "Copiar móvil" : "Copiar IBAN"
                     // Volver a copiar (el portapapeles se borra a los 3 minutos): la cápsula se encoge, gira y enseña el ✓.
-                    MorphingButton(title: "Copiar IBAN", doneTitle: "Copiado") {
-                        Pasteboard.copy(value)
+                    MorphingButton(title: buttonTitle, doneTitle: "Copiado") {
+                        Pasteboard.copy(clip.value)
                         return true
                     }
                     .accessibilityIdentifier("move-copy-again")
@@ -737,6 +745,16 @@ struct MoveMoneySheet: View {
     }
 
     // MARK: - Lógica
+
+    private func clearSensitiveDrafts() {
+        fieldFocused = false
+        inlineIBAN = ""
+        inlineIBANError = nil
+        newPayeeName = ""
+        newPayeeIBAN = ""
+        newPayeePhone = ""
+        newPayeeError = nil
+    }
 
     private func configureInitialState() {
         guard !initialized else { return }

@@ -187,10 +187,14 @@ enum BankingCredentials {
             },
             unlinkLedger: {
                 _ = try? SharedStore.make().update { ledger in
+                    let now = Date()
                     for bank in BankID.allCases {
+                        let displayed = ledger.balance(bank)?.cents
+                        let previousSetAt = ledger.state.balances[bank]?.setAt
+                        let wasBank = ledger.state.balances[bank]?.origin == .bank
                         ledger.setLink(bank, nil)
-                        if let balance = ledger.state.balances[bank], balance.origin == .bank {
-                            ledger.adoptBalance(bank, cents: balance.cents, at: balance.setAt, origin: .manual)
+                        if wasBank, let displayed {
+                            ledger.setBalance(bank, cents: displayed, now: max(now, previousSetAt ?? now))
                         }
                     }
                 }

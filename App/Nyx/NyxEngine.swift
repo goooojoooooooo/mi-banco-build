@@ -145,6 +145,8 @@ actor NyxEngine {
     #endif
     /// Ronda 1 (m-9): una pasada «al abrir» en curso basta; la segunda que llega a la vez (arranque) no repite el trabajo.
     private var openRunInFlight = false
+    /// Sube al inicio de `forgetMemory()` para que ninguna pasada reentrante escriba memoria borrada ni avise.
+    private var forgetEpoch = 0
 
     /// Ejecuta una pasada completa de Nyx: carga memoria, fija `firstUseAt` una vez, recoge observaciones desde
     /// `lastLookAt`, decide con `nyxDecide`, publica avisos, actualiza memoria (`lastLookAt = now`) y avisa a la UI.
@@ -159,8 +161,10 @@ actor NyxEngine {
         let now = AppClock.now
         let calendar = DateText.madridCalendar
         let hidden = AlertPoster.eyeClosed
+        let localForgetEpoch = forgetEpoch
         // Ronda 1 (I-2): el primer plano de verdad, leído en el actor principal.
         let (appOpen, epoch) = await MainActor.run { (NyxState.shared.appOpenAndUnlocked, NyxState.shared.memoryEpoch) }
+        guard forgetEpoch == localForgetEpoch else { return [] }
 
         #if DEBUG
         if DemoMode.isActive {
@@ -172,6 +176,7 @@ actor NyxEngine {
         let book = AccountBookStore.load()
         let prefs = SharedStore.makeAssistantPreferencesStore().loadRecovering()
         let health = await NyxHealthProbe.current()
+        guard forgetEpoch == localForgetEpoch else { return [] }
         let memoryStore = SharedStore.makeNyxMemoryStore()
 
         let outcome: (decisions: [NyxDecision], memory: NyxMemory)
@@ -204,8 +209,10 @@ actor NyxEngine {
             )
         }
 
+        guard forgetEpoch == localForgetEpoch else { return [] }
         let posted = await NyxNotifier.post(outcome.decisions, hidden: hidden, now: now, calendar: calendar)
         await NyxNotifier.scheduleExpiryReminder(expiresAt: health.appExpiresAt, hidden: hidden, now: now, calendar: calendar)
+        guard forgetEpoch == localForgetEpoch else { return [] }
         await publish(memory: outcome.memory, decisions: outcome.decisions, posted: posted, epoch: epoch)
         return outcome.decisions
     }
@@ -214,7 +221,9 @@ actor NyxEngine {
     /// Lee, cambia y guarda bajo la misma coordinación que las pasadas del motor y publica lo guardado.
     @discardableResult
     func updateMemory(_ body: @Sendable (inout NyxMemory) -> Void) async -> NyxMemory? {
+        let localForgetEpoch = forgetEpoch
         let epoch = await MainActor.run { NyxState.shared.memoryEpoch }
+        guard forgetEpoch == localForgetEpoch else { return nil }
         #if DEBUG
         if DemoMode.isActive && !DemoMode.persistsNyxMemory {
             body(&demoMemory)
@@ -227,12 +236,14 @@ actor NyxEngine {
             body(&memory)
             return memory
         }) else { return nil }
+        guard forgetEpoch == localForgetEpoch else { return nil }
         await MainActor.run { if NyxState.shared.memoryEpoch == epoch { NyxState.shared.updateMemory(saved) } }
         return saved
     }
 
     /// «Olvidar lo que he aprendido»: borra el fichero bajo la misma coordinación. Lanza si no se pudo (ronda 1, m-6).
     func forgetMemory() async throws {
+        forgetEpoch &+= 1
         #if DEBUG
         if DemoMode.isActive {
             demoMemory = NyxMemory()

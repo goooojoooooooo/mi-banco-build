@@ -9,46 +9,59 @@ enum InsightNotifier {
     private static let postedKey = "postedInsightIDs"
     private static let postedLimit = 200
 
+    /// Serializa las entregas para que dos ingestas seguidas no lean ni escriban `postedInsightIDs` a la vez.
+    private actor PostQueue {
+        static let shared = PostQueue()
+
+        func post(_ insights: [Insight]) async -> [String] {
+            guard !insights.isEmpty else { return [] }
+            let center = UNUserNotificationCenter.current()
+            let status = await center.notificationSettings().authorizationStatus
+            guard status == .authorized || status == .provisional || status == .ephemeral else { return [] }
+
+            let defaults = UserDefaults.standard
+            var posted = defaults.stringArray(forKey: InsightNotifier.postedKey) ?? []
+            let already = Set(posted)
+            let fresh = insights.filter { !already.contains($0.id) }
+            let earlier = insights.filter { already.contains($0.id) }.map(\.id)
+            guard !fresh.isEmpty else { return earlier }
+
+            var published = earlier
+            var newlyDelivered: [String] = []
+            // Ojo cerrado al componerlos: sin cifras (decisión del dueño). Con el ojo abierto, el texto de siempre.
+            let hidden = AlertPoster.eyeClosed
+            for insight in fresh {
+                let text = notificationText(for: insight, hidden: hidden)
+                let content = UNMutableNotificationContent()
+                content.title = text.title
+                content.body = text.body
+                content.sound = .default
+                content.categoryIdentifier = InsightNotifier.category
+                content.threadIdentifier = "insight.\(insight.kind.rawValue)"
+                content.interruptionLevel = .active
+                var info: [String: Any] = [AlertRoute.Keys.route: AlertRoute.Keys.insightRoute,
+                                           AlertRoute.Keys.insightID: insight.id]
+                if let id = insight.movementID { info[AlertRoute.Keys.movementID] = id.uuidString }
+                content.userInfo = info
+                let request = UNNotificationRequest(identifier: "insight.\(insight.id)", content: content, trigger: nil)
+                if (try? await center.add(request)) != nil {
+                    published.append(insight.id)
+                    newlyDelivered.append(insight.id)
+                }
+            }
+            if !newlyDelivered.isEmpty {
+                posted = Array((posted + newlyDelivered).suffix(InsightNotifier.postedLimit))
+                defaults.set(posted, forKey: InsightNotifier.postedKey)
+            }
+            return published
+        }
+    }
+
     /// Devuelve las ids que Avisos llegó a publicar (o ya había publicado antes): Nyx solo cuenta como «Te avisó
-    /// Avisos» esas (ronda 1, m-1). Sin permiso de avisos del sistema no se publica nada.
+    /// Avisos» esas (ronda 1, m-1). Sin permiso de avisos del sistema no se publica ni se marca nada.
     @discardableResult
     static func post(_ insights: [Insight]) async -> [String] {
-        guard !insights.isEmpty else { return [] }
-        let defaults = UserDefaults.standard
-        var posted = defaults.stringArray(forKey: postedKey) ?? []
-        let already = Set(posted)
-        let fresh = insights.filter { !already.contains($0.id) }
-        let earlier = insights.filter { already.contains($0.id) }.map(\.id)
-        guard !fresh.isEmpty else { return earlier }
-        // Se apuntan antes de publicar: si dos ingestas coinciden, la segunda ya no lo repite.
-        posted = Array((posted + fresh.map(\.id)).suffix(postedLimit))
-        defaults.set(posted, forKey: postedKey)
-
-        let center = UNUserNotificationCenter.current()
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional || status == .ephemeral else { return earlier }
-        var published = earlier
-        // Ojo cerrado al componerlos: sin cifras (decisión del dueño). Con el ojo abierto, el texto de siempre.
-        let hidden = AlertPoster.eyeClosed
-        for insight in fresh {
-            let text = notificationText(for: insight, hidden: hidden)
-            let content = UNMutableNotificationContent()
-            content.title = text.title
-            content.body = text.body
-            content.sound = .default
-            content.categoryIdentifier = category
-            content.threadIdentifier = "insight.\(insight.kind.rawValue)"
-            content.interruptionLevel = .active
-            var info: [String: Any] = [AlertRoute.Keys.route: AlertRoute.Keys.insightRoute,
-                                       AlertRoute.Keys.insightID: insight.id]
-            if let id = insight.movementID { info[AlertRoute.Keys.movementID] = id.uuidString }
-            content.userInfo = info
-            let request = UNNotificationRequest(identifier: "insight.\(insight.id)", content: content, trigger: nil)
-            if (try? await center.add(request)) != nil {
-                published.append(insight.id)
-            }
-        }
-        return published
+        await PostQueue.shared.post(insights)
     }
 }
 
@@ -122,7 +135,7 @@ enum AlertScheduler {
                 guard let dayBefore, let fire = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: dayBefore),
                       fire > now else { continue }
                 let text = subscriptionReminderText(merchant: sub.merchant, amountCents: sub.amountCents, bank: sub.bank,
-                                                    hidden: hidden)
+                                                    hidden: hidden, counterparty: sub.counterparty)
                 out.append(request(id: subscriptionIDs[index], title: text.title, body: text.body,
                                    kind: .subscriptionUpcoming, at: fire, calendar: calendar))
                 index += 1

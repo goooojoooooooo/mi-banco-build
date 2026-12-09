@@ -499,6 +499,7 @@ struct SettingsView: View {
     /// cambian por la máscara en el acto, sin ningún fotograma con un dígito apagándose. Abrirlo, un fundido corto.
     private var privacyBinding: Binding<Bool> {
         Binding(get: { preferences.privateMode }, set: { on in
+            guard !preferences.screenCaptured else { return }
             if on { releaseAmountFocus() }
             withAnimation(on || motion.reduce ? nil : motion.fade) { preferences.privateMode = on }
         })

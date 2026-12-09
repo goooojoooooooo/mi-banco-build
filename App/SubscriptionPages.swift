@@ -64,7 +64,7 @@ extension LedgerSnapshot {
             id: "\(s.bank.rawValue)|\(s.id)", merchant: s.merchant, bank: s.bank, amountCents: s.amountCents,
             nextCharge: nextChargeText(next, now: now, calendar: calendar),
             chargesToday: calendar.isDate(next, inSameDayAs: now), priceChange: change, priceWentUp: up,
-            logoDomain: MiBancoCore.logoDomain(merchant: s.merchant, isShop: true, isIncome: false))
+            logoDomain: MiBancoCore.logoDomain(merchant: s.merchant, isShop: s.counterparty == nil, isIncome: false))
     }
 
     /// "Próximo cobro: hoy", "…: mañana", "…: domingo, 22 nov". Si la fecha ya pasó (el cobro se retrasa): "Cobro esperado el 18 nov".

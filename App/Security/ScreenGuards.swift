@@ -96,7 +96,9 @@ private final class CaptureTraitView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        send()
+        Task { @MainActor [weak self] in
+            self?.send()
+        }
     }
 
     private func send() {

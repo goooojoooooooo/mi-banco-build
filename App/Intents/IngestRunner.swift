@@ -110,8 +110,8 @@ enum IngestRunner {
                             total: ledger.total(now: now), balances: balances, state: ledger.state, bank: bank)
         }
         let bank = snap.bank
-        // Si la app está abierta, Home se recarga con esto.
-        NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+        // Si la app está abierta (en este proceso o en otro), Inicio recarga al instante.
+        LedgerDarwinSignal.notifyIngest()
         switch snap.outcome {
         case .stored(let m), .merged(let m):
             // Un registro del banco que se fusiona con su aviso no avisó antes: se trata como uno nuevo.

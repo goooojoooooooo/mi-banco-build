@@ -1613,4 +1613,48 @@ final class MotionHomeTests: XCTestCase {
             assertReduceMotionWalletFan(["-MiBancoDemoOldReduceFan"])
         }
     }
+
+    /// Plan 33: tras desbloquear pasando por escena inactiva (como Face ID real en iPhone), el carrusel desliza en
+    /// ambos sentidos, el toque voltea «Todo» y mantener pulsada la tarjeta abre el abanico y permite elegir tanto
+    /// «Todo» como un banco sin quedar bloqueado.
+    func testCarouselSwipeAndWalletFanWorkAfterUnlockInactive() throws {
+        launchLockedAndUnlock(["-MiBancoDemoUnlockInactive", "0.5", "-MiBancoDemoCardElements"])
+        XCTAssertTrue(carousel().waitForExistence(timeout: 10), "Falta el carrusel tras desbloquear")
+        Thread.sleep(forTimeInterval: 2.0)
+
+        XCTAssertEqual(frontCardNumber(), 1)
+        carousel().swipeLeft()
+        XCTAssertTrue(waitUntil(6) { self.frontCardNumber() == 2 }, "Deslizar a la izquierda no movió el carrusel: \(carousel().label)")
+        Thread.sleep(forTimeInterval: 1.0)
+        carousel().swipeRight()
+        XCTAssertTrue(waitUntil(6) { self.frontCardNumber() == 1 }, "Deslizar a la derecha no devolvió a «Todo»: \(carousel().label)")
+        Thread.sleep(forTimeInterval: 0.8)
+
+        let middle = carousel().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        middle.tap()
+        let backButton = app.buttons["Editar saldos"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6), "Un toque corto no volteó «Todo» tras Face ID")
+        carousel().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: backButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 6), .completed, "El reverso no volvió a la cara delantera")
+
+        middle.press(forDuration: 1.0)
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "1" },
+                      "Mantener pulsada la tarjeta no abrió el abanico tras Face ID: \(homeProbe())")
+        Thread.sleep(forTimeInterval: 0.8)
+        tapFanCard("all")
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "0" }, "Tocar «Todo» no cerró el abanico")
+        XCTAssertEqual(frontCardNumber(), 1)
+
+        Thread.sleep(forTimeInterval: 0.6)
+        middle.press(forDuration: 1.0)
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "1" },
+                      "El abanico no volvió a abrirse tras cerrar «Todo»: \(homeProbe())")
+        Thread.sleep(forTimeInterval: 0.8)
+        tapFanCard("rev")
+        XCTAssertTrue(app.buttons["bank-over-home-back"].waitForExistence(timeout: 10),
+                      "Tocar Revolut en el abanico no abrió su pantalla sobre Inicio")
+        backToHomeTab()
+        XCTAssertTrue(waitUntil(6) { self.homeProbe()["abanico"] == "0" }, "El abanico quedó abierto al volver a Inicio")
+    }
 }

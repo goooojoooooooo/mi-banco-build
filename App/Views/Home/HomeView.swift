@@ -75,6 +75,8 @@ struct HomeView: View {
     @State private var openRow: UUID?
     /// Lo que hacen las filas al tocarlas, siempre con lo de ahora (las filas no se rehacen si enseñan lo mismo).
     @State private var rowActions = RowActions()
+    /// Lo que hace el carrusel al abrir el abanico, siempre con el estado vivo de Inicio (nunca un cierre viejo tras Face ID).
+    @State private var cardActions = CardActions()
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
@@ -177,7 +179,7 @@ struct HomeView: View {
                              onEdit: openSettings,
                              onOpenBank: openBankSettings,
                              onImportInvestments: openInvestmentsSettings,
-                             onFan: openFan)
+                             onFan: { [cardActions] in cardActions.openFan() })
                     .environment(\.cardTilt, tilt)
                     .environment(\.arrivalPulse, pulse)
                     // Con tamaños de accesibilidad la tarjeta apilada es muy alta: desplazarla hacia abajo con paralaje
@@ -366,9 +368,10 @@ struct HomeView: View {
     var body: some View {
         // Tirones 2, ronda 2: solo lo que enseña Inicio (un presupuesto o un aviso no lo vuelven a evaluar).
         let snapshot = model.homeSnapshot
-        // Lo que hacen las filas al tocarlas, con lo de esta evaluación (antes de construir ninguna fila).
+        // Lo que hacen las filas y el carrusel al tocarlos, con lo de esta evaluación (antes de construirlos).
         let _ = rowActions.update(open: { id in self.open(id) }, deleteUnread: { id in deleteUnread(id) },
                                   flag: { id, flagged in flag(id, flagged) })
+        let _ = cardActions.update(openFan: { self.openFan() })
         #if DEBUG
         let _ = PerfProbe.shared.noteHomeBody()
         #endif
@@ -621,8 +624,9 @@ struct HomeView: View {
     // MARK: - Abanico de tarjetas
 
     /// Mantener pulsada la tarjeta levantada (o soltarla) abre el abanico desde donde está esa tarjeta (`RootView`).
+    /// El primer plano y el bloqueo vivos los comprueba `RootView.openWalletFan` vía `PresentationGate`.
     private func openFan() {
-        guard !front.fanOpen, isVisible, scenePhase == .active, !searching, !detailOpen else { return }
+        guard !front.fanOpen, isVisible, !searching, !detailOpen else { return }
         openRow = nil
         flipped = nil
         front.openFan(WalletFanRequest(origin: motion.carouselFrame.isEmpty ? nil : motion.carouselFrame))

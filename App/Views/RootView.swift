@@ -538,7 +538,10 @@ struct RootView: View {
                 .overlay(alignment: .top) { DemoCurtainRelease() }
                 #endif
                 // Abanico de tarjetas encima del `TabView` (tapa barra y franja de Nyx sin tocar `.toolbar`).
-                .overlay { walletFanLayer }
+                .overlay {
+                    walletFanLayer
+                        .allowsHitTesting(walletFan != nil)
+                }
                 // C8 / 9.5: el banco abierto desde el abanico va ENCIMA de Inicio (la pestaña marcada no cambia) y la
                 // tarjeta vuela hasta su cabecera.
                 .overlay { bankOverHomeLayer }
@@ -824,7 +827,8 @@ struct RootView: View {
     }
 
     private func openWalletFan(_ request: WalletFanRequest) {
-        guard walletFan == nil, tab == .home, !isLocked, scenePhase == .active, sheet == nil, bankOverHome == nil else { return }
+        // `gate` es vivo (`PresentationGate`): evita bloqueos silenciosos si el cierre se capturó durante Face ID.
+        guard walletFan == nil, tab == .home, gate.canPresent, sheet == nil, bankOverHome == nil else { return }
         fanRemoval?.cancel()
         fanRemoval = nil
         walletFan = request
@@ -906,7 +910,13 @@ struct RootView: View {
     }
 
     private func applyRoute() {
-        guard !isLocked, let route = router.pending else { return }
+        let ready: Bool
+        #if DEBUG
+        ready = !isLocked && (gate.isActive || DemoMode.isActive)
+        #else
+        ready = !isLocked && gate.isActive
+        #endif
+        guard ready, let route = router.pending else { return }
         router.pending = nil
         // Ronda 1 (I-1): una ruta siempre se ve: el abanico y el banco encima de Inicio se cierran antes de aplicarla.
         closeWalletFan()
@@ -1064,6 +1074,7 @@ struct RootView: View {
         if !(phase == .active || demoKeepsSheet) {
             closeEverything()
         } else if phase == .active && !isLocked {
+            applyRoute()
             scheduleBriefingCheck(delay: .milliseconds(600))
         }
     }

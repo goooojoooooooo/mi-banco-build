@@ -207,6 +207,8 @@ final class LedgerModel {
     @ObservationIgnored private var syncObserver: Task<Void, Never>?
     /// Publicación aplazada de una llegada; cualquier publicación posterior la deja sin efecto.
     @ObservationIgnored private var staged: Task<Void, Never>?
+    /// Estado ya en vuelo para una llegada animada (evita re-escalonar el mismo cambio si llega un aviso repetido).
+    @ObservationIgnored private var stagedState: LedgerState?
     @ObservationIgnored private var doneMoveTimers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var resolvingMoves = false
     /// La instantánea de la llegada que se está haciendo aparte (se cancela con su llegada, ronda 1 m1).
@@ -280,6 +282,13 @@ final class LedgerModel {
         }
         #else
         loadInitialFromStore()
+        #endif
+        #if DEBUG
+        if !DemoMode.isActive {
+            LedgerDarwinSignal.installObserver()
+        }
+        #else
+        LedgerDarwinSignal.installObserver()
         #endif
         observer = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: .ledgerDidChange) {
@@ -683,6 +692,7 @@ final class LedgerModel {
     private func cancelStagedArrival() {
         staged?.cancel()
         staged = nil
+        stagedState = nil
         stagedBuild?.cancel()
         stagedBuild = nil
     }
@@ -779,11 +789,21 @@ final class LedgerModel {
     /// se anuncia ya (Inicio desliza el carrusel hasta su banco) y el estado nuevo se publica un instante después,
     /// dentro de una animación de desaceleración, para que el saldo y el total rueden con la tarjeta ya en su sitio.
     private func reloadAfterIngest() {
-        guard let next = loadNext(), next != state else { return }
+        guard let next = loadNext(), next != state, next != stagedState else { return }
         let known = Set(state.movements.map(\.id))
-        // Solo un aviso o un pago de Cartera es una llegada; lo que trae el banco (aunque se cuele aquí) nunca.
-        guard let newest = next.movements.filter({ !known.contains($0.id) && ($0.source == .notification || $0.source == .wallet) })
-            .max(by: { $0.date < $1.date }),
+        // Fuera de primer plano (p. ej. un atajo de Apple Pay o aviso corriendo en segundo plano o bloqueado),
+        // se publica en el acto sin esperar `arrivalLead`: así iOS no suspende la app a mitad de la llegada ni
+        // deja `arrivalStaged` reteniendo la recarga al volver a abrir Onyx.
+        let isAppActive: Bool
+        #if DEBUG
+        isAppActive = DemoMode.isActive || UIApplication.shared.applicationState == .active
+        #else
+        isAppActive = UIApplication.shared.applicationState == .active
+        #endif
+        // Solo un aviso o un pago de Cartera con la app activa es una llegada animada; lo demás se publica ya.
+        guard isAppActive,
+              let newest = next.movements.filter({ !known.contains($0.id) && ($0.source == .notification || $0.source == .wallet) })
+                  .max(by: { $0.date < $1.date }),
               abs(newest.date.timeIntervalSinceNow) < 600 else {
             publish(next)
             return
@@ -791,6 +811,7 @@ final class LedgerModel {
         arrival = Arrival(id: newest.id, bank: newest.bank, isIncome: newest.amountCents > 0,
                           title: newest.displayTitle, amountCents: newest.amountCents)
         cancelStagedArrival()
+        stagedState = next
         // Desde aquí ninguna relectura aparte se publica hasta que aterrice la llegada (ronda 1, C1).
         gate.arrivalAnnounced()
         let mine = gate.generation
@@ -813,6 +834,7 @@ final class LedgerModel {
                 self.snapshot = built
             }
             self.staged = nil
+            self.stagedState = nil
             self.stagedBuild = nil
             let step = self.gate.arrivalLanded()
             self.reschedule(next)
@@ -1240,6 +1262,8 @@ final class LedgerModel {
 
     /// C-2: al pasar a segundo plano, mantiene vivo el proceso en una cola aparte hasta drenar las escrituras pendientes.
     func flushPendingWritesForBackground() {
+        // Si una llegada estaba esperando `arrivalLead` al pasar a fondo, se publica ya para no dejar el saldo atrás.
+        if let pending = stagedState { publish(pending) }
         guard landing.hasPending, backgroundDrainTaskID == .invalid else { return }
         let id = UIApplication.shared.beginBackgroundTask(withName: "libro.escritura.fondo") { [weak self] in
             self?.endBackgroundDrainTask(expected: nil)

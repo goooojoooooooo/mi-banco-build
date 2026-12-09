@@ -131,9 +131,23 @@ private let ignoredStems = ["rechaz", "deneg", "declin", "fallid", "insuficien",
 let notificationSendWords: Set<String> = personPaymentWords.union(["enviaste", "envio", "envios", "send", "sent"])
 
 /// Frases de pago explícitas: ganan a cualquier palabra de ingreso ("recibo de" es una factura, no "recibido").
-private let explicitPaymentStems = ["has pagado", "has enviado", "recibo de", "cargado", "pago con tarjeta"]
+/// «cargado» se comprueba como palabra entera en `sign(of:)` para no confundirlo con «recargado».
+private let explicitPaymentStems = [
+    "has pagado", "has enviado", "has gastado", "has transferido", "has retirado",
+    "you paid", "you sent", "you spent",
+    "recibo de", "pago con tarjeta",
+]
 private let incomeStems = [
-    "has recibido", "recibido", "recibida", "recibiste", "received", "te han enviado", "te ha enviado", "bizum de",
+    "has recibido", "recibido", "recibida", "recibiste", "received",
+    "te han enviado", "te ha enviado", "te han transferido", "te ha transferido",
+    "te han mandado", "te ha mandado", "te han hecho un bizum", "te ha hecho un bizum",
+    "paid you", "sent you", "bizum de",
+    // Recargas, añadidos de dinero e ingresos propios (Revolut, Trade Republic, imagin…).
+    "has anadido", "anadiste", "dinero anadido", "saldo anadido",
+    "you added", "you've added", "you\u{2019}ve added", "money added",
+    "topped up", "top-up of", "top up of",
+    "has recargado", "recargaste", "recarga de",
+    "has ingresado", "ingresaste", "has depositado", "depositaste", "deposito de", "deposit of", "deposited",
     "ingreso", "reembolso", "devoluci", "devuelto", "refund", "abono de",
     // Integración ronda 1: los intereses que te paga el banco.
     "pago de intereses", "intereses abonados", "interest paid", "interest earned",
@@ -141,8 +155,11 @@ private let incomeStems = [
 /// Palabras de ingreso de nómina: valen solo ENTERAS y fuera del nombre del comercio («Nominalia», «SalaryFinance» no son ingresos).
 private let incomeWords: Set<String> = ["nomina", "salario", "salary", "payroll"]
 private let genericPaymentStems = [
-    "pagado", "pagaste", "pago en", "pago pendiente", "autorizacion pendiente",
-    "paid", "compra", "cargo", "retirada", "retirado", "spent", "payment",
+    "pagado", "pagaste", "gastaste", "enviaste", "transferiste",
+    "pago en", "pago pendiente", "autorizacion pendiente",
+    "bizum enviado", "transferencia enviada",
+    "paid", "paid to ", "sent to ", "compra", "purchase of ", "cargo", "retirada", "retirado", "withdrawn", "withdrawal",
+    "spent", "payment",
     // Integración ronda 1: «Pago a Ana 20,00 €». «Pago de» solo con la cifra justo detrás (ver `paymentOfAmount`).
     "pago a ",
 ]
@@ -150,6 +167,10 @@ private let genericPaymentStems = [
 /// Integración ronda 2 (N4): «pago de» seguido de la cifra («Pago de 20,00 € a Ana») es un pago. «Pago de Ana 20 €»
 /// (un nombre delante de la cifra) no dice el sentido: va a revisar, como antes.
 nonisolated(unsafe) private let paymentOfAmount = #/pago de\s*(?:€|eur)?\s*\d/#
+/// «Added €50.00 to your account» / «Added 50,00 €» (recarga en inglés): solo con la cifra justo detrás para no confundir comercios.
+nonisolated(unsafe) private let addedAmount = #/\badded\s*(?:€|eur)?\s*\d/#
+/// «Sent €20.00 to Ana» / «Adeudo de 35,00 €» / «Cobro de 9,99 €»: solo con la cifra justo detrás.
+nonisolated(unsafe) private let sentOrChargeAmount = #/\b(?:sent|(?:adeudo|cobro)\s+de)\s*(?:€|eur)?\s*\d/#
 
 /// Prefijos que anuncian una línea de saldo disponible (se comparan tras quitar emojis/símbolos iniciales).
 private let balancePrefixes = [
@@ -169,8 +190,8 @@ private func strippingLeadingNonAlphanumerics(_ s: String) -> Substring {
 /// `incomeWordsLast`: en las demás líneas (donde puede estar el nombre del comercio) las palabras de ingreso van tras las
 /// raíces de pago genérico.
 private func sign(of text: String, incomeScope: String? = nil, incomeWordsLast: Bool = false) -> MovementKind? {
-    if explicitPaymentStems.contains(where: { text.contains($0) }) { return .payment }
-    if incomeStems.contains(where: { text.contains($0) }) { return .income }
+    if explicitPaymentStems.contains(where: { text.contains($0) }) || foldedWords(text).contains("cargado") { return .payment }
+    if incomeStems.contains(where: { text.contains($0) }) || text.contains(addedAmount) { return .income }
     let hasIncomeWord = foldedWords(incomeScope ?? text).contains(where: { incomeWords.contains($0) })
     if hasIncomeWord, !incomeWordsLast { return .income }
     if let payOf = text.firstMatch(of: paymentOfAmount) {
@@ -179,7 +200,7 @@ private func sign(of text: String, incomeScope: String? = nil, incomeWordsLast: 
         let cut = [" en ", " at "].compactMap { rest.range(of: $0)?.lowerBound }.min() ?? rest.endIndex
         return foldedWords(String(rest[..<cut])).contains(where: { incomeWords.contains($0) }) ? .income : .payment
     }
-    if genericPaymentStems.contains(where: { text.contains($0) }) { return .payment }
+    if genericPaymentStems.contains(where: { text.contains($0) }) || text.contains(sentOrChargeAmount) { return .payment }
     if hasIncomeWord { return .income }
     return nil
 }
@@ -576,8 +597,11 @@ private func labelHasNameWord(_ label: String) -> Bool {
 /// Frases fuertes de un movimiento ya hecho. En el aviso, si van antes de la primera marca de su trozo, impiden darlo
 /// por anuncio.
 private let strongMovementPhrases = [
-    "has recibido", "te ha enviado", "te han", "has pagado", "has enviado", "realizad", "recibid", "abonad", "cargad",
-    "received", "paid you", "sent you", "you paid", "you sent",
+    "has recibido", "te ha enviado", "te han", "has pagado", "has enviado", "has gastado", "has transferido", "has retirado",
+    "has anadido", "anadiste", "you added", "topped up", "has recargado", "recarga de", "has ingresado", "ingresaste",
+    "has depositado", "deposito de", "deposit of", "deposited",
+    "realizad", "recibid", "abonad", "cargad",
+    "received", "paid you", "sent you", "you paid", "you sent", "you spent",
     "pago con tarjeta", "enviad", "pagad", "cobrad", "retirad", "spent",
     "recibo de", "cargado", "recibida", "recibiste", "bizum de", "ingreso", "reembolso", "devoluci", "devuelto", "refund",
     "abono de", "pago de intereses", "intereses abonados", "interest paid", "interest earned",
@@ -594,14 +618,15 @@ nonisolated(unsafe) private let movementOfAmount = #/(?:pago|compra) de\s*(?:€
 
 /// Verbos de «ya pasó» que gobiernan la cifra que llevan detrás («Has pagado 12 €», «Bizum recibido: 20 €»).
 private let governingVerbs: Set<String> = [
-    "pagado", "pagaste", "paid", "spent", "gastado", "enviado", "enviaste", "sent", "cargado", "cobrado", "retirado",
-    "realizado", "realizada", "recibido", "recibida", "recibiste", "received", "devuelto", "abonado", "abonada",
-    "abonados", "ingresado", "transferido", "refunded", "charged", "withdrawn",
+    "pagado", "pagaste", "paid", "spent", "gastado", "gastaste", "enviado", "enviaste", "sent", "cargado", "cobrado",
+    "retirado", "realizado", "realizada", "recibido", "recibida", "recibiste", "received", "devuelto", "abonado", "abonada",
+    "abonados", "ingresado", "ingresaste", "transferido", "transferiste", "mandado", "refunded", "charged", "withdrawn",
+    "anadido", "anadiste", "added", "recargado", "recargaste", "depositado", "depositaste", "deposited",
 ]
 /// Nombres que gobiernan la cifra que llevan detrás («Pago de 20 €», «Reembolso de 12,50 €», «Payment of €9.99»).
 private let governingNouns: Set<String> = [
     "pago", "payment", "compra", "purchase", "reembolso", "devolucion", "refund", "ingreso", "abono", "retirada", "cargo",
-    "adeudo", "withdrawal",
+    "adeudo", "cobro", "withdrawal", "deposito",
 ]
 /// Los nombres AMBIGUOS: «compra» es también el imperativo de «comprar» y «purchase» es también un verbo, así que
 /// «Compra de 30 € y gana 5 €» se lee igual que un anuncio. «pago» y «payment» no lo son (el imperativo es «paga»/«pay»).

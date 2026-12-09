@@ -75,3 +75,85 @@ enum SharedStore {
         migrateLegacyStoreFiles(from: URL.applicationSupportDirectory, to: groupDirectory)
     }
 }
+
+/// Aviso ligero entre procesos (solo señal sin datos ni importes) para que `LedgerModel` recargue al instante
+/// si un Atajo o actualización en segundo plano escribe `ledger.json` desde otro proceso.
+enum LedgerDarwinSignal {
+    private static let ingestName = "com.mibanco.ledgerDidChange.darwin"
+    private static let syncName = "com.mibanco.ledgerDidSync.darwin"
+
+    private final class EchoGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending = 0
+
+        func markLocalPost() {
+            lock.lock()
+            pending += 1
+            lock.unlock()
+        }
+
+        func consumeLocalEcho() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard pending > 0 else { return false }
+            pending -= 1
+            return true
+        }
+    }
+
+    private static let ingestGate = EchoGate()
+    private static let syncGate = EchoGate()
+    @MainActor private static var installed = false
+
+    /// Publica en este proceso y avisa a otros procesos (sin duplicar el eco en el proceso emisor).
+    static func notifyIngest() {
+        NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+        ingestGate.markLocalPost()
+        post(ingestName)
+    }
+
+    /// Publica en este proceso y avisa a otros procesos tras una consulta al banco.
+    static func notifySync() {
+        NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+        syncGate.markLocalPost()
+        post(syncName)
+    }
+
+    private static func post(_ name: String) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(center, CFNotificationName(name as CFString), nil, nil, true)
+    }
+
+    @MainActor
+    static func installObserver() {
+        guard !installed else { return }
+        installed = true
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(
+            center,
+            nil,
+            { _, _, _, _, _ in
+                guard !LedgerDarwinSignal.ingestGate.consumeLocalEcho() else { return }
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+                }
+            },
+            ingestName as CFString,
+            nil,
+            .deliverImmediately
+        )
+        CFNotificationCenterAddObserver(
+            center,
+            nil,
+            { _, _, _, _, _ in
+                guard !LedgerDarwinSignal.syncGate.consumeLocalEcho() else { return }
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+                }
+            },
+            syncName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+}

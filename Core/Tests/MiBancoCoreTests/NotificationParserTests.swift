@@ -293,4 +293,74 @@ import Testing
     @Test func confirmadoNoSeIgnora() {
         #expect(kind(parse(nil, "Pago confirmado: has pagado 9,99 € en Netflix")) == .payment)
     }
+
+    // Plan 33: recargas, ingresos propios y avisos reales de envío/cobro actualizan el saldo al instante.
+    @Test(arguments: [
+        "Has añadido 50,00 € a tu cuenta",
+        "Añadiste 20,00 €",
+        "Added €50.00 to your account",
+        "You added €25.00",
+        "Topped up €30.00",
+        "Has recargado 40,00 €",
+        "Recarga de 40,00 €",
+        "Has ingresado 100,00 €",
+        "Has depositado 100,00 €",
+        "Depósito de 100,00 €",
+        "Deposited €100.00",
+        "Ana te ha transferido 20,00 €",
+        "Carlos paid you €15.00",
+        "Carlos sent you €15.00",
+    ])
+    func recargasYTransferenciasRecibidasSonIngreso(_ body: String) {
+        #expect(kind(parse(nil, body)) == .income, "\(body)")
+    }
+
+    @Test(arguments: [
+        "Has gastado 12,50 € en Mercadona",
+        "Enviaste 20,00 € a Ana",
+        "You sent €20.00 to Ana",
+        "Sent €20.00 to Ana",
+        "Has transferido 50,00 € a Laura",
+        "Bizum enviado: 15,00 € a Ana",
+        "Transferencia enviada de 50,00 €",
+        "Cobro de 9,99 € en Netflix",
+        "Adeudo de 35,00 €",
+        "Purchase of €12.50 at Zara",
+    ])
+    func pagosYEnviosRealesSonPago(_ body: String) {
+        #expect(kind(parse(nil, body)) == .payment, "\(body)")
+    }
+
+    @Test(arguments: [
+        "Añade 10 € y gana 5 €",
+        "Recarga 50 € y llévate 10 €",
+        "Deposit €50 and earn €10",
+    ])
+    func promosDeRecargaNoSeRegistranComoIngreso(_ body: String) {
+        #expect(kind(parse(nil, body)) == nil, "\(body)")
+    }
+
+    @Test func anadirYPagarActualizanElSaldoAlInstanteEnLedger() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_800_000_000)
+        var ledger = Ledger()
+        ledger.setBalance(.rev, cents: 10_000, now: t0 - 120)
+
+        guard case .stored = ledger.ingest(
+            .notification(bank: .rev, title: "Revolut", subtitle: nil, body: "Has añadido 50,00 € a tu cuenta"),
+            now: t0 - 60
+        ) else {
+            Issue.record("No se registró el ingreso de recarga")
+            return
+        }
+        #expect(ledger.balance(.rev)?.cents == 15_000)
+
+        guard case .stored = ledger.ingest(
+            .notification(bank: .rev, title: "Revolut", subtitle: nil, body: "Has gastado 12,50 € en Mercadona"),
+            now: t0
+        ) else {
+            Issue.record("No se registró el pago")
+            return
+        }
+        #expect(ledger.balance(.rev)?.cents == 13_750)
+    }
 }

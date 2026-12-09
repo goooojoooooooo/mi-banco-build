@@ -49,6 +49,9 @@ struct CardCarousel: View {
     @State private var liftReleasedAt = Date.distantPast
     /// El abanico se abrió con el dedo aún sobre la tarjeta: cuando ese dedo suba, no cuenta como toque.
     @State private var heldIntoFan = false
+    /// Cierres vivos del toque y la pulsación larga: el `ButtonStyle` de la tarjeta llama siempre al estado de ahora
+    /// aunque SwiftUI reutilice la tarjeta tras el desbloqueo o un cambio de fase de escena.
+    @State private var pressActions = CardPressActions()
     /// La pista del volteo ya está pedida en esta sesión (se apunta como vista cuando de verdad empieza).
     @State private var peekScheduled = false
     /// Reducir movimiento: mientras el carrusel cambia de tarjeta por programa, se funde (no viaja).
@@ -113,8 +116,8 @@ struct CardCarousel: View {
             peek: peeks[card, default: 0],
             peekDelay: peekDelay,
             isFront: card == current,
-            onFlip: { tap(card) }, onEdit: { onEdit(card.bank) },
-            onPressing: { down in pressing(card, down) },
+            onFlip: { [pressActions] in pressActions.tap(card) }, onEdit: { onEdit(card.bank) },
+            onPressing: { [pressActions] down in pressActions.pressing(card, down) },
             onOpenBank: onOpenBank,
             onImportInvestments: onImportInvestments)
             // Solo la tarjeta de delante sigue la inclinación del teléfono: las vecinas no se redibujan con cada lectura.
@@ -189,6 +192,12 @@ struct CardCarousel: View {
                 #endif
                 motion.carouselIdle = new == .idle
                 motion.carouselAnimating = new == .animating
+                if new == .interacting {
+                    liftTimer?.cancel()
+                    liftTimer = nil
+                    pressLifted = nil
+                    heldIntoFan = false
+                }
                 if new == .idle, old != .idle { landed() }
             }
             // Dónde está la tarjeta de delante en pantalla: de ahí sale el abanico (se lee al abrirlo).
@@ -261,7 +270,14 @@ struct CardCarousel: View {
     }
 
     var body: some View {
+        let _ = pressActions.update(tap: { self.tap($0) }, pressing: { self.pressing($0, $1) })
         probed
+        .onDisappear {
+            liftTimer?.cancel()
+            liftTimer = nil
+            pressLifted = nil
+            heldIntoFan = false
+        }
         .accessibilityElement(children: Self.cardChildrenBehavior)
         .accessibilityLabel(spokenLabel)
         .accessibilityHint("Desliza hacia arriba o hacia abajo para cambiar de cuenta")
@@ -467,13 +483,15 @@ struct CardCarousel: View {
         liftTimer?.cancel()
         liftTimer = nil
         if down {
+            // Un nuevo toque siempre limpia cualquier resto de una apertura previa del abanico.
+            heldIntoFan = false
             guard canLift(card) else { return }
             liftTimer = Task {
-                // El umbral de la pulsación larga: tiempo real del dedo (ágil, pero por encima de un toque normal).
-                try? await Task.sleep(for: .milliseconds(280))
+                // El umbral de la pulsación larga: tiempo real del dedo (ágil, pero por encima de un toque o deslizamiento).
+                try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, canLift(card) else { return }
                 pressLifted = card
-                // Seguir pulsando un instante más con el dedo encima: las tarjetas se abren en abanico (~0,54 s total).
+                // Seguir pulsando un instante más con el dedo encima: las tarjetas se abren en abanico (~0,56 s total).
                 try? await Task.sleep(for: .milliseconds(260))
                 guard !Task.isCancelled, pressLifted == card else { return }
                 pressLifted = nil
@@ -491,7 +509,7 @@ struct CardCarousel: View {
             // Soltar la tarjeta levantada también abre el abanico, salvo que el botón se soltara porque el carrusel o
             // la lista empezaron a deslizarse (eso se sabe un instante después).
             Task {
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(for: .milliseconds(60))
                 guard motion.carouselIdle, motion.listIdle, pressLifted == nil, flipped == nil else { return }
                 onFan()
             }
@@ -646,5 +664,16 @@ struct CardCarousel: View {
         guard let info = snapshot.balances[bank] else { return "Cuenta, \(bank.displayName), sin saldo, \(position)" }
         let estimate = info.estimated ? ", estimado" : ""
         return "Cuenta, \(bank.displayName), \(spokenAmount(info.cents, hidden: hidden))\(estimate), \(position)"
+    }
+}
+
+/// Cierres vivos del carrusel para sus tarjetas (toque y pulsación larga).
+@MainActor private final class CardPressActions {
+    private(set) var tap: (AccountCard) -> Void = { _ in }
+    private(set) var pressing: (AccountCard, Bool) -> Void = { _, _ in }
+
+    func update(tap: @escaping (AccountCard) -> Void, pressing: @escaping (AccountCard, Bool) -> Void) {
+        self.tap = tap
+        self.pressing = pressing
     }
 }

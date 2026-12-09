@@ -73,9 +73,8 @@ struct WalletFan: View {
             let frame = geo.frame(in: .global)
             let count = max(cards.count, 1)
             let room = max(0, geo.size.height - headerHeight - Self.cardHeight - 24)
-            // Mínimo 54 pt cuando cabe: la franja de título (34 pt + margen superior) nunca queda pisada por la tarjeta siguiente.
             let naturalStep = count > 1 ? room / CGFloat(count - 1) : 0
-            let step: CGFloat = count > 1 ? min(78, max(min(54, naturalStep), naturalStep)) : 0
+            let step: CGFloat = count > 1 ? min(78, naturalStep) : 0
             // Donde está la tarjeta levantada, en las coordenadas de esta capa.
             let startY: CGFloat = (request.origin?.minY ?? frame.minY + 150) - frame.minY
             ZStack(alignment: .top) {

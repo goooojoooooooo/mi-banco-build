@@ -593,8 +593,8 @@ actor BankSync {
         if applied.resolvedNotices > 0, written.noneLeft {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [unreadNoticeIdentifier(bank: bank)])
         }
-        // 6. Aviso al modelo del libro: recarga sin llegada animada, sin sonido ni vibración.
-        NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+        // 6. Aviso al modelo del libro (en este proceso y entre procesos): recarga sin llegada animada, sin sonido ni vibración.
+        LedgerDarwinSignal.notifySync()
         return .updated(added: applied.report.added)
     }
 

@@ -115,7 +115,7 @@ func sanitizedForRestore(_ state: LedgerState) -> LedgerState {
         let minDate = Date(timeIntervalSince1970: 946_684_800) // 2000-01-01 UTC
         if savings.baselineAt < minDate { savings.baselineAt = minDate }
         savings.baselineCents = min(max(savings.baselineCents, 0), 100_000_000_000)
-        savings.annualRateBasisPoints = min(max(savings.annualRateBasisPoints, 0), 10_000)
+        savings.annualRateBasisPoints = savings.annualRateBasisPoints.map { min(max($0, 0), 10_000) }
         s.savings = savings
     }
     return s

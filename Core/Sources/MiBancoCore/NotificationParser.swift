@@ -131,10 +131,11 @@ private let ignoredStems = ["rechaz", "deneg", "declin", "fallid", "insuficien",
 let notificationSendWords: Set<String> = personPaymentWords.union(["enviaste", "envio", "envios", "send", "sent"])
 
 /// Frases de pago explícitas: ganan a cualquier palabra de ingreso ("recibo de" es una factura, no "recibido").
+/// «cargado» se comprueba como palabra entera en `sign(of:)` para no confundirlo con «recargado».
 private let explicitPaymentStems = [
     "has pagado", "has enviado", "has gastado", "has transferido", "has retirado",
     "you paid", "you sent", "you spent",
-    "recibo de", "cargado", "pago con tarjeta",
+    "recibo de", "pago con tarjeta",
 ]
 private let incomeStems = [
     "has recibido", "recibido", "recibida", "recibiste", "received",
@@ -189,7 +190,7 @@ private func strippingLeadingNonAlphanumerics(_ s: String) -> Substring {
 /// `incomeWordsLast`: en las demás líneas (donde puede estar el nombre del comercio) las palabras de ingreso van tras las
 /// raíces de pago genérico.
 private func sign(of text: String, incomeScope: String? = nil, incomeWordsLast: Bool = false) -> MovementKind? {
-    if explicitPaymentStems.contains(where: { text.contains($0) }) { return .payment }
+    if explicitPaymentStems.contains(where: { text.contains($0) }) || foldedWords(text).contains("cargado") { return .payment }
     if incomeStems.contains(where: { text.contains($0) }) || text.contains(addedAmount) { return .income }
     let hasIncomeWord = foldedWords(incomeScope ?? text).contains(where: { incomeWords.contains($0) })
     if hasIncomeWord, !incomeWordsLast { return .income }

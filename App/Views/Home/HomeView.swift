@@ -80,6 +80,7 @@ struct HomeView: View {
     /// La lista ha subido tanto que tapa el carrusel: la inclinación deja de leerse.
     @State private var carouselCovered = false
     @State private var flagTick = 0
+    @ScaledMetric(relativeTo: .body) private var toastTopOffset: CGFloat = 62
 
     // El cuerpo va en piezas (lista, desplazamiento, capas y reacciones): entero, el compilador no llega a comprobar
     // los tipos de una sola expresión tan larga.
@@ -254,11 +255,14 @@ struct HomeView: View {
                     Text(toastText)
                         .titan(.meta)
                         .foregroundStyle(Theme.label)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(Theme.raised, in: Capsule())
-                        .padding(.top, 58)
+                        .padding(.horizontal, Theme.Space.gutter)
+                        .padding(.top, min(max(toastTopOffset, 58), 96))
                         .transition(.opacity.combined(with: .move(edge: .top)))
+                        .allowsHitTesting(false)
                         .accessibilityAddTraits(.isStaticText)
                 }
             }
@@ -639,12 +643,14 @@ struct HomeView: View {
         openDetail(id)
     }
 
-    /// «No es mío» / «Sí es mío» desde las acciones de una fila. Si falla, la fila sigue como estaba.
+    /// «No es mío» / «Sí es mío» desde las acciones de una fila. Si falla, la fila sigue como estaba y avisa.
     private func flag(_ id: UUID, _ flagged: Bool) {
         do {
             try model.setFlaggedNotMine(flagged, for: id)
             if flagged { flagTick += 1 }
-        } catch {}
+        } catch {
+            showToast("No se pudo guardar el cambio. Inténtalo de nuevo.")
+        }
     }
 
     /// Inicio deja de estar delante: fuera la búsqueda, el teclado y la fila abierta.

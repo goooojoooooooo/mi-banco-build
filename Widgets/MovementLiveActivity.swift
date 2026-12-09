@@ -68,7 +68,7 @@ private extension MovementActivityAttributes.ContentState {
     var showsEstimated: Bool { estimated && showsBalance }
     var spokenBalance: String {
         guard showsBalance else { return "Saldo de \(bankName) sin configurar" }
-        if isHidden || balanceCents == nil { return "Te quedan importe oculto en \(bankName)" }
+        if isHidden || balanceCents == nil { return "Saldo oculto en \(bankName)" }
         return "Te quedan \(showsEstimated ? "unos " : "")\(balanceText) en \(bankName)"
     }
     var material: CardMaterial { bankID?.material ?? .all }
@@ -82,6 +82,8 @@ private let liveSpring = Theme.Motion.expressive(Theme.Motion.snapSpec)
 private struct ActivityLogo: View {
     let state: MovementActivityAttributes.ContentState
     var size: CGFloat = 40
+    /// Si no es nil, expone el logo a VoiceOver con esta etiqueta (compactLeading / minimal de Dynamic Island).
+    var accessibleLabel: String? = nil
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
@@ -103,7 +105,9 @@ private struct ActivityLogo: View {
         .frame(width: size, height: size)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
-        .accessibilityHidden(true)
+        .accessibilityHidden(accessibleLabel == nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibleLabel ?? "")
     }
 
     private var image: UIImage? {
@@ -112,14 +116,17 @@ private struct ActivityLogo: View {
     }
 }
 
-/// "estimado" junto al saldo cuando es una estimación.
-private struct EstimatedCaption: View {
+/// Cifra animada de la Dynamic Island que respeta Reducir movimiento.
+private struct IslandAnimatedText<V: Equatable>: View {
+    let text: String
+    let transition: ContentTransition
+    let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        Text("estimado")
-            .font(Theme.font(size: 12))
-            .foregroundStyle(Theme.label2)
-            .lineLimit(1)
-            .fixedSize()
+        Text(text)
+            .contentTransition(reduceMotion ? .identity : transition)
+            .animation(reduceMotion ? nil : liveSpring, value: value)
     }
 }
 
@@ -139,12 +146,10 @@ struct MovementLiveActivity: Widget {
                         .opacity(stale ? 0.6 : 1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(state.signedAmount)
+                    IslandAnimatedText(text: state.signedAmount, transition: state.amountTransition, value: state.lastAmountCents)
                         .font(Theme.font(size: 17, weight: .semibold))
                         .foregroundStyle(stale ? Theme.label2 : state.amountColor)
                         .privacySensitive()
-                        .contentTransition(state.amountTransition)
-                        .animation(liveSpring, value: state.lastAmountCents)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .padding(.trailing, 4)
@@ -166,13 +171,11 @@ struct MovementLiveActivity: Widget {
                                     .font(Theme.font(size: 13))
                                     .foregroundStyle(Theme.label2)
                             }
-                            Text(state.balanceText)
+                            IslandAnimatedText(text: state.balanceText, transition: state.balanceTransition, value: state.balanceCents)
                                 .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
                                 .tracking(state.showsBalance ? -0.5 : 0)
                                 .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
                                 .privacySensitive()
-                                .contentTransition(state.balanceTransition)
-                                .animation(liveSpring, value: state.balanceCents)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.6)
                             Spacer(minLength: 4)
@@ -199,26 +202,21 @@ struct MovementLiveActivity: Widget {
                 }
             } compactLeading: {
                 // N2: si cambia el comercio, su logo entra creciendo desde 0,7.
-                ActivityLogo(state: state, size: 22)
+                ActivityLogo(state: state, size: 22, accessibleLabel: state.headline)
                     .id(state.logoDomain ?? state.bank)
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
                     .opacity(stale ? 0.5 : 1)
-                    .accessibilityLabel(state.headline)
             } compactTrailing: {
-                Text(state.compactAmount)
+                IslandAnimatedText(text: state.compactAmount, transition: state.amountTransition, value: state.lastAmountCents)
                     .font(Theme.font(size: 14, weight: .semibold))
-                    .foregroundStyle(state.amountColor)
+                    .foregroundStyle(stale ? Theme.label2 : state.amountColor)
                     .privacySensitive()
-                    .contentTransition(state.amountTransition)
-                    .animation(liveSpring, value: state.lastAmountCents)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .opacity(stale ? 0.5 : 1)
                     .accessibilityLabel(state.spokenAmount)
             } minimal: {
-                ActivityLogo(state: state, size: 22)
+                ActivityLogo(state: state, size: 22, accessibleLabel: state.headline)
                     .opacity(stale ? 0.5 : 1)
-                    .accessibilityLabel(state.headline)
             }
             .keylineTint(Theme.label2)
         }
@@ -231,56 +229,60 @@ private struct LockScreenView: View {
     let state: MovementActivityAttributes.ContentState
     let stale: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .headline) private var headlineSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var subSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .title3) private var amountSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .title) private var balanceSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .caption) private var extraSize: CGFloat = 12
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 ActivityLogo(state: state, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(state.headline)
-                        .font(Theme.font(size: 17, weight: .semibold))
+                        .font(Theme.font(size: headlineSize, weight: .semibold))
                         .foregroundStyle(stale ? Theme.label2 : Theme.label)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Text(stale ? "Último movimiento" : state.bankName)
-                        .font(Theme.font(size: 13))
+                        .font(Theme.font(size: subSize))
                         .foregroundStyle(Theme.card2)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Text(state.signedAmount)
-                    .font(Theme.font(size: 20, weight: .semibold))
+                    .font(Theme.font(size: amountSize, weight: .semibold))
                     .foregroundStyle(stale ? Theme.label2 : state.amountColor)
                     .privacySensitive()
-                    .contentTransition(state.amountTransition)
-                    .animation(liveSpring, value: state.lastAmountCents)
+                    .contentTransition(reduceMotion ? .identity : state.amountTransition)
+                    .animation(reduceMotion ? nil : liveSpring, value: state.lastAmountCents)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if state.showsBalance {
                     Text("Te quedan\(state.showsEstimated ? " unos" : "")")
-                        .font(Theme.font(size: 13))
+                        .font(Theme.font(size: subSize))
                         .foregroundStyle(Theme.card2)
                 }
                 Text(state.balanceText)
-                    .font(Theme.font(size: state.showsBalance ? 30 : 17, weight: .semibold))
+                    .font(Theme.font(size: state.showsBalance ? balanceSize : headlineSize, weight: .semibold))
                     .tracking(state.showsBalance ? -0.6 : 0)
                     .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
                     .privacySensitive()
-                    .contentTransition(state.balanceTransition)
-                    .animation(liveSpring, value: state.balanceCents)
+                    .contentTransition(reduceMotion ? .identity : state.balanceTransition)
+                    .animation(reduceMotion ? nil : liveSpring, value: state.balanceCents)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 if state.showsBalance {
                     Text("en \(state.bankName)")
-                        .font(Theme.font(size: 13))
+                        .font(Theme.font(size: subSize))
                         .foregroundStyle(Theme.card2)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if state.showsEstimated {
-                    EstimatedCaption()
-                }
             }
             .padding(.top, 12)
             if !state.face.extraLines.isEmpty {
@@ -293,13 +295,13 @@ private struct LockScreenView: View {
                     ForEach(Array(state.face.extraLines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(line.label)
-                                .font(Theme.font(size: 12))
+                                .font(Theme.font(size: extraSize))
                                 .foregroundStyle(Theme.card2)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 8)
                             Text(line.value)
-                                .font(Theme.font(size: 12, weight: .semibold))
+                                .font(Theme.font(size: extraSize, weight: .semibold))
                                 .foregroundStyle(stale ? Theme.label2 : Theme.label)
                                 .privacySensitive()
                                 .lineLimit(1)

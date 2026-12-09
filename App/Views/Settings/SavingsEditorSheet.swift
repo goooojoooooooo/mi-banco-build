@@ -23,112 +23,116 @@ struct SavingsEditorSheet: View {
 
     var body: some View {
         let hidden = preferences.privateMode
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Cuenta remunerada")
-                    .titan(.sheetTitle)
-                    .foregroundStyle(Theme.label)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(AppIdentity.displayName) sigue los traspasos entre Revolut y esta cuenta, y estima los intereses.")
-                    .titan(.callout)
-                    .foregroundStyle(Theme.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 12)
-
-            // Remunerada 2: los traspasos por confirmar, con la misma pregunta que en Ajustes › Saldos.
-            if let base = model.snapshot.savings?.baselineAt, !model.snapshot.savingsToConfirm.isEmpty {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(model.snapshot.savingsToConfirm) { transfer in
-                        SavingsConfirmRow(transfer: transfer, baselineAt: base, now: AppClock.now, indent: 0,
-                                          idPrefix: "savings-editor-confirm",
-                                          onAnswer: { included in answer(transfer.id, included) })
-                    }
-                }
-                .padding(12)
-                .background(Theme.raised.opacity(0.5), in: .rect(cornerRadius: Theme.Radius.field))
-                .transition(.opacity)
-            }
-
-            field(title: "Saldo de hoy") {
-                MaskedAmountTextField(placeholder: "0,00 €", text: $balanceText, hidden: hidden, editing: focused == .balance)
-                    .keyboardType(.numbersAndPunctuation)
-                    .submitLabel(.next)
-                    .focused($focused, equals: .balance)
-                    .onSubmit { focused = .rate }
-                    .accessibilityLabel("Saldo de hoy")
-                    .accessibilityIdentifier("savings-balance-field")
-            }
-            field(title: "Interés anual (opcional)") {
-                MaskedAmountTextField(placeholder: "2,00 %", text: $rateText, hidden: hidden, editing: focused == .rate,
-                                      mask: "•,••\u{00A0}%", hiddenSpoken: "interés oculto")
-                    .keyboardType(.numbersAndPunctuation)
-                    .submitLabel(.done)
-                    .focused($focused, equals: .rate)
-                    .onSubmit(save)
-                    .accessibilityLabel("Interés anual (opcional)")
-                    .accessibilityIdentifier("savings-rate-field")
-            }
-            // Quitar el interés también con el ojo cerrado (vaciar el campo así deja el valor de antes).
-            if !rateText.isEmpty {
-                Button {
-                    focused = nil
-                    rateText = ""
-                } label: {
-                    Text("Sin interés")
-                        .titan(.meta)
-                        .fontWeight(.medium)
+                    Text("Cuenta remunerada")
+                        .titan(.sheetTitle)
+                        .foregroundStyle(Theme.label)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(AppIdentity.displayName) sigue los traspasos entre Revolut y esta cuenta, y estima los intereses.")
+                        .titan(.callout)
                         .foregroundStyle(Theme.label2)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.pressable)
-                .accessibilityIdentifier("savings-no-rate")
-            }
+                .padding(.top, 12)
 
-            // Ronda 2: cambiar solo el interés deja la base; la estimación se rehace desde ella. Se dice antes de guardar.
-            if recalculatesEstimate {
-                Text("Con el interés nuevo, la estimación se recalcula desde el día en que pusiste el saldo.")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("savings-rate-recalc")
+                // Remunerada 2: los traspasos por confirmar, con la misma pregunta que en Ajustes › Saldos.
+                if let base = model.snapshot.savings?.baselineAt, !model.snapshot.savingsToConfirm.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(model.snapshot.savingsToConfirm) { transfer in
+                            SavingsConfirmRow(transfer: transfer, baselineAt: base, now: AppClock.now, indent: 0,
+                                              idPrefix: "savings-editor-confirm",
+                                              onAnswer: { included in answer(transfer.id, included) })
+                        }
+                    }
+                    .padding(12)
+                    .background(Theme.raised.opacity(0.5), in: .rect(cornerRadius: Theme.Radius.field))
                     .transition(.opacity)
-            }
+                }
 
-            // Un saldo distinto es una base nueva: ya incluye lo que esté por confirmar. Se dice antes de guardar.
-            if absorbsPendingTransfers {
-                Text("El saldo que pongas ahora ya incluye estos traspasos.")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("savings-absorbs-pending")
-                    .transition(.opacity)
-            }
+                field(title: "Saldo de hoy") {
+                    MaskedAmountTextField(placeholder: "0,00 €", text: $balanceText, hidden: hidden, editing: focused == .balance)
+                        .keyboardType(.numbersAndPunctuation)
+                        .submitLabel(.next)
+                        .focused($focused, equals: .balance)
+                        .onSubmit { focused = .rate }
+                        .accessibilityLabel("Saldo de hoy")
+                        .accessibilityIdentifier("savings-balance-field")
+                }
+                field(title: "Interés anual (opcional)") {
+                    MaskedAmountTextField(placeholder: "2,00 %", text: $rateText, hidden: hidden, editing: focused == .rate,
+                                          mask: "•,••\u{00A0}%", hiddenSpoken: "interés oculto")
+                        .keyboardType(.numbersAndPunctuation)
+                        .submitLabel(.done)
+                        .focused($focused, equals: .rate)
+                        .onSubmit(save)
+                        .accessibilityLabel("Interés anual (opcional)")
+                        .accessibilityIdentifier("savings-rate-field")
+                }
+                // Quitar el interés también con el ojo cerrado (vaciar el campo así deja el valor de antes).
+                if !rateText.isEmpty {
+                    Button {
+                        focused = nil
+                        rateText = ""
+                    } label: {
+                        Text("Sin interés")
+                            .titan(.meta)
+                            .fontWeight(.medium)
+                            .foregroundStyle(Theme.label2)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityIdentifier("savings-no-rate")
+                }
 
-            if let error {
-                Text(error)
-                    .titan(.meta)
-                    .foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-            }
+                // Ronda 2: cambiar solo el interés deja la base; la estimación se rehace desde ella. Se dice antes de guardar.
+                if recalculatesEstimate {
+                    Text("Con el interés nuevo, la estimación se recalcula desde el día en que pusiste el saldo.")
+                        .titan(.meta)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("savings-rate-recalc")
+                        .transition(.opacity)
+                }
 
-            if confirmingRemoval {
-                removalConfirmation
-            } else {
-                actions
+                // Un saldo distinto es una base nueva: ya incluye lo que esté por confirmar. Se dice antes de guardar.
+                if absorbsPendingTransfers {
+                    Text("El saldo que pongas ahora ya incluye estos traspasos.")
+                        .titan(.meta)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("savings-absorbs-pending")
+                        .transition(.opacity)
+                }
+
+                if let error {
+                    Text(error)
+                        .titan(.meta)
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+
+                if confirmingRemoval {
+                    removalConfirmation
+                } else {
+                    actions
+                }
             }
-            Spacer(minLength: 0)
+            .animation(motion.fade, value: error)
+            .animation(motion.fade, value: confirmingRemoval)
+            .animation(motion.fade, value: model.snapshot.savingsToConfirm.count)
+            .animation(motion.fade, value: absorbsPendingTransfers)
+            .animation(motion.fade, value: recalculatesEstimate)
+            .padding(.horizontal, Theme.Space.gutter)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .animation(motion.fade, value: error)
-        .animation(motion.fade, value: confirmingRemoval)
-        .animation(motion.fade, value: model.snapshot.savingsToConfirm.count)
-        .animation(motion.fade, value: absorbsPendingTransfers)
-        .animation(motion.fade, value: recalculatesEstimate)
-        .padding(.horizontal, Theme.Space.gutter)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
@@ -158,8 +162,6 @@ struct SavingsEditorSheet: View {
             withTransaction(still) { focused = nil }
         }
         .sensoryFeedback(Haptics.error, trigger: errorTick)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
     }
 
     /// Guardar, cancelar y, si la cuenta ya está puesta, quitarla.

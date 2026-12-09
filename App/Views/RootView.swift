@@ -108,7 +108,6 @@ struct RootView: View {
     /// Ronda 1 (I-1 de la revisión A): una acción de fila tocada en el aviso de Nyx no se pudo aplicar.
     @State private var nyxActionErrorTick = 0
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motion) private var motion
     private var router: AlertRouter { AlertRouter.shared }
@@ -173,11 +172,14 @@ struct RootView: View {
                 Text(importNotice)
                     .titan(.meta)
                     .foregroundStyle(Theme.warning)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.raised, in: Capsule())
+                    .padding(.horizontal, Theme.Space.gutter)
                     .padding(.top, 8)
                     .transition(.opacity)
+                    .allowsHitTesting(false)
                     .accessibilityAddTraits(.isStaticText)
             }
         }
@@ -202,7 +204,7 @@ struct RootView: View {
         .onChange(of: revealToken) { _, _ in
             guard !isLocked else { return }
             if tab == .home { FluidityMonitor.shared.begin(.home) }
-            scheduleBriefingCheck(delay: reduceMotion ? .milliseconds(300) : .milliseconds(1_300))
+            scheduleBriefingCheck(delay: motion.reduce ? .milliseconds(300) : .milliseconds(1_300))
         }
         .onChange(of: BankConnector.shared.isActive) { old, active in
             if old && !active && !isLocked && scenePhase == .active {
@@ -223,11 +225,14 @@ struct RootView: View {
                 Text("No se pudo borrar el movimiento. Inténtalo de nuevo.")
                     .titan(.meta)
                     .foregroundStyle(Theme.warning)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.raised, in: Capsule())
+                    .padding(.horizontal, Theme.Space.gutter)
                     .padding(.top, 8)
                     .transition(.opacity)
+                    .allowsHitTesting(false)
                     .accessibilityAddTraits(.isStaticText)
             }
         }
@@ -337,23 +342,19 @@ struct RootView: View {
         case .movement(let route):
             sheetContent(item)
                 .modifier(ZoomFromRow(route: route, namespace: zoom))
-        case .share:
-            sheetContent(item)
-                .presentationDetents([.medium, .large])
-        case .restore:
-            sheetContent(item)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-        case .moveMoney:
+        case .position, .briefing, .nyx, .moveMoney, .savings:
             sheetContent(item)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-        case .confirmDisconnect, .confirmForget, .confirmForgetNyx:
+        case .share:
             sheetContent(item)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
+        case .restore, .confirmDisconnect, .confirmForget, .confirmForgetNyx:
+            sheetContent(item)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        default:
-            sheetContent(item)
         }
     }
 
@@ -761,12 +762,16 @@ struct RootView: View {
 
     private func showImportNotice(_ text: String) {
         deleteErrorTick += 1
-        withAnimation(reduceMotion ? nil : Theme.Motion.quick) { importNotice = text }
+        withAnimation(motion.calmAnimation(.snap)) {
+            deleteFailed = false
+            importNotice = text
+        }
+        AccessibilityNotification.Announcement(text).post()
         noticeTask?.cancel()
         noticeTask = Task {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { importNotice = nil }
+            withAnimation(motion.fade) { importNotice = nil }
         }
     }
 
@@ -986,7 +991,7 @@ struct RootView: View {
         if openBanksSettings {
             tab = .settings
         }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.Motion.unlock) {
+        withAnimation(motion.reduce ? motion.fade : Theme.Motion.unlock) {
             model.finishOnboarding()
             onboardingRevealToken += 1
         }
@@ -1338,15 +1343,19 @@ struct RootView: View {
         guard let id = pendingDelete else { return }
         pendingDelete = nil
         do {
-            try withAnimation(reduceMotion ? nil : Theme.Motion.rowSettle) {
+            try withAnimation(motion.calmAnimation(.row)) {
                 try model.deleteMovement(id)
             }
         } catch {
             deleteErrorTick += 1
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { deleteFailed = true }
+            withAnimation(motion.calmAnimation(.snap)) {
+                importNotice = nil
+                deleteFailed = true
+            }
+            AccessibilityNotification.Announcement("No se pudo borrar el movimiento. Inténtalo de nuevo.").post()
             Task {
                 try? await Task.sleep(for: .seconds(2.5))
-                withAnimation(.easeOut(duration: 0.3)) { deleteFailed = false }
+                withAnimation(motion.fade) { deleteFailed = false }
             }
         }
     }
@@ -1448,56 +1457,64 @@ private struct BankConfirmSheet: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title)
-                    .titan(.sheetTitle)
-                    .foregroundStyle(Theme.label)
-                    .accessibilityAddTraits(.isHeader)
-                Text(message)
-                    .titan(.callout)
-                    .foregroundStyle(Theme.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 12)
-
-            VStack(spacing: 10) {
-                Button(role: .destructive, action: onConfirm) {
-                    Text(confirmTitle)
-                        .titan(.option)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.canvas)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Theme.warning, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.pressable)
-                .optionalAccessibilityID(confirmID)
-
-                Button(role: .cancel, action: onCancel) {
-                    Text("Cancelar")
-                        .titan(.option)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                        .titan(.sheetTitle)
                         .foregroundStyle(Theme.label)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Theme.raised, in: Capsule())
-                        .contentShape(Capsule())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.pressable)
-                .optionalAccessibilityID(cancelID)
+                .padding(.top, 12)
+
+                VStack(spacing: 10) {
+                    Button(role: .destructive, action: onConfirm) {
+                        Text(confirmTitle)
+                            .titan(.option)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.canvas)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Theme.warning, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .optionalAccessibilityID(confirmID)
+
+                    Button(role: .cancel, action: onCancel) {
+                        Text("Cancelar")
+                            .titan(.option)
+                            .foregroundStyle(Theme.label)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .optionalAccessibilityID(cancelID)
+                }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, Theme.Space.gutter)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, Theme.Space.gutter)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
                 Theme.canvas.ignoresSafeArea().accessibilityHidden(true)
             }
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
     }
 }
 

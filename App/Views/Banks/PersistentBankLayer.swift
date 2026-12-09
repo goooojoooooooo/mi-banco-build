@@ -41,6 +41,15 @@ struct PersistentBankLayer: View {
                                     }
                                 }
                                 .background(Theme.canvas.ignoresSafeArea())
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 20).onEnded { value in
+                                        guard path.isEmpty,
+                                              value.startLocation.x < 32,
+                                              value.translation.width > 80,
+                                              abs(value.translation.height) < value.translation.width * 0.7 else { return }
+                                        onClose()
+                                    }
+                                )
                         } else {
                             Color.clear
                                 .navigationBarBackButtonHidden()

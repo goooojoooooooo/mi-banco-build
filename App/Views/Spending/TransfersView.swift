@@ -22,10 +22,19 @@ struct TransfersView: View {
                     .padding(.horizontal, Theme.Space.gutter)
                     .motionEntrance(0, rise: 8)
                     .accessibilityIdentifier("traspasos.explicacion")
-                ForEach(snapshot.transferEntries) { entry in
-                    ListEntryView(entry: entry, logoDomain: domain(entry, snapshot), isFresh: false, zoom: zoom,
-                                  onOpen: { rowActions.open($0) }, onDeleteUnread: { _ in })
-                        .motionEntrance(1 + entry.order)
+                if snapshot.transferEntries.isEmpty {
+                    Text("Aún no se ha detectado ningún traspaso entre tus cuentas.")
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Theme.Space.gutter)
+                        .padding(.top, Theme.Space.section)
+                } else {
+                    ForEach(snapshot.transferEntries) { entry in
+                        ListEntryView(entry: entry, logoDomain: domain(entry, snapshot), isFresh: false, zoom: zoom,
+                                      onOpen: { rowActions.open($0) }, onDeleteUnread: { _ in })
+                            .motionEntrance(1 + entry.order)
+                    }
                 }
             }
             .padding(.bottom, Theme.Space.section)
@@ -34,6 +43,7 @@ struct TransfersView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .navigationTitle("Traspasos")
         .navigationBarTitleDisplayMode(.large)
+        .keepsTabBarExpanded()
         .assemblesOnFirstAppear()
     }
 

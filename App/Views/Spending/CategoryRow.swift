@@ -104,6 +104,7 @@ private struct PreviousMark: Shape {
     let fraction: Double
 
     func path(in rect: CGRect) -> Path {
+        guard rect.width >= 1 else { return Path() }
         let x = min(max(rect.width * fraction, 0.5), rect.width - 0.5)
         return Path(CGRect(x: rect.minX + x - 0.5, y: rect.midY - 7, width: 1, height: 14))
     }

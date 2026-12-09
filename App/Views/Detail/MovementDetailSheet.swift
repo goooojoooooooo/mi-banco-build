@@ -14,6 +14,7 @@ struct MovementDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.motion) private var motion
     @State private var entrance = Entrance()
 
     /// Solo en la demo de capturas con la hoja abierta por argumento (la fase de escena parpadea en el simulador de CI).
@@ -43,13 +44,11 @@ struct MovementDetailSheet: View {
                     .accessibilityHidden(true)
             }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
         .onAppear {
             entrance = Entrance(token: 1, active: true, scope: .assembly)
         }
         .task {
-            try? await Task.sleep(for: .seconds(1.6))
+            try? await Task.sleep(for: .seconds(motion.seconds(1.6)))
             entrance.active = false
         }
     }
@@ -65,8 +64,8 @@ private struct DetailContent: View {
 
     @Environment(MerchantLogos.self) private var logos
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var amountSize: CGFloat = 46
     @ScaledMetric(relativeTo: .body) private var tileSize: CGFloat = 60
     /// El importe entra (sube y aparece) y, cuando se ha posado, «Te quedaban» deja de estar oculto y rueda desde 0:
@@ -93,6 +92,7 @@ private struct DetailContent: View {
     @State private var editingNote = false
     @State private var noteText = ""
     @State private var noteSaved = false
+    @State private var noteSavedTask: Task<Void, Never>?
     @State private var flagTick = 0
     @State private var errorTick = 0
     @FocusState private var noteFocused: Bool
@@ -181,7 +181,11 @@ private struct DetailContent: View {
                         .accessibilityElement(children: .ignore)
                         // Hasta que el importe de arriba se posa, «Te quedaban» no dice cifra (tampoco a VoiceOver): no la
                         // enseña antes de contarla.
-                        .accessibilityLabel(amountLanded ? "Te quedaban \(spokenAmount(after, hidden: hidden))" : "Te quedaban")
+                        .accessibilityLabel(
+                            amountLanded
+                                ? "Te quedaban \(spokenAmount(after, hidden: hidden))\((snapshot.balances[movement.bank]?.estimated ?? false) ? ", estimado" : "")"
+                                : "Te quedaban"
+                        )
                     }
                     DetailPair(key: "Cuenta", divided: snapshot.balanceAfter[movement.id] != nil) {
                         HStack(spacing: 8) {
@@ -241,21 +245,26 @@ private struct DetailContent: View {
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 32)
-            .animation(reduceMotion ? nil : Theme.Motion.morph, value: movement)
-            .animation(reduceMotion ? nil : Theme.Motion.morph, value: editingNote)
+            .animation(motion.calmAnimation(.row), value: movement)
+            .animation(motion.calmAnimation(.row), value: editingNote)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         // Para las pruebas de toque: lo que hay DENTRO de la hoja (no lo de Inicio, debajo).
         .accessibilityIdentifier("movement-detail-scroll")
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Spacer()
-                Button(action: onClose) {
+                Button {
+                    if editingNote { commitNote() }
+                    onClose()
+                } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.label)
                         .frame(width: 44, height: 44)
                         .background(.white.opacity(0.10), in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("Cerrar")
@@ -272,6 +281,11 @@ private struct DetailContent: View {
         .sensoryFeedback(Haptics.success, trigger: noteSaved) { _, new in new }
         .onChange(of: noteFocused) { _, focused in
             if !focused && editingNote { commitNote() }
+        }
+        .onDisappear {
+            if editingNote { commitNote() }
+            noteSavedTask?.cancel()
+            noteSavedTask = nil
         }
         .onAppear(perform: landAmount)
         .task { await backstop() }
@@ -364,28 +378,58 @@ private struct DetailContent: View {
 
     private var noteGroup: some View {
         DetailGroup {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "note.text")
-                    .foregroundStyle(Theme.label2)
-                    .accessibilityHidden(true)
-                if editingNote {
-                    TextField("Escribe una nota", text: $noteText, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($noteFocused)
-                        .submitLabel(.done)
-                        .onSubmit(commitNote)
-                } else {
-                    Text(movement.note ?? "")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: startNote)
-                        .accessibilityAddTraits(.isButton)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: "note.text")
+                        .foregroundStyle(Theme.label2)
+                        .accessibilityHidden(true)
+                    if editingNote {
+                        TextField("Escribe una nota", text: $noteText, axis: .vertical)
+                            .lineLimit(1...4)
+                            .focused($noteFocused)
+                            .submitLabel(.done)
+                            .onSubmit(commitNote)
+                            .accessibilityIdentifier("movement-note-field")
+                            .toolbar {
+                                ToolbarItemGroup(placement: .keyboard) {
+                                    Button("Hecho", action: commitNote)
+                                        .accessibilityIdentifier("movement-note-keyboard-done")
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                            }
+                    } else {
+                        Button(action: startNote) {
+                            Text(movement.note ?? "")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .multilineTextAlignment(.leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         .accessibilityHint("Toca para editar la nota")
+                    }
+                    if noteSaved {
+                        DrawnCheck(lineWidth: 2, color: Theme.label)
+                            .frame(width: 18, height: 18)
+                            .transition(.opacity)
+                            .accessibilityHidden(true)
+                    }
                 }
-                if noteSaved {
-                    DrawnCheck(lineWidth: 2, color: Theme.label)
-                        .frame(width: 18, height: 18)
-                        .transition(.opacity)
+                if editingNote {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(action: commitNote) {
+                            Text("Guardar")
+                                .titan(.subtitle)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.onTileSelected)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .background(Theme.tileSelected, in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityIdentifier("movement-note-save")
+                    }
                 }
             }
             .titan(.option)
@@ -409,9 +453,11 @@ private struct DetailContent: View {
         do {
             try model.setNote(trimmed.isEmpty ? nil : trimmed, for: movement.id)
             noteSaved = true
-            Task {
+            noteSavedTask?.cancel()
+            noteSavedTask = Task {
                 try? await Task.sleep(for: .seconds(1.4))
-                withAnimation(.easeOut(duration: 0.3)) { noteSaved = false }
+                guard !Task.isCancelled else { return }
+                withAnimation(motion.fade) { noteSaved = false }
             }
         } catch {
             errorTick += 1
@@ -441,9 +487,11 @@ struct DetailGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous)
         VStack(spacing: 0) { content }
             .frame(maxWidth: .infinity)
-            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
+            .background(.white.opacity(0.07), in: shape)
+            .clipShape(shape)
     }
 }
 
@@ -452,18 +500,25 @@ private struct DetailPair<Value: View>: View {
     let key: String
     var divided = false
     @ViewBuilder let value: Value
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             Text(key).foregroundStyle(Theme.label2)
-            Spacer(minLength: 8)
+            if !stacked { Spacer(minLength: 8) }
             value
                 .fontWeight(.medium)
                 .foregroundStyle(Theme.label)
         }
         .titan(.option)
         .fontWeight(.regular)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
+        .padding(.vertical, stacked ? 10 : 6)
         .frame(minHeight: 50)
         .overlay(alignment: .top) {
             if divided {
@@ -481,6 +536,7 @@ private struct DetailAction: View {
     var divided = false
     var bounce = 0
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
@@ -491,14 +547,18 @@ private struct DetailAction: View {
                     .frame(width: 24)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: bounce)
+                    .accessibilityHidden(true)
                 Text(title)
                     .titan(.option)
                     .foregroundStyle(Theme.label)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .contentTransition(.opacity)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }

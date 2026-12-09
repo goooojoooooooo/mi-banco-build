@@ -48,12 +48,13 @@ jobs:
             while IFS= read -r name; do
               expected=$((expected + 1))
               [ "$expected" -eq 1 ] && continue
-              grep -qF "@Parameter(title: \"$name\")" "$file" || fail "@Parameter(title: \"$name\") en $file"
+              grep -qE "@Parameter\(title: \"$name\"[,)]" "$file" || fail "@Parameter(title: \"$name\") en $file"
             done <<< "$names"
             # Ni un parametro de mas ni de menos: cada @Parameter del archivo esta en la lista.
             declared=$(grep -c '@Parameter(title:' "$file" || true)
             [ "$declared" -eq $((expected - 1)) ] || fail "$file declara $declared parametros y la guia espera $((expected - 1))"
           }
+          check_intent guideQuickNoticeIntentNames App/Intents/PassNoticeIntent.swift
           check_intent guideNoticeIntentNames App/Intents/RegisterNoticeIntent.swift
           check_intent guideWalletIntentNames App/Intents/RegisterWalletIntent.swift
           echo ok

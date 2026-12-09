@@ -23,6 +23,7 @@ struct BankLinkView: View {
     @Environment(\.presentationGate) private var gate
     @Environment(\.motion) private var motion
     @Environment(\.cardFlight) private var flight
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppPreferences.self) private var preferences
     /// Tirones 2, ronda 2: montada por la construcción adelantada (`IdleWarmup`): sin efectos fuera de esta vista.
     @Environment(\.warmMount) private var warmMount
@@ -428,9 +429,10 @@ struct BankLinkView: View {
                     Text(bank.displayName)
                         .titan(.cardTitle)
                         .foregroundStyle(Theme.label)
-                        // Igual que el rótulo de la tarjeta que vuela (una línea, mismo ancho): coinciden al posarse.
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        // Igual que el rótulo de la tarjeta que vuela (una línea en tamaño normal; en AX se parte sin cortarse).
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.85 : 0.8)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                 }
                 // Donde se posa el rótulo de la tarjeta que vuela desde Inicio.
                 .cardFlightLabelDestination()
@@ -728,33 +730,39 @@ struct BankLinkView: View {
                 .fadesNearDock()
                 .accessibilityHidden(true)
 
-            if firstFill || !entries.isEmpty {
-                Text("Movimientos")
-                    .titan(.sheetTitle)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Theme.label)
+            Text("Movimientos")
+                .titan(.sheetTitle)
+                .fontWeight(.bold)
+                .foregroundStyle(Theme.label)
+                .padding(.horizontal, Theme.Space.gutter)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("bank-movements-title")
+
+            if firstFill {
+                SkeletonRows(count: 5)
+                    .padding(.top, 14)
+                    .transition(listSwap)
+            } else if entries.isEmpty {
+                Text("Aún no hay movimientos de \(bank.displayName).")
+                    .titan(.callout)
+                    .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.Space.gutter)
                     .padding(.top, 10)
-                    .padding(.bottom, 2)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("bank-movements-title")
-
-                if firstFill {
-                    SkeletonRows(count: 5)
-                        .padding(.top, 14)
-                        .transition(listSwap)
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), isFresh: isFresh(entry),
-                                              onOpen: openMovement)
-                                .motionEntrance(index)
-                        }
+                    .padding(.bottom, 6)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        BankMovementEntry(entry: entry, logoDomain: logoDomain(entry), isFresh: isFresh(entry),
+                                          onOpen: openMovement)
+                            .motionEntrance(index)
                     }
-                    // Cada vez que llegan las filas (también tras el esqueleto) entran una tras otra.
-                    .assemblesOnFirstAppear()
-                    .transition(listSwap)
                 }
+                // Cada vez que llegan las filas (también tras el esqueleto) entran una tras otra.
+                .assemblesOnFirstAppear()
+                .transition(listSwap)
             }
 
             if canConnect || link != nil {
@@ -801,7 +809,7 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.row)
+                        .buttonStyle(RowPressStyle(background: Theme.chipFill))
                         .disabled(connector.isForgetting)
                     }
 
@@ -818,11 +826,12 @@ struct BankLinkView: View {
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.row)
+                        .buttonStyle(RowPressStyle(background: Theme.chipFill))
                         .disabled(connector.isForgetting)
                     }
                 }
                 .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.group, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, Theme.Space.section)
             }

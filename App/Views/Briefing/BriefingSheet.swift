@@ -19,7 +19,6 @@ struct BriefingSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppPreferences.self) private var preferences
@@ -226,6 +225,7 @@ struct BriefingSheet: View {
                         scheduleAnswerRevealCheck()
                     }
                     .onScrollPhaseChange { old, phase in
+                        answerReveal.userDragging = (phase == .interacting)
                         if phase == .interacting { endAnswerReveal() }
                         // El recorrido de una subida ha terminado, llegara o no a su destino.
                         if old == .animating, phase == .idle {
@@ -252,7 +252,7 @@ struct BriefingSheet: View {
                         endAnswerReveal()
                         Task {
                             try? await Task.sleep(for: .milliseconds(180))
-                            withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
+                            withAnimation(motion.calmAnimation(.snap)) {
                                 proxy.scrollTo("assistant-input-anchor", anchor: .center)
                             }
                         }
@@ -277,6 +277,31 @@ struct BriefingSheet: View {
                         }
                     }
                 }
+            } else {
+                VStack(spacing: 16) {
+                    Spacer(minLength: 0)
+                    ProgressView()
+                        .tint(Theme.label2)
+                    Text("Preparando tu resumen…")
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                    Spacer(minLength: 0)
+                    Button {
+                        speaker.stop()
+                        dismiss()
+                    } label: {
+                        Text("Cerrar")
+                            .titan(.option)
+                            .foregroundStyle(Theme.label)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 48)
+                            .background(Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .padding(.bottom, 16)
+                }
+                .padding(.horizontal, Theme.Space.gutter)
             }
 
             // Segunda línea de defensa frente a capturas en segundo plano.
@@ -317,7 +342,6 @@ struct BriefingSheet: View {
         #endif
         // B1: la entrada se da por acabada cuando ha entrado el último bloque (o antes, con un toque).
         .task(id: entranceToken) { await finishEntranceLater(token: entranceToken) }
-        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .sensoryFeedback(Haptics.detent, trigger: feedbackTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -717,7 +741,7 @@ struct BriefingSheet: View {
                     interestCardView(card)
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : Theme.Motion.reveal, value: briefingModel.cards.map(\.id))
+            .animation(motion.calmAnimation(.row), value: briefingModel.cards.map(\.id))
         }
     }
 
@@ -770,7 +794,7 @@ struct BriefingSheet: View {
                 .accessibilityIdentifier("card-like-\(card.topic.rawValue)")
 
                 Button {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.Motion.reveal) {
+                    withAnimation(motion.calmAnimation(.row)) {
                         let saved = briefingModel.recordCardFeedback(
                             .notInterested,
                             for: card,
@@ -891,7 +915,7 @@ struct BriefingSheet: View {
                     } label: {
                         Image(systemName: listener.permissionDenied ? "mic.slash" : (listener.isListening ? "mic.fill" : "mic"))
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(listener.isListening ? Theme.warning : (listener.permissionDenied ? Theme.passive : Theme.label2))
+                            .foregroundStyle(listener.isListening ? Theme.label : (listener.permissionDenied ? Theme.passive : Theme.label2))
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }
@@ -1092,8 +1116,9 @@ struct BriefingSheet: View {
                 Text("Vale")
                     .titan(.cardTitle)
                     .foregroundStyle(Theme.canvas)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 52)
                     .background(Theme.label, in: Capsule())
                     .contentShape(Capsule())
             }
@@ -1187,7 +1212,11 @@ struct BriefingSheet: View {
             inactiveListenCheck = Task { @MainActor [listener] in
                 try? await Task.sleep(for: .seconds(NyxPermissionPrompt.inactiveListenCheckDelay))
                 guard !Task.isCancelled, NyxPermissionPrompt.lastPhase != .active else { return }
+                let wasListening = listener.isListening
                 listener.stop()
+                if wasListening {
+                    AccessibilityNotification.Announcement("Escucha detenida").post()
+                }
             }
         } else if phase == .active {
             inactiveListenCheck?.cancel()
@@ -1228,7 +1257,6 @@ struct BriefingSheet: View {
                 state: model.state,
                 portfolio: portfolio.portfolioForBackup,
                 book: accountBook.book,
-                privateMode: preferences.privateMode,
                 now: AppClock.now
             )
             guard !Task.isCancelled else { return }
@@ -1283,7 +1311,7 @@ struct BriefingSheet: View {
     /// si se está leyendo, la barra ya ha crecido con las barras de voz), la respuesta está enseñada y esto se acaba.
     private func revealAnswerIfCovered() {
         let m = answerReveal
-        guard let trigger = m.trigger else { return }
+        guard let trigger = m.trigger, !m.userDragging else { return }
         // Sin barra (se escribe), sin la medida de ESTA respuesta o con otra en camino, se espera a que lleguen.
         guard !questionFocused, let bar = m.bar, let answer = m.answer, answer.serial == m.answerSerial,
               briefingModel.lastAnswer != nil, !briefingModel.isAnswering else { return }
@@ -1379,8 +1407,10 @@ struct BriefingSheet: View {
         withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
             undoStates[id] = state
         }
+        AccessibilityNotification.Announcement("\(state.confirmationText). Toca Deshacer si quieres volver atrás.").post()
+        let windowSeconds = UIAccessibility.isVoiceOverRunning ? 10 : 5
         undoTasks[id] = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(windowSeconds))
             guard !Task.isCancelled else { return }
             withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
                 undoStates.removeValue(forKey: id)
@@ -1431,6 +1461,8 @@ private final class AnswerRevealMetrics {
     var answerSerial = 0
     /// Ronda 4: el teclado ha empezado a salir y aún no ha acabado de irse (`keyboardWillShow` … `keyboardDidHide`).
     var keyboardUp = false
+    /// El dueño tiene el dedo arrastrando la lista ahora mismo: nunca se desplaza sola mientras arrastra.
+    var userDragging = false
     /// Ronda 4 (R3-1): por qué hay una respuesta por enseñar; nil si no la hay (ya se enseñó, se dejó o nunca la hubo).
     var trigger: AnswerRevealTrigger? {
         didSet {

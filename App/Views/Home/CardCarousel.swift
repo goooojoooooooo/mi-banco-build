@@ -289,6 +289,14 @@ struct CardCarousel: View {
             }
         }
         .accessibilityAction(named: flipAccessibilityActionTitle) { tap(current) }
+        .accessibilityAction(named: "Ver todas las tarjetas") { onFan() }
+        .modifier(SavingsConfirmAccessibilityAction(
+            active: current == .all && snapshot.savings != nil && !snapshot.savingsToConfirm.isEmpty,
+            action: {
+                SavingsQuestionRoute.shared.pending = true
+                onEdit(nil)
+            }
+        ))
         .accessibilityAction(named: primaryAccessibilityActionTitle) {
             if current == .investments {
                 onImportInvestments()
@@ -467,14 +475,19 @@ struct CardCarousel: View {
         }
     }
 
-    /// Solo la tarjeta de delante, por su cara delantera (el reverso tiene sus propios botones), y nunca con Reducir
-    /// movimiento.
+    /// Solo la tarjeta de delante por su cara delantera (el reverso tiene sus propios botones).
+    private func canLongPressForFan(_ card: AccountCard) -> Bool {
+        card == current && flipped != card
+    }
+
+    /// Solo la tarjeta de delante, por su cara delantera, y nunca con Reducir movimiento (con Reducir movimiento
+    /// mantener pulsada abre el abanico directamente sin levantar la tarjeta).
     private func canLift(_ card: AccountCard) -> Bool {
-        !kit.reduce && card == current && flipped != card
+        !kit.reduce && canLongPressForFan(card)
     }
 
     /// El dedo baja o sube sobre la cara delantera de una tarjeta (lo dice el propio botón de la tarjeta). Con el dedo
-    /// 0,42 s encima, la tarjeta se levanta y sigue levantada hasta que el dedo sube; si el carrusel (o la lista)
+    /// 0,30 s encima, la tarjeta se levanta y sigue levantada hasta que el dedo sube; si el carrusel (o la lista)
     /// empieza a deslizarse, el sistema suelta el botón y la tarjeta baja.
     /// A propósito NO es un gesto añadido a la tarjeta: una pulsación larga encadenada con un arrastre, aunque
     /// simultánea, le quitaba al carrusel el deslizamiento hacia atrás (lo pilló la prueba de deslizar en los dos
@@ -485,7 +498,17 @@ struct CardCarousel: View {
         if down {
             // Un nuevo toque siempre limpia cualquier resto de una apertura previa del abanico.
             heldIntoFan = false
-            guard canLift(card) else { return }
+            guard canLongPressForFan(card) else { return }
+            if kit.reduce {
+                liftTimer = Task {
+                    try? await Task.sleep(for: .milliseconds(420))
+                    guard !Task.isCancelled, canLongPressForFan(card), motion.carouselIdle, motion.listIdle else { return }
+                    liftReleasedAt = Date()
+                    heldIntoFan = true
+                    onFan()
+                }
+                return
+            }
             liftTimer = Task {
                 // El umbral de la pulsación larga: tiempo real del dedo (ágil, pero por encima de un toque o deslizamiento).
                 try? await Task.sleep(for: .milliseconds(300))
@@ -633,6 +656,22 @@ struct CardCarousel: View {
     private var spokenLabel: String {
         let hidden = preferences.privateMode
         let position = "\(current.index(in: cards) + 1) de \(cards.count)"
+        let backSummary: String = {
+            guard flipped == current else { return "" }
+            if current == .investments {
+                if let summary = portfolioSummary {
+                    let hasIncomplete = summary.positions.contains { $0.position.costIncomplete }
+                    if summary.costCents == 0 && hasIncomplete {
+                        return ", reverso, coste sin datos"
+                    }
+                    let label = hasIncomplete ? "coste parcial" : "coste"
+                    return ", reverso, \(label) \(spokenAmount(summary.costCents, hidden: hidden))"
+                }
+                return ", reverso"
+            }
+            let spent = snapshot.monthSpent[current] ?? 0
+            return ", reverso, gastado este mes \(spokenAmount(spent, hidden: hidden))"
+        }()
         if current == .investments {
             let missing = portfolioSummary?.missingPrices ?? 0
             let value: String
@@ -653,17 +692,30 @@ struct CardCarousel: View {
                 let kind = gain >= 0 ? "ganancia de" : "pérdida de"
                 return ", \(kind) \(spokenAmount(abs(gain), hidden: false)) desde la compra"
             }()
-            return "Inversiones, \(value), \(positionsText)\(gainPart)\(missingPart), \(position)"
+            return "Inversiones, \(value), \(positionsText)\(gainPart)\(missingPart)\(backSummary), \(position)"
         }
         guard let bank = current.bank else {
             let total = snapshot.total.map { spokenAmount($0, hidden: hidden) } ?? "sin saldo"
             // Con la cuenta remunerada son cuatro cuentas (sale en su línea de «Todo»).
             let accounts = snapshot.savings == nil ? "tres" : "cuatro"
-            return "Todo, \(total) en \(accounts) cuentas, \(position)"
+            return "Todo, \(total) en \(accounts) cuentas\(backSummary), \(position)"
         }
-        guard let info = snapshot.balances[bank] else { return "Cuenta, \(bank.displayName), sin saldo, \(position)" }
+        guard let info = snapshot.balances[bank] else { return "Cuenta, \(bank.displayName), sin saldo\(backSummary), \(position)" }
         let estimate = info.estimated ? ", estimado" : ""
-        return "Cuenta, \(bank.displayName), \(spokenAmount(info.cents, hidden: hidden))\(estimate), \(position)"
+        return "Cuenta, \(bank.displayName), \(spokenAmount(info.cents, hidden: hidden))\(estimate)\(backSummary), \(position)"
+    }
+}
+
+private struct SavingsConfirmAccessibilityAction: ViewModifier {
+    let active: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if active {
+            content.accessibilityAction(named: "Confirmar traspasos de ahorro", action)
+        } else {
+            content
+        }
     }
 }
 

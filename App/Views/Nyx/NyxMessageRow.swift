@@ -66,11 +66,19 @@ struct NyxMessageRow: View {
         .accessibilityIdentifier(containerID ?? "nyx-message-\(entryID)")
     }
 
+    private var pillBackground: Color {
+        isHighlighted ? Theme.chipFill : Theme.raised
+    }
+
     private func undoContent(_ undo: NyxUndoState) -> some View {
-        HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             Text(undo.confirmationText)
                 .titan(.callout)
                 .foregroundStyle(Theme.label2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(action: onUndo) {
@@ -125,7 +133,7 @@ struct NyxMessageRow: View {
                         .foregroundStyle(Theme.label2)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 44)
-                        .background(Theme.raised, in: Capsule())
+                        .background(pillBackground, in: Capsule())
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.pressable)
@@ -179,7 +187,7 @@ struct NyxMessageRow: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                                 .frame(minHeight: 44)
-                                .background(index == 0 ? Theme.label : Theme.raised, in: Capsule())
+                                .background(index == 0 ? Theme.label : pillBackground, in: Capsule())
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.pressable)
@@ -195,7 +203,7 @@ struct NyxMessageRow: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                                 .frame(minHeight: 44)
-                                .background(Theme.raised, in: Capsule())
+                                .background(pillBackground, in: Capsule())
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.pressable)

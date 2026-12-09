@@ -143,7 +143,7 @@ struct SettingsView: View {
                                 .motionEntrance(index)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.row)
+                            .buttonStyle(.groupedRow)
                             .accessibilityIdentifier("settings-bank-\(bank.rawValue)")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
@@ -164,7 +164,7 @@ struct SettingsView: View {
                                 .motionEntrance(BankID.allCases.count)
                                 .environment(\.entrance, entrance)
                             }
-                            .buttonStyle(.row)
+                            .buttonStyle(.groupedRow)
                             .accessibilityIdentifier("settings-prepare-connection")
                             .listRowBackground(Theme.grouped)
                             .listRowSeparatorTint(Theme.separator)
@@ -210,7 +210,7 @@ struct SettingsView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.row)
+                    .buttonStyle(.groupedRow)
                     .accessibilityIdentifier("settings-accounts")
                     .listRowBackground(Theme.grouped)
                     .listRowSeparatorTint(Theme.separator)
@@ -505,7 +505,7 @@ struct SettingsView: View {
         })
     }
 
-    /// "Diagnóstico: datos en grupo compartido · Versión 0.3.0 (3)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
+    /// "Diagnóstico: datos en grupo compartido · Versión 1.0.0 (4)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
     private func diagnostics(slice: SettingsSlice) -> String {
         let place = SharedStore.location == .appGroup ? "grupo compartido" : "carpeta de la app"
         let info = Bundle.main.infoDictionary
@@ -822,12 +822,11 @@ private struct BalanceRowStatusText: View {
                 origin: info.origin,
                 setAt: info.setAt,
                 now: now,
-                calendar: .autoupdatingCurrent
+                calendar: DateText.madridCalendar
             )
         }
         guard let info else { return "Sin saldo todavía" }
-        let calendar = Calendar.current
-        let isToday = calendar.isDateInToday(info.setAt)
+        let isToday = DateText.madridCalendar.isDate(info.setAt, inSameDayAs: now)
         let whenExact = isToday ? "de las \(DateText.time(info.setAt))" : "del \(DateText.day(info.setAt))"
         let whenFrom = isToday ? "de hoy" : "del \(DateText.day(info.setAt))"
         let whenCorrected = isToday ? "hoy" : "el \(DateText.day(info.setAt))"
@@ -917,7 +916,7 @@ private struct SavingsRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.row)
+        .buttonStyle(.groupedRow)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings-savings")
         .listRowBackground(highlighted ? Theme.raised : Theme.grouped)
@@ -1107,11 +1106,10 @@ private struct FluidityDiagnosticsSection: View {
                         Text("Limpiar lecturas")
                             .titan(.meta)
                             .foregroundStyle(Theme.label2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.row)
+                    .buttonStyle(.groupedRow)
                     .accessibilityIdentifier("settings-fluidity-clear")
                     .listRowBackground(Theme.grouped)
                 }

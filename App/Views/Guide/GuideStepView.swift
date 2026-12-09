@@ -23,7 +23,6 @@ struct GuideStepView: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -45,7 +44,7 @@ struct GuideStepView: View {
     private var step: GuideStep { steps[index] }
     private var isLast: Bool { index == steps.count - 1 }
     private var bigText: Bool { typeSize.isAccessibilitySize }
-    private var status: GuideStatus { guideStatus(track, in: model.state, now: Date()) }
+    private var status: GuideStatus { guideStatus(track, in: model.state, now: AppClock.now) }
 
     private var slide: AnyTransition {
         if motion.reduce { return .opacity }
@@ -93,7 +92,7 @@ struct GuideStepView: View {
         .onChange(of: index) { _, now in preferences.setGuideStep(track, now) }
         .onChange(of: status) { old, new in
             if case .notYet = old, case .working = new {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.Motion.reveal) { firstNoticeSeen = true }
+                withAnimation(motion.calmAnimation(.row)) { firstNoticeSeen = true }
             }
         }
         .sensoryFeedback(trigger: firstNoticeSeen) { _, seen in seen ? SensoryFeedback.success : nil }
@@ -148,7 +147,7 @@ struct GuideStepView: View {
             GuideStepStack(visible: visibleHeight, accessibility: bigText) {
                 GuideIllustrationView(step: step, track: track, fitted: true)
                     .opacity(drawingHidden ? 0 : 1)
-                    .animation(reduceMotion ? .easeOut(duration: 0.15) : nil, value: drawingHidden)
+                    .animation(motion.reduce ? motion.fade : nil, value: drawingHidden)
                     .accessibilityIdentifier("guide-drawing")
                     .accessibilityHidden(drawingHidden)
                     .onGeometryChange(for: Bool.self) { $0.size.height < 1 } action: { drawingHidden = $0 }
@@ -229,7 +228,7 @@ struct GuideStepView: View {
         Button {
             // Un solo muelle de 0,42 s (G28): el dibujo se encoge y se apaga, lo imprescindible sube y la ayuda aparece;
             // cerrar es exactamente lo contrario. Con Reducir movimiento: nada se desliza, solo fundido cruzado.
-            withAnimation(reduceMotion ? nil : Theme.Motion.reveal) {
+            withAnimation(motion.calmAnimation(.row)) {
                 helpOpen.toggle()
             }
         } label: {
@@ -258,8 +257,8 @@ struct GuideStepView: View {
             .padding(Theme.Space.row)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.grouped, in: RoundedRectangle(cornerRadius: Theme.Radius.field, style: .continuous))
-            .modifier(ReducedMotionCrossFade(active: reduceMotion))
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            .modifier(ReducedMotionCrossFade(active: motion.reduce))
+            .transition(motion.reduce ? .opacity : .opacity.combined(with: .move(edge: .top)))
             .accessibilityIdentifier("guide-help-text")
     }
 
@@ -282,7 +281,7 @@ struct GuideStepView: View {
                 guard let url = URL(string: "shortcuts://") else { return }
                 // El sistema avisa si no ha podido abrirla (por ejemplo, si no está instalada).
                 openURL(url) { accepted in
-                    if !accepted { withAnimation(reduceMotion ? nil : Theme.Motion.quick) { shortcutsUnavailable = true } }
+                    if !accepted { withAnimation(motion.calmAnimation(.snap)) { shortcutsUnavailable = true } }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -323,7 +322,7 @@ struct GuideStepView: View {
                 .buttonStyle(.pressable)
                 .accessibilityIdentifier("guide-next")
             }
-            .animation(reduceMotion ? nil : Theme.Motion.quick, value: index > 0)
+            .animation(motion.calmAnimation(.snap), value: index > 0)
         }
         .padding(.horizontal, Theme.Space.gutter)
         .padding(.top, Theme.Space.row)

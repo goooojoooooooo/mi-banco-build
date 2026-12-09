@@ -96,6 +96,7 @@ struct CategoryDetailView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .keepsTabBarExpanded()
         .assemblesOnFirstAppear()
     }
 

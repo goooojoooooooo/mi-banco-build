@@ -174,7 +174,7 @@ struct FillBar: View {
                     return
                 }
                 withAnimation(motion.calmAnimation(.row)) { warned = true }
-                pulse += 1
+                if motion.richEffects { pulse += 1 }
                 warnCount += 1
                 onWarn?()
             }

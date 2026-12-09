@@ -30,7 +30,7 @@ struct GuideView: View {
                 NavigationLink {
                     GuideStepView(track: track, model: model, resume: preferences.guideResume(track))
                 } label: {
-                    GuideTrackRow(track: track, status: guideStatus(track, in: model.state, now: Date()),
+                    GuideTrackRow(track: track, status: guideStatus(track, in: model.state, now: AppClock.now),
                                   resumeIndex: preferences.guideResume(track))
                 }
                 .accessibilityIdentifier("guide-track-\(track.rawValue)")
@@ -53,7 +53,8 @@ private struct GuideTrackRow: View {
                     Text(track.title).titan(.option).foregroundStyle(Theme.label)
                     if track.isOptional {
                         Text("Opcional")
-                            .font(.system(.caption2, weight: .semibold))
+                            .titan(.meta)
+                            .fontWeight(.semibold)
                             .foregroundStyle(Theme.label2)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)

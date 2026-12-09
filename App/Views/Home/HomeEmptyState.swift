@@ -3,6 +3,7 @@ import SwiftUI
 /// Sin saldos todavía: una tarjeta «Todo» vacía (el mismo material, sin cifras) y un único paso a seguir.
 struct HomeEmptyState: View {
     let openSettings: () -> Void
+    @ScaledMetric(relativeTo: .largeTitle) private var emptyDashSize: CGFloat = 50
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -10,7 +11,7 @@ struct HomeEmptyState: View {
                 Text("Todo").titan(.cardTitle)
                 Spacer(minLength: 24)
                 Text("— €")
-                    .font(.system(size: 50, weight: .semibold))
+                    .font(.system(size: min(emptyDashSize, 68), weight: .semibold))
                     .foregroundStyle(Theme.card2.opacity(0.5))
                     .accessibilityHidden(true)
             }
@@ -33,13 +34,14 @@ struct HomeEmptyState: View {
                     .foregroundStyle(Theme.label2)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(action: openSettings) {
-                    Text("Ir a ajustes")
+                    Text("Ir a Ajustes")
                         .titan(.option)
                         .fontWeight(.semibold)
                         .foregroundStyle(.black)
                         .padding(.horizontal, 24)
                         .frame(minHeight: 48)
                         .background(.white, in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.pressable)
                 .padding(.top, Theme.Space.row)

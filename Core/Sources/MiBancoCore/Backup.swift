@@ -170,12 +170,13 @@ public func movementsCSV(_ state: LedgerState, now: Date, calendar: Calendar) ->
     let sorted = state.movements.sorted { $0.date != $1.date ? $0.date < $1.date : $0.id.uuidString < $1.id.uuidString }
     for m in sorted {
         let category = categoryOf(m, in: state, subscriptionKeys: keys)?.displayName ?? ""
+        let merchantText = m.bankMerchant != nil ? (m.displayMerchant ?? m.merchant ?? "") : (m.merchant ?? "")
         let fields = [
             datePart(m.date, calendar: calendar),
             csvTime(of: m, calendar: calendar),
             csvText(m.bank.displayName),
             m.kind == .payment ? "Pago" : "Ingreso",
-            csvText(m.displayMerchant ?? ""),
+            csvText(merchantText),
             csvText(category),
             csvAmount(m.amountCents),
             csvText(m.note ?? ""),

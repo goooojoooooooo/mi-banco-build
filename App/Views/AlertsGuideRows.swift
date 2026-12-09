@@ -7,7 +7,8 @@ import MiBancoCore
 struct AlertsGuideRows: View {
     let model: LedgerModel
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
+    @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 44
     @State private var testState: TestState = .idle
     @State private var islandState: IslandState = .idle
     @State private var islandResetTask: Task<Void, Never>?
@@ -28,13 +29,14 @@ struct AlertsGuideRows: View {
 
             VStack(alignment: .leading, spacing: Theme.Space.tight) {
                 Text("Cuando termines, pruébalo:")
-                    .font(Theme.font(.footnote))
+                    .titan(.meta)
                     .foregroundStyle(Theme.label2)
                 // Se transforma: cápsula "Probar aviso" → círculo con indicador → ✓ trazado → vuelve.
                 Button {
                     Task { await sendTest() }
                 } label: {
                     let collapsed = testState == .sending || showsCheck
+                    let pillHeight = min(max(buttonHeight, 44), 68)
                     ZStack {
                         if testState == .sending {
                             ProgressView()
@@ -47,21 +49,24 @@ struct AlertsGuideRows: View {
                         } else {
                             Label("Probar aviso", systemImage: "paperplane")
                                 .labelStyle(.titleAndIcon)
-                                .font(Theme.font(.body, weight: .semibold))
+                                .titan(.option)
+                                .fontWeight(.semibold)
                                 .foregroundStyle(.black)
-                                .fixedSize()
+                                .fixedSize(horizontal: false, vertical: true)
                                 .transition(.opacity)
                         }
                     }
-                    .frame(width: collapsed ? 44 : nil, height: 44)
+                    .frame(width: collapsed ? pillHeight : nil, minHeight: pillHeight)
                     .padding(.horizontal, collapsed ? 0 : 20)
+                    .padding(.vertical, collapsed ? 0 : 8)
                     .background(.white, in: Capsule())
-                    .animation(reduceMotion ? nil : Theme.Motion.morph, value: collapsed)
-                    .animation(.easeOut(duration: 0.2), value: testState)
+                    .contentShape(Capsule())
+                    .animation(motion.calmAnimation(.row), value: collapsed)
+                    .animation(motion.fade, value: testState)
                 }
                 .buttonStyle(.pressable)
-                .disabled(testState == .sending)
-                .accessibilityLabel(testState == .sending ? "Enviando aviso de prueba" : "Probar aviso")
+                .disabled(testState == .sending || showsCheck)
+                .accessibilityLabel(testState == .sending ? "Enviando aviso de prueba" : showsCheck ? "Aviso de prueba enviado" : "Probar aviso")
                 .padding(.vertical, Theme.Space.tight)
                 #if DEBUG
                 .background(alignment: .topLeading) {
@@ -87,13 +92,16 @@ struct AlertsGuideRows: View {
                         } else {
                             Image(systemName: islandState == .active ? "xmark.circle" : "rectangle.inset.filled.and.person.filled")
                                 .font(.system(size: 15, weight: .semibold))
+                                .accessibilityHidden(true)
                         }
                         Text(islandState == .active ? "Quitar Isla Dinámica" : "Probar Isla Dinámica")
-                            .font(Theme.font(.body, weight: .medium))
+                            .titan(.option)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(Theme.label)
                     .padding(.horizontal, 18)
-                    .frame(minHeight: 44)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: min(max(buttonHeight, 44), 68))
                     .background(Theme.raised, in: Capsule())
                     .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
                     .contentShape(Capsule())
@@ -109,7 +117,7 @@ struct AlertsGuideRows: View {
             case .sent:
                 Label {
                     Text("Aviso de prueba enviado. Mantenlo pulsado para verlo en grande.")
-                        .font(Theme.font(.footnote))
+                        .titan(.meta)
                         .foregroundStyle(Theme.label2)
                 } icon: {
                     Image(systemName: "checkmark.circle")
@@ -119,7 +127,7 @@ struct AlertsGuideRows: View {
                 .listRowBackground(Theme.grouped)
             case .denied:
                 Text("Activa las notificaciones de \(AppIdentity.displayName) en Ajustes del iPhone.")
-                    .font(Theme.font(.footnote))
+                    .titan(.meta)
                     .foregroundStyle(Theme.warning)
                     .transition(.opacity)
                     .listRowBackground(Theme.grouped)
@@ -139,7 +147,7 @@ struct AlertsGuideRows: View {
             case .active:
                 Label {
                     Text("Isla Dinámica activa unos 25 s. Mantén pulsada la isla arriba o bloquea el iPhone para verla.")
-                        .font(Theme.font(.footnote))
+                        .titan(.meta)
                         .foregroundStyle(Theme.label2)
                 } icon: {
                     Image(systemName: "checkmark.circle")
@@ -149,7 +157,7 @@ struct AlertsGuideRows: View {
                 .listRowBackground(Theme.grouped)
             case .disabled:
                 Text("Activa «Actividades en directo» para \(AppIdentity.displayName) en Ajustes del iPhone.")
-                    .font(Theme.font(.footnote))
+                    .titan(.meta)
                     .foregroundStyle(Theme.warning)
                     .transition(.opacity)
                     .listRowBackground(Theme.grouped)
@@ -163,7 +171,7 @@ struct AlertsGuideRows: View {
                 .listRowBackground(Theme.grouped)
             case .failed:
                 Text("No se pudo abrir la Isla Dinámica. Comprueba que instalaste \(AppIdentity.displayName) manteniendo las extensiones en SideStore.")
-                    .font(Theme.font(.footnote))
+                    .titan(.meta)
                     .foregroundStyle(Theme.warning)
                     .transition(.opacity)
                     .listRowBackground(Theme.grouped)
@@ -171,8 +179,8 @@ struct AlertsGuideRows: View {
                 EmptyView()
             }
         }
-        .animation(reduceMotion ? nil : Theme.Motion.quick, value: testState)
-        .animation(reduceMotion ? nil : Theme.Motion.quick, value: islandState)
+        .animation(motion.calmAnimation(.snap), value: testState)
+        .animation(motion.calmAnimation(.snap), value: islandState)
         .sensoryFeedback(trigger: testState) { _, new in
             switch new {
             case .sent: SensoryFeedback.success
@@ -230,9 +238,11 @@ struct AlertsGuideRows: View {
         }
         guard status == .authorized || status == .provisional || status == .ephemeral else {
             testState = .denied
+            AccessibilityNotification.Announcement("No tienes activadas las notificaciones de \(AppIdentity.displayName).").post()
             return
         }
         let payload = makeTestPayload()
+        let multiple = payload.balances.count > 1 || model.snapshot.savings != nil
         // Un céntimo más antes del "pago" de prueba y extras reales/de muestra para que la franja Titanio salga llena.
         // Solo el aviso local (`movementAlertPlan`): la Isla Dinámica tiene su propio botón para no duplicar en bloqueo.
         let plan = movementAlertPlan(isTest: true, activityAlreadyShowing: false)
@@ -242,6 +252,8 @@ struct AlertsGuideRows: View {
             estimated: payload.estimated,
             balances: payload.balances,
             previousBalance: payload.current.map { $0 + 1 },
+            totalCents: payload.total,
+            hasMultipleBalances: multiple,
             merchantMonth: payload.merchantMonth,
             todaySpentCents: payload.todaySpentCents,
             isTest: true,
@@ -252,6 +264,7 @@ struct AlertsGuideRows: View {
         #endif
         testState = .sent
         showsCheck = true
+        AccessibilityNotification.Announcement("Aviso de prueba enviado.").post()
         try? await Task.sleep(for: .seconds(2))
         showsCheck = false
     }
@@ -274,7 +287,7 @@ struct AlertsGuideRows: View {
             total: payload.total,
             todaySpentCents: payload.todaySpentCents,
             merchantMonth: payload.merchantMonth,
-            hasMultipleBalances: payload.balances.count > 1
+            hasMultipleBalances: payload.balances.count > 1 || model.snapshot.savings != nil
         )
         switch result {
         case .active:

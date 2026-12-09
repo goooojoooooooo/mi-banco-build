@@ -215,7 +215,7 @@ struct LockView: View {
                 .multilineTextAlignment(.center)
             Text(LockAuthPolicy.disableConfirmationMessage)
                 .titan(.callout)
-                .foregroundStyle(Theme.label)
+                .foregroundStyle(Theme.label2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("lock-disable-confirmation-message")
@@ -280,10 +280,12 @@ struct LockView: View {
     }
 
     /// SEC-08: desactiva el bloqueo de Onyx a conciencia y solo entonces deja pasar limpiamente.
+    /// Si el desbloqueo se rechaza (p. ej. la app pasó a segundo plano en el instante), el bloqueo no se apaga.
     private func disableLockAndUnlock() {
         guard !leaving else { return }
-        disableLock()
-        unlockWithFade()
+        if unlockWithFade() {
+            disableLock()
+        }
     }
 
     /// Solo en primer plano y una vez por bloqueo; si se cancela, queda el botón.
@@ -473,36 +475,42 @@ struct LockFace<Mark: View, Action: View>: View {
     @Environment(\.launchAnchor) private var anchor
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            mark
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor?.lockMarkFrame = $0 }
-            Text(AppIdentity.displayName)
-                .modifier(NameSpread(spread: nameSpread))
-                .titan(.sheetTitle)
-                .foregroundStyle(Theme.label)
-                .opacity(nameOpacity)
-                .modifier(DrawnOpacityProbe(opacity: textsAway ? 0 : 1, mark: .lockTextsGone))
-                .animation(awayAnimation, value: textsAway)
-                .padding(.top, Theme.Space.gutter)
-                .accessibilityAddTraits(.isHeader)
-            Text("Tu dinero, solo para ti.")
-                .titan(.callout)
-                .foregroundStyle(Theme.label2)
-                .multilineTextAlignment(.center)
-                .padding(.top, 6)
-                .opacity(taglineOpacity)
-                .opacity(textsAway ? 0 : 1)
-                .animation(awayAnimation, value: textsAway)
-            Spacer()
-            action
-                .opacity(textsAway ? 0 : 1)
-                .offset(y: textsAway ? awayDrop : 0)
-                .animation(awayAnimation, value: textsAway)
-                .padding(.horizontal, Theme.Space.gutter + 8)
-                .padding(.bottom, Theme.Space.gutter)
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 24)
+                    mark
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor?.lockMarkFrame = $0 }
+                    Text(AppIdentity.displayName)
+                        .modifier(NameSpread(spread: nameSpread))
+                        .titan(.sheetTitle)
+                        .foregroundStyle(Theme.label)
+                        .opacity(nameOpacity)
+                        .modifier(DrawnOpacityProbe(opacity: textsAway ? 0 : 1, mark: .lockTextsGone))
+                        .animation(awayAnimation, value: textsAway)
+                        .padding(.top, Theme.Space.gutter)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Tu dinero, solo para ti.")
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6)
+                        .opacity(taglineOpacity)
+                        .opacity(textsAway ? 0 : 1)
+                        .animation(awayAnimation, value: textsAway)
+                    Spacer(minLength: 24)
+                    action
+                        .opacity(textsAway ? 0 : 1)
+                        .offset(y: textsAway ? awayDrop : 0)
+                        .animation(awayAnimation, value: textsAway)
+                        .padding(.horizontal, Theme.Space.gutter + 8)
+                        .padding(.bottom, Theme.Space.gutter)
+                }
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity)
     }
 }
 

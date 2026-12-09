@@ -10,7 +10,6 @@ struct BudgetsView: View {
     var prefill: BudgetPrefillRequest? = nil
 
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -69,6 +68,7 @@ struct BudgetsView: View {
             .background(Theme.canvas.ignoresSafeArea())
             .navigationTitle("Presupuestos")
             .navigationBarTitleDisplayMode(.large)
+            .keepsTabBarExpanded()
             .assemblesOnFirstAppear()
             .onAppear {
                 restoreDrafts()
@@ -100,7 +100,7 @@ struct BudgetsView: View {
             savedFlash.remove(scope)
             texts[scope] = draft
             dirty.insert(scope)
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
+            withAnimation(motion.calmAnimation(.snap)) { errors[scope] = Self.saveFailedText }
             errorTick += 1
         }
         .onDisappear {
@@ -168,7 +168,7 @@ struct BudgetsView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(minHeight: 64)
-        .animation(reduceMotion ? nil : Theme.Motion.reveal, value: status != nil)
+        .animation(motion.calmAnimation(.row), value: status != nil)
         .motionEntrance(index, rise: 10)
     }
 
@@ -272,7 +272,7 @@ struct BudgetsView: View {
         case .set(let value):
             cents = value
         case .invalid:
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.invalidText }
+            withAnimation(motion.calmAnimation(.snap)) { errors[scope] = Self.invalidText }
             errorTick += 1
             model.budgetDrafts[scope] = text
             return
@@ -293,7 +293,7 @@ struct BudgetsView: View {
             refresh(scope)
             flashSaved(scope)
         } catch {
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { errors[scope] = Self.saveFailedText }
+            withAnimation(motion.calmAnimation(.snap)) { errors[scope] = Self.saveFailedText }
             errorTick += 1
             // Lo escrito se queda aunque se salga de la pantalla (se recupera en `restoreDrafts`).
             model.budgetDrafts[scope] = text

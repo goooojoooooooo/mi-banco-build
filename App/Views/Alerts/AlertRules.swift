@@ -181,7 +181,7 @@ private struct MorningTimeRow: View {
 
     @State private var expanded = false
     @State private var errorTick = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.presentationGate) private var gate
 
@@ -219,7 +219,7 @@ private struct MorningTimeRow: View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 guard scenePhase == .active, gate?.isLocked != true else { return }
-                withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
+                withAnimation(motion.calmAnimation(.snap)) {
                     expanded.toggle()
                 }
             } label: {
@@ -240,7 +240,7 @@ private struct MorningTimeRow: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.row)
+            .buttonStyle(.groupedRow)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Hora del resumen, \(formattedTime)")
             .accessibilityIdentifier("morning-briefing-time")
@@ -259,7 +259,7 @@ private struct MorningTimeRow: View {
         .padding(.leading, 60)
         .padding(.trailing, 16)
         .padding(.bottom, 10)
-        .animation(reduceMotion ? nil : Theme.Motion.quick, value: canShowWheel)
+        .animation(motion.calmAnimation(.snap), value: canShowWheel)
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { expanded = false }
         }
@@ -272,7 +272,7 @@ private struct MorningTimeRow: View {
     private static func date(fromMinutes minutes: Int) -> Date {
         let cal = DateText.madridCalendar
         let valid = (0..<1_440).contains(minutes) ? minutes : defaultMorningBriefingMinutes
-        let today = cal.startOfDay(for: Date())
+        let today = cal.startOfDay(for: AppClock.now)
         return cal.date(bySettingHour: valid / 60, minute: valid % 60, second: 0, of: today) ?? today
     }
 }
@@ -322,7 +322,7 @@ private struct ThresholdRow: View {
                     .focused($focused)
                     .onSubmit(commit)
                     .padding(.horizontal, 10)
-                    .frame(minWidth: 96, maxWidth: 128, minHeight: 40)
+                    .frame(minWidth: 96, maxWidth: 128, minHeight: 44)
                     .background(Theme.fieldFill.opacity(focused ? 1 : 0), in: .rect(cornerRadius: Theme.Radius.field))
                     .animation(motion.calmAnimation(.pressIn), value: focused)
                     .accessibilityLabel(title)
@@ -420,7 +420,7 @@ private struct ThresholdRow: View {
 /// el botón se transforma en ✓ y la fila se va.
 struct MutedMerchantsView: View {
     let model: LedgerModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @State private var errorTick = 0
 
     var body: some View {
@@ -450,7 +450,7 @@ struct MutedMerchantsView: View {
                         ForEach(Array(list.enumerated()), id: \.element.id) { index, merchant in
                             MutedRow(merchant: merchant, isLast: index == list.count - 1) { unmute(merchant) }
                                 .staggeredEntrance(index)
-                                .transition(reduceMotion
+                                .transition(motion.reduce
                                     ? AnyTransition.opacity
                                     : AnyTransition.opacity.combined(with: AnyTransition.scale(scale: 0.96)))
                         }
@@ -466,7 +466,7 @@ struct MutedMerchantsView: View {
                         .padding(.top, 8)
                 }
             }
-            .animation(reduceMotion ? Animation.easeOut(duration: 0.2) : Theme.Motion.reveal, value: list.map(\.id))
+            .animation(motion.calmAnimation(.row), value: list.map(\.id))
             .padding(.bottom, Theme.Space.section)
         }
         .scrollIndicators(.hidden)
@@ -491,16 +491,24 @@ private struct MutedRow: View {
     let onUnmute: () -> Void
 
     @State private var done = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 14) {
-            MerchantTile(image: logo, symbol: "storefront", size: 34)
-            Text(merchant.name)
-                .titan(.option)
-                .foregroundStyle(Theme.label)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            HStack(spacing: 14) {
+                MerchantTile(image: logo, symbol: "storefront", size: 34)
+                Text(merchant.name)
+                    .titan(.option)
+                    .foregroundStyle(Theme.label)
+                    .lineLimit(stacked ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: stacked)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Button(action: tap) {
                 ZStack {
                     if done {
@@ -511,22 +519,23 @@ private struct MutedRow: View {
                         Text("Volver a avisar")
                             .titan(.captionStrong)
                             .foregroundStyle(Theme.canvas)
-                            .lineLimit(1)
-                            .fixedSize()
+                            .lineLimit(stacked ? nil : 1)
+                            .fixedSize(horizontal: !stacked, vertical: true)
                             .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, done ? 0 : 14)
-                .frame(width: done ? 32 : nil, height: 32)
+                .padding(.vertical, 8)
+                .frame(minWidth: done ? 44 : nil, minHeight: 44)
                 .background(Theme.label, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .contentShape(Capsule())
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(done)
             .accessibilityLabel("Volver a avisar de \(merchant.name)")
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, stacked ? 10 : 6)
         .frame(minHeight: 60)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 64).opacity(isLast ? 0 : 1)
@@ -540,9 +549,9 @@ private struct MutedRow: View {
 
     /// Cápsula -> círculo con ✓ -> la fila se va.
     private func tap() {
-        withAnimation(reduceMotion ? nil : Theme.Motion.morph) { done = true }
+        withAnimation(motion.calmAnimation(.row)) { done = true }
         Task {
-            try? await Task.sleep(for: .milliseconds(reduceMotion ? 150 : 650))
+            try? await Task.sleep(for: .milliseconds(motion.reduce ? 150 : 650))
             onUnmute()
         }
     }

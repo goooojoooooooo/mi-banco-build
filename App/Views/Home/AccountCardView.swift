@@ -83,6 +83,7 @@ struct AccountCardView: View {
                 card: card,
                 balances: balances,
                 links: links,
+                savingsCents: savingsCents,
                 monthSpent: monthSpent,
                 portfolioSummary: portfolioSummary,
                 portfolioLastImport: portfolioLastImport,
@@ -262,6 +263,7 @@ private struct CardFront: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.motion) private var motion
+    @ScaledMetric(relativeTo: .largeTitle) private var emptyDashSize: CGFloat = 50
     /// Llega dinero: la cifra grande en verde 1,3 s (lo decide `ArrivalHeroEffect`).
     @State private var glowing = false
     /// La ficha del cambio de hoy (Inversiones) ya ha entrado.
@@ -282,7 +284,7 @@ private struct CardFront: View {
                 } else {
                     // Sin saldo o sin precios: una raya, nunca "0,00 €".
                     Text("—")
-                        .font(.system(size: 50, weight: .semibold))
+                        .font(.system(size: min(emptyDashSize, 68), weight: .semibold))
                         .foregroundStyle(secondary)
                         .accessibilityLabel(card == .investments ? "Sin precio" : "Sin saldo")
                 }
@@ -549,6 +551,7 @@ private struct CardBack: View {
     let card: AccountCard
     let balances: [BankID: BalanceInfo]
     let links: [BankID: BankLinkInfo]
+    var savingsCents: Int? = nil
     let monthSpent: Int
     let portfolioSummary: PortfolioSummary?
     let portfolioLastImport: Date?
@@ -562,6 +565,8 @@ private struct CardBack: View {
     @Environment(\.motion) private var motion
     @State private var refreshing = false
     @State private var refreshedCheck = false
+    @State private var refreshFailed = false
+    @State private var refreshErrorTick = 0
 
     private var secondary: Color { contrast == .increased ? Theme.card2High : Theme.card2 }
 
@@ -575,8 +580,10 @@ private struct CardBack: View {
                 } else if let bank = card.bank {
                     BankLogo(bank: bank, size: 30)
                     Text(bank.displayName).titan(.cardTitle)
-                } else {
+                } else if savingsCents == nil {
                     Text("Tus tres cuentas").titan(.cardTitle)
+                } else {
+                    Text("Tus cuatro cuentas").titan(.cardTitle)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.uturn.backward")
@@ -621,6 +628,7 @@ private struct CardBack: View {
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, minHeight: CarouselMetrics.minHeight, maxHeight: .infinity, alignment: .topLeading)
         .background(CardSurface(material: card.material, moves: false))
+        .sensoryFeedback(Haptics.error, trigger: refreshErrorTick)
     }
 
     private func liveBankStatus(now: Date) -> BankStatusLines? {
@@ -654,16 +662,16 @@ private struct CardBack: View {
                             DrawnCheck(lineWidth: 2, color: Theme.onTileSelected)
                                 .frame(width: 14, height: 14)
                                 .transition(.opacity)
-                                .accessibilityLabel("Actualizado")
+                                .accessibilityHidden(true)
                                 .accessibilityIdentifier("bank-card-refreshed")
                         }
-                        Text(refreshedCheck ? "Actualizado" : "Actualizar")
+                        Text(isSyncing ? "Actualizando…" : refreshedCheck ? "Actualizado" : refreshFailed ? "No se pudo actualizar" : "Actualizar")
                             .titan(.option)
                             .foregroundStyle(Theme.onTileSelected)
                     }
                     .padding(.horizontal, 16)
                     .frame(minHeight: 44)
-                    .background(Theme.tileSelected, in: Capsule())
+                    .background(refreshFailed ? Theme.warning : Theme.tileSelected, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.pressable)
@@ -679,7 +687,7 @@ private struct CardBack: View {
                         ProgressView()
                             .tint(Theme.onTileSelected)
                             .controlSize(.small)
-                        Text("Actualizar")
+                        Text("Actualizando…")
                             .titan(.option)
                             .foregroundStyle(Theme.onTileSelected)
                     }
@@ -711,9 +719,18 @@ private struct CardBack: View {
     private func refreshConnectedBank(_ bank: BankID) {
         guard !refreshing, !BankSyncStatus.shared.running.contains(bank) else { return }
         refreshing = true
+        refreshFailed = false
         Task {
-            _ = await BankSync.shared.refresh(trigger: .manual, only: bank)
+            let outcomes = await BankSync.shared.refresh(trigger: .manual, only: bank)
             refreshing = false
+            if case .failed = outcomes[bank] {
+                refreshErrorTick += 1
+                withAnimation(motion.calmAnimation(.snap)) { refreshFailed = true }
+                AccessibilityNotification.Announcement("No se pudo actualizar \(bank.displayName)").post()
+                try? await Task.sleep(for: .seconds(2.5))
+                withAnimation(motion.fade) { refreshFailed = false }
+                return
+            }
             withAnimation(motion.calmAnimation(.snap)) { refreshedCheck = true }
             // Tiempo de lectura (real), no de una animación.
             try? await Task.sleep(for: .seconds(2.0))

@@ -115,8 +115,8 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
                 shop: true
             )
             #expect(face.headline == "Pago")
-            #expect(!face.headline.contains(where: \.isNumber))
-            #expect(!face.spokenExtras.contains(where: \.isNumber))
+            #expect(!face.headline.contains { $0.isNumber })
+            #expect(!face.spokenExtras.contains { $0.isNumber })
         }
     }
 
@@ -184,7 +184,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         #expect(parseAmountToCents("19.99 eur") == 1_999)
 
         var ledger = Ledger()
-        let outcome = ledger.ingest(.wallet(bank: .rev, amountText: "0,00 €", merchant: "Apple"), now: madrid(2026, 11, 20, 10))
+        let outcome = ledger.ingest(.wallet(bank: .rev, amount: "0,00 €", merchant: "Apple"), now: madrid(2026, 11, 20, 10))
         #expect(outcome == .ignored)
         #expect(ledger.state.movements.isEmpty)
         #expect(ledger.state.unread.isEmpty)
@@ -257,7 +257,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         )
         let state = LedgerState(movements: [base, second, tabFormula])
 
-        let hits = searchMovements(in: state, query: "Spotify")
+        let hits = searchMovements(state.movements, query: "Spotify")
         #expect(hits.count == 2)
 
         let subs = detectSubscriptions(in: state.movements, now: madrid(2026, 11, 20), calendar: madridCal)
@@ -297,7 +297,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
             merchant: "Carlos Pérez", amountCents: 45_000, bank: .rev, hidden: true, counterparty: .person
         )
         #expect(!reminder.title.contains("Carlos"))
-        #expect(!reminder.title.contains(where: \.isNumber))
+        #expect(!reminder.title.contains { $0.isNumber })
 
         // 3. Nyx shortfall marca merchantIsShop == false para personas
         let obs = nyxMoneyObservations(
@@ -346,10 +346,10 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
             source: .notification, date: madrid(2026, 11, 20), isShop: false, personPayment: true
         )
 
-        #expect(categoryOf(zettleCafe, in: state) == .comerFuera)
-        #expect(categoryOf(sqBakery, in: state) == .comerFuera)
-        #expect(categoryOf(reciboLuz, in: state) == .casa)
-        #expect(categoryOf(mariLuz, in: state) == .personas)
+        #expect(categoryOf(zettleCafe, in: state, subscriptionKeys: []) == .comerFuera)
+        #expect(categoryOf(sqBakery, in: state, subscriptionKeys: []) == .comerFuera)
+        #expect(categoryOf(reciboLuz, in: state, subscriptionKeys: []) == .casa)
+        #expect(categoryOf(mariLuz, in: state, subscriptionKeys: []) == .personas)
     }
 
     @Test func ownPocketTransfersExcludedFromSpendingWithoutTouchingSavings() {
@@ -409,7 +409,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         )
         for line in answer.lines {
             let closedText = render(line.shownParts(hidden: true), .masked)
-            #expect(!closedText.contains(where: \.isNumber), "No puede haber dígitos con el ojo cerrado: \(closedText)")
+            #expect(!closedText.contains { $0.isNumber }, "No puede haber dígitos con el ojo cerrado: \(closedText)")
         }
     }
 

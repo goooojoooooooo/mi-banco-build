@@ -61,7 +61,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         let data = try encodeBackup(state, exportedAt: madrid(2026, 11, 20, 9))
         let restored = try decodeBackup(data)
         let savings = try #require(restored.ledger.savings)
-        #expect(savings.baselineCents == 1_000_000_000_000)
+        #expect(savings.baselineCents == 100_000_000_000)
         #expect(savings.annualRateBasisPoints == 10_000)
         #expect(savings.baselineAt >= Date(timeIntervalSince1970: 946_684_800))
 
@@ -334,7 +334,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
             source: .notification, date: madrid(2026, 11, 20), isShop: true
         )
         let sqBakery = Movement(
-            bank: .rev, amountCents: -650, merchant: "SQ *Panaderia Sol", kind: .payment,
+            bank: .rev, amountCents: -650, merchant: "SQ *Cafe Sol", kind: .payment,
             source: .notification, date: madrid(2026, 11, 20), isShop: true
         )
         let reciboLuz = Movement(

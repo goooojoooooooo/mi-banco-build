@@ -484,7 +484,7 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         c.host = "live-activity"
         let liveURL = try #require(c.url)
         #expect(!isBankCallbackURL(liveURL))
-        #expect(!shouldHandleIncomingBankCallback(liveURL, pending: .valid))
+        #expect(!shouldHandleIncomingBankCallback(liveURL, pending: .valid(.rev)))
 
         let trCSV = """
         Trade Republic Export

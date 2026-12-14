@@ -1099,7 +1099,15 @@ final class LedgerModel {
         let trRows: [TradeRepublicRow]
         let trInvestmentsFailed: Bool
         if bank == .tr {
-            if let table = try? CSVTable.parse(data), let rows = try? parseTradeRepublicExport(table, calendar: cal) {
+            let rawTable = try? CSVTable.parse(data)
+            let table: CSVTable? = {
+                if let rawTable, StatementFormat.detect(rawTable) == .tradeRepublic { return rawTable }
+                if let skipped = try? CSVTable.parseSkippingPreamble(data, matching: {
+                    StatementFormat.detect(CSVTable(headers: $0, rows: [])) == .tradeRepublic
+                }) { return skipped }
+                return rawTable
+            }()
+            if let table, let rows = try? parseTradeRepublicExport(table, calendar: cal) {
                 trRows = rows
                 trInvestmentsFailed = false
             } else {

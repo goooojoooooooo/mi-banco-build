@@ -65,7 +65,7 @@ struct BankLinkView: View {
     /// El movimiento que acaba de llegar con la pantalla a la vista (Animaciones 1): su fila cae como en Inicio.
     @State private var freshID: UUID?
 
-    private static let maxStatementBytes = 10 * 1024 * 1024
+    private nonisolated static let maxStatementBytes = 10 * 1024 * 1024
     /// Cuántos movimientos enseña la hoja (los últimos).
     private static let latestCount = 8
 

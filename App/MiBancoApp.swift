@@ -327,6 +327,7 @@ private struct AppShellView: View {
                 )
                 // Con el permiso ya pedido: resumen semanal, recordatorios de suscripciones y aviso matinal al día.
                 await AlertScheduler.reschedule(for: model.state)
+                LiveActivityController.installDidEndObserver()
                 await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday)
                 await portfolio.refreshPrices(force: false)
             }
@@ -340,10 +341,18 @@ private struct AppShellView: View {
             .preferredColorScheme(.dark)
             .environment(\.locale, Locale(identifier: "es_ES"))
             // Conexión bancaria (tarea 9, SEC-11): solo `mibanco://cb` y solo si existe una conexión pendiente;
+            // tocar la Isla Dinámica (`live-activity`) solo quita la Live Activity activa sin abrir ni revelar datos;
             // cualquier otra dirección o una vuelta sin intento pendiente se ignora de inmediato sin lanzar flujo ni error.
             .onOpenURL { url in
+                if MovementActivityAttributes.isTapURL(url) {
+                    Task { await LiveActivityController.endAll() }
+                    return
+                }
                 guard isBankCallbackURL(url), BankConnector.shared.shouldHandleExternalCallback(url) else { return }
                 Task { await BankConnector.shared.handle(url: url) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                LiveActivityController.endAllOnTerminate()
             }
             // Bancos (tarea 10): una conexión cambió (conectar, renovar, desconectar).
             .onReceive(NotificationCenter.default.publisher(for: .bankLinkDidChange)) { note in
@@ -384,7 +393,7 @@ private struct AppShellView: View {
                     runNyxOnOpenIfReady()
                     Task { await portfolio.refreshPrices(force: false) }
                     Task { await MorningBriefingNotifier.reschedule(settings: model.state.alertSettings, shownToday: briefing.shownToday) }
-                    Task { await LiveActivityController.endStale() }
+                    Task { await LiveActivityController.endNonTest() }
                     // SEC-06 (m-5): con el ojo ya cerrado, retira otra vez los avisos con cifras (la app pudo morir justo
                     // después de cerrarlo, antes de que la retirada se ejecutara). Es idempotente.
                     if PrivateModeTransitionEffects.removesDeliveredAlertsOnBecomingActive(eyeClosed: preferences.privateMode) {
@@ -397,6 +406,7 @@ private struct AppShellView: View {
                     }
                 case .background:
                     model.flushPendingWritesForBackground()
+                    LiveActivityController.endNonTestOnBackground()
                     speaker.stop()
                     briefing.resetConversation()
                     BackgroundRefresh.schedule() // tarea 10

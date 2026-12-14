@@ -505,7 +505,7 @@ struct SettingsView: View {
         })
     }
 
-    /// "Diagnóstico: datos en grupo compartido · Versión 1.0.0 (4)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
+    /// "Diagnóstico: datos en grupo compartido · Versión 1.0.0 (5)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
     private func diagnostics(slice: SettingsSlice) -> String {
         let place = SharedStore.location == .appGroup ? "grupo compartido" : "carpeta de la app"
         let info = Bundle.main.infoDictionary

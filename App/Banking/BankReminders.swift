@@ -14,28 +14,36 @@ enum BankReminders {
     static let routeValue = "bank"
     static let bankKey = "bank"
 
-    static func reschedule(links: [BankID: BankLinkInfo]) async {
-        let planned = bankReminders(links: links, now: Date(), calendar: bankingCalendar)
-        let center = UNUserNotificationCenter.current()
-        // Sin puntos de suspensión: dos llamadas seguidas se encolan en orden y gana siempre la última.
-        let keep = Set(planned.map(\.id))
-        let stale = BankID.allCases.flatMap { bankReminderIDs(for: $0) }.filter { !keep.contains($0) }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
-        for reminder in planned {
-            let content = UNMutableNotificationContent()
-            content.title = reminder.title
-            content.body = reminder.body
-            content.sound = .default
-            content.categoryIdentifier = category
-            content.threadIdentifier = "bank-consent"
-            content.interruptionLevel = .active
-            content.userInfo = [routeKey: routeValue, bankKey: reminder.bank.rawValue]
-            var parts = bankingCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: reminder.fireAt)
-            parts.calendar = bankingCalendar
-            parts.timeZone = bankingCalendar.timeZone
-            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            // Mismo identificador: sustituye al pendiente. Sin permiso simplemente no sale.
-            center.add(UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)) { _ in }
+    /// Serializa las reprogramaciones para que dos llamadas seguidas nunca se mezclen y gane siempre la última.
+    private actor ScheduleQueue {
+        static let shared = ScheduleQueue()
+
+        func reschedule(links: [BankID: BankLinkInfo]) async {
+            let planned = bankReminders(links: links, now: Date(), calendar: bankingCalendar)
+            let center = UNUserNotificationCenter.current()
+            let keep = Set(planned.map(\.id))
+            let stale = BankID.allCases.flatMap { bankReminderIDs(for: $0) }.filter { !keep.contains($0) }
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+            for reminder in planned {
+                let content = UNMutableNotificationContent()
+                content.title = reminder.title
+                content.body = reminder.body
+                content.sound = .default
+                content.categoryIdentifier = BankReminders.category
+                content.threadIdentifier = "bank-consent"
+                content.interruptionLevel = .active
+                content.userInfo = [BankReminders.routeKey: BankReminders.routeValue, BankReminders.bankKey: reminder.bank.rawValue]
+                var parts = bankingCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: reminder.fireAt)
+                parts.calendar = bankingCalendar
+                parts.timeZone = bankingCalendar.timeZone
+                let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+                // Mismo identificador: sustituye al pendiente. Sin permiso simplemente no sale.
+                try? await center.add(UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger))
+            }
         }
+    }
+
+    static func reschedule(links: [BankID: BankLinkInfo]) async {
+        await ScheduleQueue.shared.reschedule(links: links)
     }
 }

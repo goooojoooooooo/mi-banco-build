@@ -35,6 +35,7 @@ struct RootView: View {
     @State private var importing = false
     @State private var importKind: ImportKind = .backup
     @State private var importNotice: String?
+    @State private var importNoticeIsError = true
     /// Sube al restaurar: Inicio se vuelve a montar con lo restaurado.
     @State private var restoreToken = 0
     /// Sube al terminar la bienvenida: Inicio se monta por capas (Tarea 12).
@@ -171,7 +172,7 @@ struct RootView: View {
             if let importNotice {
                 Text(importNotice)
                     .titan(.meta)
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(importNoticeIsError ? Theme.warning : Theme.label)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -763,8 +764,9 @@ struct RootView: View {
         }
     }
 
-    private func showImportNotice(_ text: String) {
-        deleteErrorTick += 1
+    private func showImportNotice(_ text: String, isError: Bool = true) {
+        if isError { deleteErrorTick += 1 }
+        importNoticeIsError = isError
         withAnimation(motion.calmAnimation(.snap)) {
             deleteFailed = false
             importNotice = text
@@ -961,6 +963,10 @@ struct RootView: View {
             briefingTask = nil
             openNyx(entryID.isEmpty ? .seen : .message(entryID))
         }
+        if route.isTest {
+            showImportNotice("Aviso de prueba abierto correctamente.", isError: false)
+            return
+        }
         if let id = route.movementID {
             // Tras el cambio de pestaña, para que la hoja suba sobre la pantalla buena.
             routeTask?.cancel()
@@ -968,7 +974,11 @@ struct RootView: View {
                 defer { routeTask = nil }
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
-                openDetail(id)
+                if model.movement(id) == nil {
+                    showImportNotice("Ese movimiento ya no está en tu lista.", isError: false)
+                } else {
+                    openDetail(id)
+                }
             }
         }
     }

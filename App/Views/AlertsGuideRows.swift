@@ -199,6 +199,11 @@ struct AlertsGuideRows: View {
             islandResetTask?.cancel()
             islandResetTask = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: .liveActivityDidEnd)) { _ in
+            islandResetTask?.cancel()
+            islandResetTask = nil
+            if islandState == .active { islandState = .idle }
+        }
     }
 
     /// Construye el movimiento y los extras coherentes para las pruebas (sin tocar el libro de movimientos).

@@ -134,6 +134,7 @@ struct MovementLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MovementActivityAttributes.self) { context in
             LockScreenView(state: context.state, stale: context.isStale)
+                .widgetURL(MovementActivityAttributes.tapURL)
                 .activityBackgroundTint(Theme.canvas)
                 .activitySystemActionForegroundColor(Theme.label)
         } dynamicIsland: { context in
@@ -166,39 +167,49 @@ struct MovementLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            if state.showsBalance {
-                                Text("Te quedan\(state.showsEstimated ? " unos" : "")")
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if state.showsBalance {
+                                    Text("Te quedan\(state.showsEstimated ? " unos" : "")")
+                                        .font(Theme.font(size: 13))
+                                        .foregroundStyle(Theme.label2)
+                                }
+                                IslandAnimatedText(text: state.balanceText, transition: state.balanceTransition, value: state.balanceCents)
+                                    .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
+                                    .tracking(state.showsBalance ? -0.5 : 0)
+                                    .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
+                                    .privacySensitive()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                Spacer(minLength: 4)
+                                Text(state.bankName)
                                     .font(Theme.font(size: 13))
                                     .foregroundStyle(Theme.label2)
+                                    .lineLimit(1)
                             }
-                            IslandAnimatedText(text: state.balanceText, transition: state.balanceTransition, value: state.balanceCents)
-                                .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
-                                .tracking(state.showsBalance ? -0.5 : 0)
-                                .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
-                                .privacySensitive()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                            Spacer(minLength: 4)
-                            Text(state.bankName)
-                                .font(Theme.font(size: 13))
-                                .foregroundStyle(Theme.label2)
-                                .lineLimit(1)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(state.spokenBalance).\(state.face.spokenExtras)")
+                            if state.face.islandFooter == nil {
+                                DismissIslandButton(accessibilityText: "Quitar de la Isla Dinámica")
+                            }
                         }
                         if let footer = state.face.islandFooter {
                             Rectangle()
                                 .fill(.white.opacity(0.10))
                                 .frame(height: 0.5)
-                            Text(footer)
-                                .font(Theme.font(size: 12, weight: .medium))
-                                .foregroundStyle(Theme.label2)
-                                .privacySensitive()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                            HStack(spacing: 8) {
+                                Text(footer)
+                                    .font(Theme.font(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.label2)
+                                    .privacySensitive()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .accessibilityHidden(true)
+                                Spacer(minLength: 4)
+                                DismissIslandButton(accessibilityText: "Quitar de la Isla Dinámica")
+                            }
                         }
                     }
                     .padding(.horizontal, 6)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(state.spokenBalance).\(state.face.spokenExtras)")
                 }
             } compactLeading: {
                 // N2: si cambia el comercio, su logo entra creciendo desde 0,7.
@@ -218,6 +229,7 @@ struct MovementLiveActivity: Widget {
                 ActivityLogo(state: state, size: 22, accessibleLabel: state.headline)
                     .opacity(stale ? 0.5 : 1)
             }
+            .widgetURL(MovementActivityAttributes.tapURL)
             .keylineTint(Theme.label2)
         }
     }
@@ -237,85 +249,111 @@ private struct LockScreenView: View {
     @ScaledMetric(relativeTo: .caption) private var extraSize: CGFloat = 12
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ActivityLogo(state: state, size: 40)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(state.headline)
-                        .font(Theme.font(size: headlineSize, weight: .semibold))
-                        .foregroundStyle(stale ? Theme.label2 : Theme.label)
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    ActivityLogo(state: state, size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.headline)
+                            .font(Theme.font(size: headlineSize, weight: .semibold))
+                            .foregroundStyle(stale ? Theme.label2 : Theme.label)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(stale ? "Último movimiento" : state.bankName)
+                            .font(Theme.font(size: subSize))
+                            .foregroundStyle(Theme.card2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(state.signedAmount)
+                        .font(Theme.font(size: amountSize, weight: .semibold))
+                        .foregroundStyle(stale ? Theme.label2 : state.amountColor)
+                        .privacySensitive()
+                        .contentTransition(reduceMotion ? .identity : state.amountTransition)
+                        .animation(reduceMotion ? nil : liveSpring, value: state.lastAmountCents)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text(stale ? "Último movimiento" : state.bankName)
-                        .font(Theme.font(size: subSize))
-                        .foregroundStyle(Theme.card2)
+                        .padding(.trailing, 30)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if state.showsBalance {
+                        Text("Te quedan\(state.showsEstimated ? " unos" : "")")
+                            .font(Theme.font(size: subSize))
+                            .foregroundStyle(Theme.card2)
+                    }
+                    Text(state.balanceText)
+                        .font(Theme.font(size: state.showsBalance ? balanceSize : headlineSize, weight: .semibold))
+                        .tracking(state.showsBalance ? -0.6 : 0)
+                        .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
+                        .privacySensitive()
+                        .contentTransition(reduceMotion ? .identity : state.balanceTransition)
+                        .animation(reduceMotion ? nil : liveSpring, value: state.balanceCents)
+                        .minimumScaleFactor(0.6)
                         .lineLimit(1)
+                    if state.showsBalance {
+                        Text("en \(state.bankName)")
+                            .font(Theme.font(size: subSize))
+                            .foregroundStyle(Theme.card2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 8)
-                Text(state.signedAmount)
-                    .font(Theme.font(size: amountSize, weight: .semibold))
-                    .foregroundStyle(stale ? Theme.label2 : state.amountColor)
-                    .privacySensitive()
-                    .contentTransition(reduceMotion ? .identity : state.amountTransition)
-                    .animation(reduceMotion ? nil : liveSpring, value: state.lastAmountCents)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if state.showsBalance {
-                    Text("Te quedan\(state.showsEstimated ? " unos" : "")")
-                        .font(Theme.font(size: subSize))
-                        .foregroundStyle(Theme.card2)
-                }
-                Text(state.balanceText)
-                    .font(Theme.font(size: state.showsBalance ? balanceSize : headlineSize, weight: .semibold))
-                    .tracking(state.showsBalance ? -0.6 : 0)
-                    .foregroundStyle(stale || !state.showsBalance ? Theme.label2 : Theme.label)
-                    .privacySensitive()
-                    .contentTransition(reduceMotion ? .identity : state.balanceTransition)
-                    .animation(reduceMotion ? nil : liveSpring, value: state.balanceCents)
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                if state.showsBalance {
-                    Text("en \(state.bankName)")
-                        .font(Theme.font(size: subSize))
-                        .foregroundStyle(Theme.card2)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 12)
-            if !state.face.extraLines.isEmpty {
-                Rectangle()
-                    .fill(.white.opacity(0.10))
-                    .frame(height: 0.5)
-                    .padding(.top, 10)
-                    .padding(.bottom, 8)
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(state.face.extraLines.enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(line.label)
-                                .font(Theme.font(size: extraSize))
-                                .foregroundStyle(Theme.card2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 8)
-                            Text(line.value)
-                                .font(Theme.font(size: extraSize, weight: .semibold))
-                                .foregroundStyle(stale ? Theme.label2 : Theme.label)
-                                .privacySensitive()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                .padding(.top, 12)
+                if !state.face.extraLines.isEmpty {
+                    Rectangle()
+                        .fill(.white.opacity(0.10))
+                        .frame(height: 0.5)
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(state.face.extraLines.enumerated()), id: \.offset) { _, line in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(line.label)
+                                    .font(Theme.font(size: extraSize))
+                                    .foregroundStyle(Theme.card2)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                Spacer(minLength: 8)
+                                Text(line.value)
+                                    .font(Theme.font(size: extraSize, weight: .semibold))
+                                    .foregroundStyle(stale ? Theme.label2 : Theme.label)
+                                    .privacySensitive()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
                         }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(state.headline), \(state.spokenAmount). \(state.spokenBalance).\(state.face.spokenExtras)\(stale ? " Último movimiento." : "")")
+
+            DismissIslandButton(accessibilityText: "Quitar actividad en directo")
+                .padding(.top, 8)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(state.material.gradient)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(state.headline), \(state.spokenAmount). \(state.spokenBalance).\(state.face.spokenExtras)\(stale ? " Último movimiento." : "")")
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Botón discreto `×` para quitar la Live Activity en un toque sin abrir Onyx (`DismissLiveActivityIntent`).
+private struct DismissIslandButton: View {
+    let accessibilityText: String
+
+    var body: some View {
+        Button(intent: DismissLiveActivityIntent()) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Theme.label2)
+                .frame(width: 24, height: 24)
+                .background(.white.opacity(0.14), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityText)
     }
 }

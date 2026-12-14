@@ -60,8 +60,8 @@ public struct CSVTable: Equatable, Sendable {
         return try alignRecords(records)
     }
 
-    /// Busca la cabecera real saltándose hasta 15 líneas iniciales de metadatos (extractos de CaixaBank / imagin).
-    static func parseSkippingPreamble(_ data: Data, matching: ([String]) -> Bool) throws -> CSVTable? {
+    /// Busca la cabecera real saltándose hasta 15 líneas iniciales de metadatos (extractos de CaixaBank / imagin / Trade Republic).
+    public static func parseSkippingPreamble(_ data: Data, matching: ([String]) -> Bool) throws -> CSVTable? {
         guard let text = decodeCSVText(data) else { throw StatementError.unreadable }
         let scalars = Array(text.unicodeScalars)
         var lineStarts: [Int] = []

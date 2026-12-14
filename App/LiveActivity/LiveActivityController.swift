@@ -458,7 +458,8 @@ enum LiveActivityController {
             let eyeNow = eyeClosed
             let needsScrub = eyeNow && (state.balanceCents != nil || state.lastAmountCents != nil || state.totalCents != nil
                 || state.todaySpentCents != nil || state.monthCents != nil
-                || (state.shop != true && state.merchant != nil))
+                || (state.shop != true && state.merchant != nil)
+                || state.merchant?.contains(where: \.isNumber) == true)
             let reconciled = SharedPrivacy.reconciled(current: state.hidden, eyeNow: eyeNow)
             guard reconciled != nil || needsScrub else { continue }
             let hidden = reconciled ?? eyeNow
@@ -485,6 +486,17 @@ enum LiveActivityController {
             // M-2: el título sigue al ojo (al abrirlo vuelve «Has pagado…» si hay cifra; al cerrarlo, «Pago en…»).
             if let title = title(of: state, hidden: hidden) { state.title = title }
             await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
+        }
+    }
+
+    /// Cierra todas las Live Activities vivas (p. ej. al restaurar una copia de seguridad, para no dejar cifras viejas).
+    static func endAll() async {
+        await gate.run {
+            await cancelTestDismissTimer()
+            await stashClear()
+            for activity in Live.activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
         }
     }
 

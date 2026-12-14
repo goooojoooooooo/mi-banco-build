@@ -42,7 +42,7 @@ struct MonthChart: View {
         #endif
     }
 
-    private static let chartHeight: CGFloat = 124
+    private nonisolated static let chartHeight: CGFloat = 124
 
     @ViewBuilder private var drawn: some View {
         let hidden = preferences.privateMode

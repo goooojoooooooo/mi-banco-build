@@ -56,7 +56,7 @@ struct AlertsGuideRows: View {
                                 .transition(.opacity)
                         }
                     }
-                    .frame(width: collapsed ? pillHeight : nil, minHeight: pillHeight)
+                    .frame(minWidth: collapsed ? pillHeight : nil, maxWidth: collapsed ? pillHeight : nil, minHeight: pillHeight)
                     .padding(.horizontal, collapsed ? 0 : 20)
                     .padding(.vertical, collapsed ? 0 : 8)
                     .background(.white, in: Capsule())

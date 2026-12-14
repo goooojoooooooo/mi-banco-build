@@ -41,10 +41,17 @@ final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate, @un
     ) {
         let finish = CompletionBox(completionHandler)
         let actionID = response.actionIdentifier
+        let request = response.notification.request
+        let isMovementCategory = request.content.categoryIdentifier == AlertPoster.category
+        let isTest = request.identifier == TestNotice.identifier
         let route: AlertRoute? = (actionID == UNNotificationDefaultActionIdentifier
             || actionID == AlertActionID.openMovement)
-            ? AlertRoute(userInfo: response.notification.request.content.userInfo)
+            ? AlertRoute(userInfo: request.content.userInfo, isTest: isTest)
             : nil
+        if isMovementCategory {
+            // Tocar el aviso, pulsar «Ver movimiento» o descartarlo deslizando quita también la Isla Dinámica al instante.
+            Task { await LiveActivityController.endAll() }
+        }
         Self.runOnMain {
             if let route {
                 MainActor.assumeIsolated { AlertRouter.shared.open(route) }

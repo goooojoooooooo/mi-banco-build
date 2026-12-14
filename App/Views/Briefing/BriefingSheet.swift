@@ -1412,7 +1412,7 @@ struct BriefingSheet: View {
         undoTasks[id] = Task { @MainActor in
             try? await Task.sleep(for: .seconds(windowSeconds))
             guard !Task.isCancelled else { return }
-            withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
+            _ = withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
                 undoStates.removeValue(forKey: id)
             }
             undoTasks.removeValue(forKey: id)
@@ -1438,7 +1438,7 @@ struct BriefingSheet: View {
                 briefingModel.markNyxEntry(id, status: previous)
             }
             feedbackTick += 1
-            withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
+            _ = withAnimation(motion.reduce ? motion.fade : motion.animation(.row)) {
                 undoStates.removeValue(forKey: entryID)
             }
         } catch {

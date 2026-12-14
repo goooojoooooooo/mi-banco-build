@@ -1,7 +1,23 @@
 import ActivityKit
+import Foundation
 
 /// Compartido por la app (que la inicia) y la extensión de widgets (que la dibuja).
 struct MovementActivityAttributes: ActivityAttributes {
+    /// Señal Darwin ligera (sin datos) cuando el botón `×` de la Isla Dinámica o pantalla bloqueada cierra la actividad.
+    static let didEndDarwinName = "com.mibanco.liveActivityDidEnd.darwin"
+
+    /// URL interna al tocar la Isla Dinámica o la tarjeta en pantalla bloqueada: abre Onyx y quita la Live Activity.
+    static var tapURL: URL? {
+        var c = URLComponents()
+        c.scheme = "mibanco"
+        c.host = "live-activity"
+        return c.url
+    }
+
+    static func isTapURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "mibanco" && url.host?.lowercased() == "live-activity"
+    }
+
     struct ContentState: Codable, Hashable, Sendable {
         var bank: String
         var balanceCents: Int?

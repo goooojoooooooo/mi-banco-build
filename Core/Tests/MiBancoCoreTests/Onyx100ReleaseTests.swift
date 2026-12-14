@@ -475,4 +475,30 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         #expect(spoken == "IBAN ES91, acabado en 1332")
         #expect(!spoken.contains("•"))
     }
+
+    // MARK: - 9. SEC-11 URL de Isla Dinámica y preámbulo en extractos de Trade Republic
+
+    @Test func liveActivityURLNeverTriggersBankCallbackAndTRPreambleSkipsCleanly() throws {
+        var c = URLComponents()
+        c.scheme = "mibanco"
+        c.host = "live-activity"
+        let liveURL = try #require(c.url)
+        #expect(!isBankCallbackURL(liveURL))
+        #expect(!shouldHandleIncomingBankCallback(liveURL, pending: .valid(.rev)))
+
+        let trCSV = """
+        Trade Republic Export
+        Account: Cash & Securities
+        datetime,account_type,type,asset_class,name,symbol,shares,price,amount,fee,tax,currency,transaction_id
+        2026-11-18T10:00:00Z,SECURITIES,BUY,ETF,MSCI World,IE00B4L5Y983,2,100.00,-200.00,-1.00,0.00,EUR,tr-1
+        """
+        let data = Data(trCSV.utf8)
+        let table = try #require(try CSVTable.parseSkippingPreamble(data, matching: {
+            StatementFormat.detect(CSVTable(headers: $0, rows: [])) == .tradeRepublic
+        }))
+        let rows = try parseTradeRepublicExport(table, calendar: madridCal)
+        #expect(rows.count == 1)
+        #expect(rows[0].symbol == "IE00B4L5Y983")
+        #expect(rows[0].amountCents == -20_000)
+    }
 }

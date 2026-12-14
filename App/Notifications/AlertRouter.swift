@@ -8,20 +8,23 @@ struct AlertRoute: Equatable, Sendable {
     let destination: Destination
     /// Si el aviso habla de un movimiento, se abre su hoja.
     let movementID: UUID?
+    /// true si proviene del botón «Probar aviso» (no existe como movimiento guardado en el libro).
+    let isTest: Bool
     /// Cada toque es una petición nueva aunque repita destino.
     let token = UUID()
 
     static func == (a: AlertRoute, b: AlertRoute) -> Bool { a.token == b.token }
 
-    init(destination: Destination, movementID: UUID?) {
+    init(destination: Destination, movementID: UUID?, isTest: Bool = false) {
         self.destination = destination
         self.movementID = movementID
+        self.isTest = isTest
     }
 
     /// Avisos de movimiento (`MOVEMENT`): Inicio con su hoja. Aviso de la mañana (`BRIEFING`): Inicio (y regla normal del
     /// resumen). Avisos de consentimiento (`BANK_CONSENT`): Ajustes › Bancos › ese banco. Avisos de ideas y programados
     /// (`INSIGHT`): la pestaña Avisos.
-    init(userInfo: [AnyHashable: Any]) {
+    init(userInfo: [AnyHashable: Any], isTest: Bool = false) {
         let id = (userInfo[Keys.movementID] as? String).flatMap(UUID.init(uuidString:))
         let route = userInfo[Keys.route] as? String
         let destination: Destination
@@ -39,7 +42,7 @@ struct AlertRoute: Equatable, Sendable {
             destination = .nyx(entryID: entryID)
         default: destination = .alerts
         }
-        self.init(destination: destination, movementID: id)
+        self.init(destination: destination, movementID: id, isTest: isTest)
     }
 
     enum Keys {

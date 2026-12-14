@@ -1,17 +1,58 @@
 import ActivityKit
 import Foundation
 import MiBancoCore
+import UIKit
+
+extension Notification.Name {
+    static let liveActivityDidEnd = Notification.Name("com.mibanco.liveActivityDidEnd")
+}
 
 /// Una sola Live Activity viva, solo local (sin push). Cualquier fallo se ignora: el aviso local ya salió.
 /// Seguridad pro (N-2): todas las operaciones pasan por una cola FIFO en serie (`LiveActivityGate`) para que un
 /// movimiento, una corrección de saldo y el inicio/fin de una grabación de pantalla nunca se pisen entre sí.
 enum LiveActivityController {
     private typealias Live = Activity<MovementActivityAttributes>
-    private static let staleAfter: TimeInterval = 15 * 60
+    /// Tras 90 s sin interacción pasa a estado atenuado (.stale) si iOS suspendió el proceso antes del auto-cierre.
+    private static let staleAfter: TimeInterval = 90
+    /// Auto-cierre rápido mientras el proceso siga vivo para no acampar en la Isla Dinámica.
+    private static let autoDismissAfter: TimeInterval = 45
     static let testDuration: TimeInterval = 25
     private static let gate = LiveActivityGate()
     @MainActor private static var testActivityID: String?
     @MainActor private static var testDismissTask: Task<Void, Never>?
+    @MainActor private static var autoDismissTask: Task<Void, Never>?
+    @MainActor private static var backgroundEndTaskID: UIBackgroundTaskIdentifier = .invalid
+    @MainActor private static var darwinObserverInstalled = false
+
+    @MainActor
+    static func installDidEndObserver() {
+        guard !darwinObserverInstalled else { return }
+        darwinObserverInstalled = true
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(
+            center,
+            nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    LiveActivityController.handleExternalDismiss()
+                }
+            },
+            MovementActivityAttributes.didEndDarwinName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    @MainActor
+    private static func handleExternalDismiss() {
+        testDismissTask?.cancel()
+        testDismissTask = nil
+        testActivityID = nil
+        autoDismissTask?.cancel()
+        autoDismissTask = nil
+        captureStash.removeAll()
+        NotificationCenter.default.post(name: .liveActivityDidEnd, object: nil)
+    }
 
     /// Las que siguen en pantalla. Una actividad caducada (.stale) sigue siendo válida: actualizarla la reactiva.
     private static var live: [Live] {
@@ -51,7 +92,7 @@ enum LiveActivityController {
         hasMultipleBalances: Bool = false,
         alert: Bool = false
     ) async -> ShowResult {
-        await gate.run {
+        let result: ShowResult = await gate.run {
             await cancelTestDismissTimer()
             return await showUnlocked(
                 movement: movement,
@@ -64,6 +105,10 @@ enum LiveActivityController {
                 alert: alert
             )
         }
+        if result != .notShown {
+            await MainActor.run { scheduleAutoDismiss() }
+        }
+        return result
     }
 
     /// Prueba interactiva desde primer plano («Probar Isla Dinámica»): crea la Live Activity y acto seguido envía un
@@ -169,6 +214,9 @@ enum LiveActivityController {
             for activity in Live.activities where activity.id == targetID {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
+            await MainActor.run {
+                NotificationCenter.default.post(name: .liveActivityDidEnd, object: nil)
+            }
         }
     }
 
@@ -176,6 +224,17 @@ enum LiveActivityController {
         testDismissTask?.cancel()
         testDismissTask = nil
         testActivityID = nil
+        autoDismissTask?.cancel()
+        autoDismissTask = nil
+    }
+
+    @MainActor private static func scheduleAutoDismiss() {
+        autoDismissTask?.cancel()
+        autoDismissTask = Task {
+            try? await Task.sleep(for: .seconds(autoDismissAfter))
+            guard !Task.isCancelled else { return }
+            await endNonTest()
+        }
     }
 
     private typealias Composed = (text: (title: String, body: String), content: ActivityContent<MovementActivityAttributes.ContentState>)
@@ -489,13 +548,79 @@ enum LiveActivityController {
         }
     }
 
-    /// Cierra todas las Live Activities vivas (p. ej. al restaurar una copia de seguridad, para no dejar cifras viejas).
+    /// Cierra las Live Activities de movimientos reales (respetando una prueba manual «Probar Isla Dinámica» en curso).
+    static func endNonTest() async {
+        await gate.run {
+            let keepID = await MainActor.run { () -> String? in
+                autoDismissTask?.cancel()
+                autoDismissTask = nil
+                return testActivityID
+            }
+            var endedAny = false
+            for activity in Live.activities where activity.id != keepID {
+                await activity.end(nil, dismissalPolicy: .immediate)
+                endedAny = true
+            }
+            if keepID == nil {
+                await stashClear()
+            }
+            if endedAny && keepID == nil {
+                await MainActor.run { NotificationCenter.default.post(name: .liveActivityDidEnd, object: nil) }
+            }
+        }
+    }
+
+    /// Al mandar Onyx a segundo plano: cierra las Live Activities de movimientos reales con una breve tarea de fondo
+    /// para que iOS complete el cierre antes de suspender el proceso (respeta una prueba manual en curso).
+    @MainActor
+    static func endNonTestOnBackground() {
+        let keepID = testActivityID
+        guard Live.activities.contains(where: { $0.id != keepID }) else { return }
+        endBackgroundEndTask(expected: nil)
+        let id = UIApplication.shared.beginBackgroundTask(withName: "liveActivity.endBackground") {
+            MainActor.assumeIsolated {
+                LiveActivityController.endBackgroundEndTask(expected: nil)
+            }
+        }
+        backgroundEndTaskID = id
+        Task {
+            await endNonTest()
+            await MainActor.run {
+                LiveActivityController.endBackgroundEndTask(expected: id)
+            }
+        }
+    }
+
+    @MainActor
+    private static func endBackgroundEndTask(expected: UIBackgroundTaskIdentifier?) {
+        guard backgroundEndTaskID != .invalid else { return }
+        if let expected, backgroundEndTaskID != expected { return }
+        let id = backgroundEndTaskID
+        backgroundEndTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// Al cerrar del todo Onyx desde el selector de apps: limpia todas las Live Activities (también la de prueba).
+    @MainActor
+    static func endAllOnTerminate() {
+        guard !Live.activities.isEmpty else { return }
+        cancelTestDismissTimer()
+        captureStash.removeAll()
+        for activity in Live.activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    /// Cierra todas las Live Activities vivas (p. ej. al tocar la Isla Dinámica, un aviso o restaurar una copia).
     static func endAll() async {
         await gate.run {
             await cancelTestDismissTimer()
             await stashClear()
             for activity in Live.activities {
                 await activity.end(nil, dismissalPolicy: .immediate)
+            }
+            await MainActor.run {
+                NotificationCenter.default.post(name: .liveActivityDidEnd, object: nil)
             }
         }
     }

@@ -48,9 +48,9 @@ struct CardFlightLayer: View {
     /// Cuánto espera a que la cabecera apunte su sitio antes de rendirse (s, a nivel Equilibrado).
     static let destinationPatience = 0.6
     /// Margen de la tarjeta posada por fuera del rótulo de la cabecera, a cada lado (como mucho; nunca fuera de pantalla).
-    static let landedInset: CGFloat = 12
+    nonisolated static let landedInset: CGFloat = 12
     /// La escala horizontal de la tarjeta posada: nunca se aplasta y apenas se ensancha.
-    static let landedScale: ClosedRange<CGFloat> = 1...1.12
+    nonisolated static let landedScale: ClosedRange<CGFloat> = 1...1.12
 
     var body: some View {
         ZStack {

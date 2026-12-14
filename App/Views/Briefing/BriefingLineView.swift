@@ -77,7 +77,7 @@ struct BriefingLineView: View {
         return privateSpokenText(maskedVisualText(for: parts))
     }
 
-    static func attributed(parts: [BriefingPart], overrideFirstAmount: Int?, baseColor: Color) -> AttributedString {
+    nonisolated static func attributed(parts: [BriefingPart], overrideFirstAmount: Int?, baseColor: Color) -> AttributedString {
         var out = AttributedString()
         var usedOverride = false
         for part in parts {
@@ -111,7 +111,7 @@ struct BriefingLineView: View {
         return out
     }
 
-    private static func uniformMinus(_ text: String) -> String {
+    private nonisolated static func uniformMinus(_ text: String) -> String {
         text.hasPrefix("-") ? "\u{2212}" + text.dropFirst() : text
     }
 }

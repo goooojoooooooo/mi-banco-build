@@ -131,14 +131,20 @@ final class PortfolioModel {
         }
         if data.isEmpty { throw PortfolioImportError.empty }
         guard data.count <= maxImportBytes else { throw PortfolioImportError.tooLarge }
-        let table: CSVTable
+        var table: CSVTable
         do {
             table = try CSVTable.parse(data)
+            if StatementFormat.detect(table) != .tradeRepublic,
+               let skipped = try CSVTable.parseSkippingPreamble(data, matching: {
+                   StatementFormat.detect(CSVTable(headers: $0, rows: [])) == .tradeRepublic
+               }) {
+                table = skipped
+            }
         } catch {
             throw PortfolioImportError.unreadable
         }
         do {
-            return try parseTradeRepublicExport(table)
+            return try parseTradeRepublicExport(table, calendar: DateText.madridCalendar)
         } catch {
             throw PortfolioImportError.notTradeRepublic
         }

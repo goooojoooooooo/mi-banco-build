@@ -19,7 +19,7 @@ enum AlertPoster {
         center.setNotificationCategories([
             UNNotificationCategory(identifier: category, actions: [openAction], intentIdentifiers: [],
                                    hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: category) ?? "",
-                                   options: []),
+                                   options: [.customDismissAction]),
             UNNotificationCategory(identifier: InsightNotifier.category, actions: [], intentIdentifiers: [],
                                    hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(forCategory: InsightNotifier.category) ?? "",
                                    options: []),

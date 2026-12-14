@@ -79,8 +79,8 @@ struct RootView: View {
     #endif
     /// C8 / 9.5: el banco abierto desde el abanico de Inicio, encima de Inicio (sin cambiar de pestaña).
     @State private var bankOverHome: BankID?
-    /// Abanico de tarjetas («Tus tarjetas»): vive aquí, encima del `TabView` (cubre barra y botón de Nyx sin tocar
-    /// `.toolbar(.tabBar)` ni cambiar el área segura de `GeometryReader` a mitad de apertura).
+    /// Abanico de tarjetas («Tus tarjetas»): vive aquí, encima del `TabView` (sin cambiar el área segura de su
+    /// `GeometryReader` mientras la barra de pestañas de Inicio se oculta con `.toolbarVisibility`).
     @State private var walletFan: WalletFanRequest?
     /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco.
     @State private var fanRemoval: Task<Void, Never>?
@@ -490,6 +490,9 @@ struct RootView: View {
                             .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil && walletFan == nil)
                             // Ronda 2 (I-3): Inicio ya pinta su negro hasta abajo (`TabBarFade`): un solo fundido.
                             .environment(\.nyxDockDrawsBackground, false)
+                            // Lote final (carcasa): en iOS 26 la barra de cristal flota por encima de los overlays del
+                            // `TabView`; ocultarla en Inicio evita que quede visible y pulsable sobre el abanico.
+                            .toolbarVisibility(walletFan == nil ? .automatic : .hidden, for: .tabBar)
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -538,7 +541,7 @@ struct RootView: View {
                 // Cierre, ronda 2 (`-MiBancoDemoHoldTabBarCurtain`): el botón con que la prueba suelta el velo retenido.
                 .overlay(alignment: .top) { DemoCurtainRelease() }
                 #endif
-                // Abanico de tarjetas encima del `TabView` (tapa barra y franja de Nyx sin tocar `.toolbar`).
+                // Abanico de tarjetas encima del `TabView` (la barra de pestañas de Inicio se oculta arriba mientras abre).
                 .overlay {
                     walletFanLayer
                         .allowsHitTesting(walletFan != nil)

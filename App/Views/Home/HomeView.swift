@@ -240,8 +240,8 @@ struct HomeView: View {
     }
 
     /// Lo anterior con sus capas: el aviso breve y (solo DEBUG) las sondas de las pruebas.
-    /// El abanico de tarjetas (`WalletFan`) vive en `RootView` por encima de las pestañas (sin tocar `.toolbar(.tabBar)`
-    /// ni pelear con la franja de Nyx).
+    /// El abanico de tarjetas (`WalletFan`) vive en `RootView` por encima de las pestañas (donde también se oculta la
+    /// barra de Inicio mientras está abierto, sin reevaluar `HomeView`).
     private func layered(_ snapshot: LedgerSnapshot) -> some View {
         scroller(snapshot)
             // Con el abanico abierto en `RootView`, lo de debajo no se lee ni se recorre con VoiceOver (sin reevaluar

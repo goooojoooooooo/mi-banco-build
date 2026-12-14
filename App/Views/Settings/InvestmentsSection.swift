@@ -16,7 +16,7 @@ struct InvestmentsSection: View {
         "Cómo exportar: en Trade Republic, Perfil › Extractos › Exportar transacciones › Guardar en Archivos. Si ya importaste el extracto en Bancos, tus inversiones ya están."
 
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var successTick = 0
@@ -29,7 +29,7 @@ struct InvestmentsSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.row)
+            .buttonStyle(.groupedRow)
             .accessibilityIdentifier("investments-import")
             .id(Self.scrollID)
             .listRowBackground(Theme.grouped)
@@ -79,6 +79,9 @@ struct InvestmentsSection: View {
             }
             .toggleStyle(TitanToggleStyle())
             .accessibilityLabel("Precios de tus inversiones")
+            .accessibilityHint(portfolio.isRefreshingPrices
+                               ? "Actualizando precios"
+                               : "Solo envía el código de cada valor a Yahoo Finance, nunca cuánto tienes.")
             .accessibilityIdentifier("investments-prices-toggle")
             .listRowBackground(Theme.grouped)
             .listRowSeparatorTint(Theme.separator)
@@ -90,8 +93,8 @@ struct InvestmentsSection: View {
                 SettingsFooter(Self.exportHint)
             }
         }
-        .animation(reduceMotion ? nil : Theme.Motion.reveal, value: preferences.pricesAsked)
-        .animation(reduceMotion ? nil : Theme.Motion.quick, value: portfolio.importFeedbackToken)
+        .animation(motion.calmAnimation(.row), value: preferences.pricesAsked)
+        .animation(motion.calmAnimation(.snap), value: portfolio.importFeedbackToken)
         .onChange(of: portfolio.importFeedbackToken) { _, _ in
             if portfolio.lastImport != nil {
                 successTick += 1
@@ -137,7 +140,7 @@ struct InvestmentsSection: View {
                 .fixedSize(horizontal: false, vertical: true)
             buttonsLayout {
                 Button {
-                    withAnimation(reduceMotion ? nil : Theme.Motion.reveal) {
+                    withAnimation(motion.calmAnimation(.row)) {
                         preferences.pricesAsked = true
                         preferences.pricesEnabled = true
                     }
@@ -155,7 +158,7 @@ struct InvestmentsSection: View {
                 .buttonStyle(.pressable)
 
                 Button {
-                    withAnimation(reduceMotion ? nil : Theme.Motion.reveal) {
+                    withAnimation(motion.calmAnimation(.row)) {
                         preferences.pricesAsked = true
                         preferences.pricesEnabled = false
                     }

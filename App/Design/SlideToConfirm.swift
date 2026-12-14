@@ -14,8 +14,9 @@ struct SlideToConfirm: View {
     @State private var done = false
     @State private var confirmCount = 0
     @Environment(\.motion) private var motion
+    @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
 
-    private let height: CGFloat = 56
+    private var height: CGFloat { min(max(scaledHeight, 56), 84) }
     private let inset: CGFloat = 4
 
     var body: some View {
@@ -31,8 +32,11 @@ struct SlideToConfirm: View {
                 Text(title)
                     .titan(.option)
                     .foregroundStyle(Theme.label2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .frame(maxWidth: .infinity)
-                    .padding(.leading, thumb)
+                    .padding(.leading, thumb + 6)
+                    .padding(.trailing, 12)
                     .opacity(done ? 0 : Double(1 - progress * 1.4))
                 Circle()
                     .fill(tint)

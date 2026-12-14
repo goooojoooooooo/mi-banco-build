@@ -18,6 +18,7 @@ struct NyxBanner: View {
     @State private var shown = false
     @State private var dragOffset: CGFloat = 0
     @State private var dismissedByUser = false
+    @State private var swipeDismissTask: Task<Void, Never>?
 
     private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
@@ -82,7 +83,7 @@ struct NyxBanner: View {
         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
         .padding(.horizontal, 10)
         .offset(y: motion.reduce ? 0 : (shown ? min(0, dragOffset) : -160))
-        .opacity(motion.reduce ? (shown ? 1 : 0) : (shown ? 1 : 0))
+        .opacity(shown ? 1 : 0)
         .simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
@@ -102,34 +103,49 @@ struct NyxBanner: View {
                 }
         )
         .task { await run() }
+        .onDisappear {
+            swipeDismissTask?.cancel()
+            swipeDismissTask = nil
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, dismissBySwipe)
+        .accessibilityAction(named: "Cerrar", dismissBySwipe)
         .accessibilityIdentifier("nyx-banner")
     }
 
     private func openFromBanner() {
         dismissedByUser = true
+        swipeDismissTask?.cancel()
+        swipeDismissTask = nil
         onOpen()
     }
 
     private func triggerPrimaryAction() {
         dismissedByUser = true
+        swipeDismissTask?.cancel()
+        swipeDismissTask = nil
         onAction()
     }
 
     private func dismissBySwipe() {
         guard !dismissedByUser else { return }
         dismissedByUser = true
+        swipeDismissTask?.cancel()
         if motion.reduce {
             withAnimation(motion.fade) { shown = false }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(motion.fadeDuration))
+            let wait = motion.fadeDuration
+            swipeDismissTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
                 onDismiss()
             }
         } else {
-            IdleWarmup.shared.transition(motion.pause(0.22))
-            withAnimation(.easeIn(duration: motion.pause(0.22))) { shown = false }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(motion.pause(0.22)))
+            let wait = motion.pause(0.22)
+            IdleWarmup.shared.transition(wait)
+            withAnimation(.easeIn(duration: wait)) { shown = false }
+            swipeDismissTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
                 onDismiss()
             }
         }
@@ -137,9 +153,10 @@ struct NyxBanner: View {
 
     private func run() async {
         AccessibilityNotification.Announcement("\(displayTitle). \(displayBody)").post()
+        let holdSeconds = UIAccessibility.isVoiceOverRunning ? 12.0 : 6.0
         if motion.reduce {
             withAnimation(motion.fade) { shown = true }
-            try? await Task.sleep(for: .seconds(motion.pause(6.0)))
+            try? await Task.sleep(for: .seconds(motion.pause(holdSeconds)))
             guard !Task.isCancelled, !dismissedByUser else { return }
             withAnimation(motion.fade) { shown = false }
             try? await Task.sleep(for: .seconds(motion.fadeDuration))
@@ -151,7 +168,7 @@ struct NyxBanner: View {
         // adelantada corre mientras se mueve.
         IdleWarmup.shared.transition(motion.seconds(MotionEntranceWindow.seconds))
         withAnimation(motion.animation(.release)) { shown = true }
-        try? await Task.sleep(for: .seconds(motion.pause(6.0)))
+        try? await Task.sleep(for: .seconds(motion.pause(holdSeconds)))
         guard !Task.isCancelled, !dismissedByUser else { return }
         IdleWarmup.shared.transition(motion.pause(0.32))
         withAnimation(.easeIn(duration: motion.pause(0.32))) { shown = false }

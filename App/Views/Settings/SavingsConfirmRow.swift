@@ -25,6 +25,7 @@ struct SavingsConfirmRow: View {
                 Text(savingsConfirmQuestion(transfer, baselineAt: baselineAt, now: now, hidden: hidden))
                     .titan(.callout)
                     .foregroundStyle(Theme.label)
+                    .privacySensitive()
                     .fixedSize(horizontal: false, vertical: true)
                 // Con el ojo abierto, el nombre del movimiento tal como sale en Inicio; con el ojo cerrado, solo hacia dónde va.
                 Text(detail(hidden: hidden))

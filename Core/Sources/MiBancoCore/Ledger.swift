@@ -617,6 +617,7 @@ public struct Ledger: Sendable {
             guard let cents = parseAmountToCents(Substring(amount)) else {
                 return storeUnread(bank: b, text: amount, now: now)
             }
+            guard cents > 0 else { return .ignored }
             let cleanMerchant = sanitizeMerchant(merchant)
             // Apple Pay con comercio: siempre una compra en una tienda.
             parsed = ParsedMovement(kind: .payment, amountCents: cents, merchant: cleanMerchant, merchantIsShop: cleanMerchant != nil)

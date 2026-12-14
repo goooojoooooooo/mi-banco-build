@@ -110,22 +110,37 @@ public func isSavingsTransfer(_ m: Movement) -> Bool {
 public func savingsInterestCents(baselineCents: Int, baselineAt: Date, flows: [SavingsFlow], annualRateBasisPoints: Int,
                                  now: Date, calendar: Calendar) -> Int {
     guard annualRateBasisPoints > 0 else { return 0 }
+    let rate = min(annualRateBasisPoints, 100_000)
     let firstDay = calendar.startOfDay(for: baselineAt)
-    let days = calendar.dateComponents([.day], from: firstDay, to: calendar.startOfDay(for: now)).day ?? 0
-    guard days > 0 else { return 0 }
+    let rawDays = calendar.dateComponents([.day], from: firstDay, to: calendar.startOfDay(for: now)).day ?? 0
+    guard rawDays > 0 else { return 0 }
+    // Tope de seguridad (100 años) y suma sin desbordamiento ante copias corruptas.
+    let days = min(rawDays, 36_500)
     let sorted = flows.sorted { $0.date < $1.date }
     var next = 0
     var principal = baselineCents
     var accrued = 0
+    let divisor = 10_000 * 365
     for k in 0..<days {
         guard let dayEnd = calendar.date(byAdding: .day, value: k + 1, to: firstDay) else { break }
         while next < sorted.count, sorted[next].date < dayEnd {
-            principal += sorted[next].cents
+            let (sum, ov) = principal.addingReportingOverflow(sorted[next].cents)
+            principal = ov ? (sorted[next].cents >= 0 ? Int.max / 2 : Int.min / 2) : sum
             next += 1
         }
-        accrued += max(0, principal) * annualRateBasisPoints
+        let positive = max(0, principal)
+        let (daily, mulOv) = positive.multipliedReportingOverflow(by: rate)
+        if mulOv {
+            accrued = Int.max - divisor
+            break
+        }
+        let (total, addOv) = accrued.addingReportingOverflow(daily)
+        if addOv || total > Int.max - divisor {
+            accrued = Int.max - divisor
+            break
+        }
+        accrued = total
     }
-    let divisor = 10_000 * 365
     return (accrued + divisor / 2) / divisor
 }
 

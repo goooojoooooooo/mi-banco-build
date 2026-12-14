@@ -30,7 +30,7 @@ enum BundledLogos {
         let urls = todo.map { ($0, Bundle.main.url(forResource: $0, withExtension: "png", subdirectory: "Logos")) }
         let loaded: [(String, UIImage?)] = await Task.detached(priority: .userInitiated) {
             urls.map { domain, url in
-                (domain, url.flatMap { UIImage(contentsOfFile: $0.path)?.preparingForDisplay() })
+                (domain, url.flatMap { UIImage(contentsOfFile: $0.path) }.map { $0.preparingForDisplay() ?? $0 })
             }
         }.value
         for (domain, image) in loaded {

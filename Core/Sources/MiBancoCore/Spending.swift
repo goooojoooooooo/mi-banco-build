@@ -85,7 +85,7 @@ public func weekSummary(movements: [Movement], weekContaining date: Date, calend
 
     var totals: [String: (cents: Int, name: String, latest: Date)] = [:]
     for m in inWeek {
-        guard let name = m.merchant else { continue }
+        guard let name = m.displayMerchant else { continue }
         let key = normalizeMerchant(name)
         if key.isEmpty { continue }
         var entry = totals[key] ?? (0, name, m.date)
@@ -154,6 +154,7 @@ public func searchMovements(_ movements: [Movement], query: String) -> [Movement
     let amount = isAmount ? parseAmountToCents(Substring(trimmed)) : nil
     return movements.filter { m in
         if foldedForSearch(m.merchant ?? "").contains(needle) { return true }
+        if let bankMerchant = m.bankMerchant, foldedForSearch(bankMerchant).contains(needle) { return true }
         if foldedForSearch(m.bank.displayName).contains(needle) { return true }
         if let note = m.note, foldedForSearch(note).contains(needle) { return true }
         if let amount {

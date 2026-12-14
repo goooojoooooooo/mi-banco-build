@@ -79,8 +79,8 @@ struct RootView: View {
     #endif
     /// C8 / 9.5: el banco abierto desde el abanico de Inicio, encima de Inicio (sin cambiar de pestaña).
     @State private var bankOverHome: BankID?
-    /// Abanico de tarjetas («Tus tarjetas»): vive aquí, encima del `TabView` (cubre barra y botón de Nyx sin tocar
-    /// `.toolbar(.tabBar)` ni cambiar el área segura de `GeometryReader` a mitad de apertura).
+    /// Abanico de tarjetas («Tus tarjetas»): vive aquí, encima del `TabView` (sin cambiar el área segura de su
+    /// `GeometryReader` mientras la barra de pestañas de Inicio se oculta con `.toolbarVisibility`).
     @State private var walletFan: WalletFanRequest?
     /// Con Reducir movimiento, quita el abanico cuando acaba el fundido hacia el banco.
     @State private var fanRemoval: Task<Void, Never>?
@@ -108,7 +108,6 @@ struct RootView: View {
     /// Ronda 1 (I-1 de la revisión A): una acción de fila tocada en el aviso de Nyx no se pudo aplicar.
     @State private var nyxActionErrorTick = 0
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motion) private var motion
     private var router: AlertRouter { AlertRouter.shared }
@@ -173,11 +172,14 @@ struct RootView: View {
                 Text(importNotice)
                     .titan(.meta)
                     .foregroundStyle(Theme.warning)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.raised, in: Capsule())
+                    .padding(.horizontal, Theme.Space.gutter)
                     .padding(.top, 8)
                     .transition(.opacity)
+                    .allowsHitTesting(false)
                     .accessibilityAddTraits(.isStaticText)
             }
         }
@@ -202,7 +204,7 @@ struct RootView: View {
         .onChange(of: revealToken) { _, _ in
             guard !isLocked else { return }
             if tab == .home { FluidityMonitor.shared.begin(.home) }
-            scheduleBriefingCheck(delay: reduceMotion ? .milliseconds(300) : .milliseconds(1_300))
+            scheduleBriefingCheck(delay: motion.reduce ? .milliseconds(300) : .milliseconds(1_300))
         }
         .onChange(of: BankConnector.shared.isActive) { old, active in
             if old && !active && !isLocked && scenePhase == .active {
@@ -223,11 +225,14 @@ struct RootView: View {
                 Text("No se pudo borrar el movimiento. Inténtalo de nuevo.")
                     .titan(.meta)
                     .foregroundStyle(Theme.warning)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.raised, in: Capsule())
+                    .padding(.horizontal, Theme.Space.gutter)
                     .padding(.top, 8)
                     .transition(.opacity)
+                    .allowsHitTesting(false)
                     .accessibilityAddTraits(.isStaticText)
             }
         }
@@ -337,23 +342,19 @@ struct RootView: View {
         case .movement(let route):
             sheetContent(item)
                 .modifier(ZoomFromRow(route: route, namespace: zoom))
-        case .share:
-            sheetContent(item)
-                .presentationDetents([.medium, .large])
-        case .restore:
-            sheetContent(item)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-        case .moveMoney:
+        case .position, .briefing, .nyx, .moveMoney, .savings:
             sheetContent(item)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-        case .confirmDisconnect, .confirmForget, .confirmForgetNyx:
+        case .share:
             sheetContent(item)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
+        case .restore, .confirmDisconnect, .confirmForget, .confirmForgetNyx:
+            sheetContent(item)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        default:
-            sheetContent(item)
         }
     }
 
@@ -489,6 +490,9 @@ struct RootView: View {
                             .environment(\.showsNyxDock, showsNyxButton && tab == .home && bankOverHome == nil && walletFan == nil)
                             // Ronda 2 (I-3): Inicio ya pinta su negro hasta abajo (`TabBarFade`): un solo fundido.
                             .environment(\.nyxDockDrawsBackground, false)
+                            // Lote final (carcasa): en iOS 26 la barra de cristal flota por encima de los overlays del
+                            // `TabView`; ocultarla en Inicio evita que quede visible y pulsable sobre el abanico.
+                            .toolbarVisibility(walletFan == nil ? .automatic : .hidden, for: .tabBar)
                     }
                     Tab("Gasto", systemImage: "chart.bar", value: AppTab.spending) {
                         SpendingView(model: model, accountBook: accountBook, isVisible: tab == .spending && !isLocked,
@@ -537,7 +541,7 @@ struct RootView: View {
                 // Cierre, ronda 2 (`-MiBancoDemoHoldTabBarCurtain`): el botón con que la prueba suelta el velo retenido.
                 .overlay(alignment: .top) { DemoCurtainRelease() }
                 #endif
-                // Abanico de tarjetas encima del `TabView` (tapa barra y franja de Nyx sin tocar `.toolbar`).
+                // Abanico de tarjetas encima del `TabView` (la barra de pestañas de Inicio se oculta arriba mientras abre).
                 .overlay {
                     walletFanLayer
                         .allowsHitTesting(walletFan != nil)
@@ -761,20 +765,25 @@ struct RootView: View {
 
     private func showImportNotice(_ text: String) {
         deleteErrorTick += 1
-        withAnimation(reduceMotion ? nil : Theme.Motion.quick) { importNotice = text }
+        withAnimation(motion.calmAnimation(.snap)) {
+            deleteFailed = false
+            importNotice = text
+        }
+        AccessibilityNotification.Announcement(text).post()
         noticeTask?.cancel()
         noticeTask = Task {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { importNotice = nil }
+            withAnimation(motion.fade) { importNotice = nil }
         }
     }
 
-    /// Tras restaurar: la hoja se cierra y Inicio se vuelve a montar con lo restaurado.
+    /// Tras restaurar: la hoja se cierra (si sigue siendo la de restaurar) y Inicio se vuelve a montar con lo restaurado.
     private func finishRestore() {
-        sheet = nil
+        if case .restore = sheet { sheet = nil }
         restoreToken += 1
         rescheduleMorningReminder()
+        Task { await LiveActivityController.endAll() }
     }
 
     private func openSettings(_ bank: BankID?) {
@@ -985,7 +994,7 @@ struct RootView: View {
         if openBanksSettings {
             tab = .settings
         }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Theme.Motion.unlock) {
+        withAnimation(motion.reduce ? motion.fade : Theme.Motion.unlock) {
             model.finishOnboarding()
             onboardingRevealToken += 1
         }
@@ -1139,14 +1148,18 @@ struct RootView: View {
             primaryActionTitle: primaryTitle,
             onOpen: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
                 openNyx(.message(decision.observation.id))
             },
             onAction: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
                 if let primaryAction {
                     // Ronda 1 (I-1 de la revisión A): las acciones de fila («No es mío», silenciar, apagar un aviso) se
                     // aplican también desde el aviso; el mensaje solo queda hecho si la acción se aplicó de verdad.
@@ -1166,13 +1179,17 @@ struct RootView: View {
             },
             onDismiss: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
             },
             onFinished: {
                 dismissBanner(id)
-                nyxBannerDecision = nil
-                nyxBannerFor = nil
+                if nyxBannerFor == id {
+                    nyxBannerDecision = nil
+                    nyxBannerFor = nil
+                }
             }
         )
         // Ronda 1 (I-2, I-4): solo lo que de verdad se enseña cuenta como «Te lo dije en la app» y gasta cupo.
@@ -1329,15 +1346,19 @@ struct RootView: View {
         guard let id = pendingDelete else { return }
         pendingDelete = nil
         do {
-            try withAnimation(reduceMotion ? nil : Theme.Motion.rowSettle) {
+            try withAnimation(motion.calmAnimation(.row)) {
                 try model.deleteMovement(id)
             }
         } catch {
             deleteErrorTick += 1
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) { deleteFailed = true }
+            withAnimation(motion.calmAnimation(.snap)) {
+                importNotice = nil
+                deleteFailed = true
+            }
+            AccessibilityNotification.Announcement("No se pudo borrar el movimiento. Inténtalo de nuevo.").post()
             Task {
                 try? await Task.sleep(for: .seconds(2.5))
-                withAnimation(.easeOut(duration: 0.3)) { deleteFailed = false }
+                withAnimation(motion.fade) { deleteFailed = false }
             }
         }
     }
@@ -1439,56 +1460,64 @@ private struct BankConfirmSheet: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title)
-                    .titan(.sheetTitle)
-                    .foregroundStyle(Theme.label)
-                    .accessibilityAddTraits(.isHeader)
-                Text(message)
-                    .titan(.callout)
-                    .foregroundStyle(Theme.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 12)
-
-            VStack(spacing: 10) {
-                Button(role: .destructive, action: onConfirm) {
-                    Text(confirmTitle)
-                        .titan(.option)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.canvas)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Theme.warning, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.pressable)
-                .optionalAccessibilityID(confirmID)
-
-                Button(role: .cancel, action: onCancel) {
-                    Text("Cancelar")
-                        .titan(.option)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                        .titan(.sheetTitle)
                         .foregroundStyle(Theme.label)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Theme.raised, in: Capsule())
-                        .contentShape(Capsule())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.pressable)
-                .optionalAccessibilityID(cancelID)
+                .padding(.top, 12)
+
+                VStack(spacing: 10) {
+                    Button(role: .destructive, action: onConfirm) {
+                        Text(confirmTitle)
+                            .titan(.option)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.canvas)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Theme.warning, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .optionalAccessibilityID(confirmID)
+
+                    Button(role: .cancel, action: onCancel) {
+                        Text("Cancelar")
+                            .titan(.option)
+                            .foregroundStyle(Theme.label)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .optionalAccessibilityID(cancelID)
+                }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, Theme.Space.gutter)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, Theme.Space.gutter)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
                 Theme.canvas.ignoresSafeArea().accessibilityHidden(true)
             }
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
     }
 }
 

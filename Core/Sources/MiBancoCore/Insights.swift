@@ -321,7 +321,9 @@ public func insights(for state: LedgerState, now: Date, calendar: Calendar,
     }
 
     let index = MerchantIndex(state.movements, notSpending: transfers)
-    for m in state.movements where m.date <= now && now.timeIntervalSince(m.date) < recentWindow {
+    for m in state.movements where movementCounts(m, upTo: now, calendar: calendar) {
+        let reference = m.dayOnly ? calendar.startOfDay(for: m.date) : m.date
+        guard now.timeIntervalSince(reference) < recentWindow else { continue }
         out += movementInsights(m, in: state, index: index, subscriptions: subs, ownTransfers: transfers, calendar: calendar)
     }
 
@@ -339,7 +341,7 @@ public func insights(for state: LedgerState, now: Date, calendar: Calendar,
             out.append(make(.subscriptionUpcoming, .info, subject: "\(sub.bank.rawValue)|\(sub.id)",
                             title: "\(sub.merchant) se cobra \(when): \(formatEUR(sub.amountCents))",
                             date: sub.nextDate, bank: sub.bank, merchant: sub.merchant,
-                            facts: InsightFacts(when: when), calendar: calendar))
+                            facts: InsightFacts(when: when, counterparty: sub.counterparty), calendar: calendar))
         }
     }
 

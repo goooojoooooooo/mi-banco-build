@@ -354,11 +354,11 @@ struct ConnectionGuideView: View {
 
             case .connected(let connectedBank):
                 HStack(spacing: 8) {
-                    DrawnCheck(lineWidth: 2.2, color: Theme.income)
+                    DrawnCheck(lineWidth: 2.2, color: Theme.label)
                         .frame(width: 16, height: 16)
                     Text("\(connectedBank.displayName) conectado")
                         .titan(.subtitle)
-                        .foregroundStyle(Theme.income)
+                        .foregroundStyle(Theme.label)
                 }
                 Button {
                     Task { await connector.connect(.rev) }
@@ -454,7 +454,7 @@ struct ConnectionGuideView: View {
             case .deleted:
                 Text("Borrado de Archivos. Bórralo también de «Eliminados recientemente» (Archivos › Explorar).")
                     .titan(.meta)
-                    .foregroundStyle(Theme.income)
+                    .foregroundStyle(Theme.label2)
                     .fixedSize(horizontal: false, vertical: true)
             case .failed:
                 Text("No he podido borrarlo desde aquí. Hazlo en Archivos: mantén pulsado el archivo, toca Eliminar y vacíalo de «Eliminados recientemente».")
@@ -559,6 +559,8 @@ struct ConnectionGuideView: View {
     private func clearSensitiveState() {
         idFocused = false
         pickedDER = nil
+        pickedFileURL = nil
+        pickedFileName = nil
         appIDText = ""
     }
 

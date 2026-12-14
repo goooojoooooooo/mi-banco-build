@@ -12,17 +12,19 @@ private struct ImportMorphButton: View {
     let action: () -> Void
 
     @Environment(\.motion) private var motion
+    @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 52
 
     private var collapsed: Bool { phase != .idle && !motion.reduce }
 
     var body: some View {
+        let height = min(max(buttonHeight, 52), 78)
         Button(action: action) {
             // La cápsula se encoge hasta ser un círculo, centrada. El título, la rueda y el ✓ van en una capa aparte,
             // centrada en el ancho entero de la fila (que no cambia): así no se mueven de sitio mientras la cápsula se
             // encoge. El título es negro: lo que sobresale de la cápsula, sobre el fondo negro, no se ve.
             Capsule()
                 .fill(Theme.tileSelected)
-                .frame(maxWidth: collapsed ? 52 : .infinity, minHeight: 52, maxHeight: 52)
+                .frame(maxWidth: collapsed ? height : .infinity, minHeight: height, maxHeight: height)
                 .frame(maxWidth: .infinity)
                 .overlay {
                     ZStack {
@@ -222,23 +224,29 @@ struct ImportStatementView: View {
                         // Animaciones (ronda «vídeos»): el mismo ✓ trazado que deja una importación hecha, a la izquierda
                         // del texto (que no se mueve), cuando el botón ya ha llegado. Ninguna otra cosa cambia.
                         Button {} label: {
-                            Text("Nada nuevo que importar")
-                                .titan(.option)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(Theme.label3)
-                                .overlay(alignment: .leading) {
+                            HStack(spacing: 8) {
+                                ZStack {
                                     if actionsLanded {
                                         DrawnCheck(lineWidth: 2.8, color: Theme.label3)
                                             .frame(width: 22, height: 22)
-                                            .offset(x: -30)
                                             .accessibilityHidden(true)
                                             #if DEBUG
                                             .onAppear { AnimProbe.shared.nothingNewChecks += 1 }
                                             #endif
                                     }
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                                .background(Theme.raised, in: Capsule())
+                                .frame(width: 22, height: 22)
+                                Text("Nada nuevo que importar")
+                                    .titan(.option)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Theme.label3)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(Theme.raised, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(true)
@@ -276,6 +284,14 @@ struct ImportStatementView: View {
             guard !started else { return }
             started = true
             await runReadingSteps()
+        }
+        .task(id: applied) {
+            guard applied else { return }
+            let linger = motion.seconds(0.6)
+            // El ✓ del botón se ve un momento antes de volver a la pantalla del banco.
+            try? await Task.sleep(for: .seconds(linger))
+            guard !Task.isCancelled else { return }
+            onFinished()
         }
         .sensoryFeedback(Haptics.success, trigger: successTick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -336,12 +352,6 @@ struct ImportStatementView: View {
             applied = true
         }
         successTick += 1
-        let linger = motion.seconds(0.6)
-        Task {
-            // El ✓ del botón se ve un momento antes de volver a la pantalla del banco.
-            try? await Task.sleep(for: .seconds(linger))
-            onFinished()
-        }
         return true
     }
 

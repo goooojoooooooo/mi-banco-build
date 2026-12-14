@@ -85,6 +85,25 @@ public func ownTransferPairs(in movements: [Movement]) -> [OwnTransferPair] {
     return pairs
 }
 
+private let ownPocketNouns: Set<String> = ["pocket", "vault", "hucha", "huchas", "bolsillo", "bolsillos"]
+private let ownPocketCues: Set<String> = [
+    "to", "from", "a", "de", "traspaso", "traspasos", "transferencia", "transfer", "retirada", "ingreso", "aporte",
+    "mi", "tu", "saving", "savings", "ahorro", "ahorros", "eur",
+]
+
+/// Traspaso interno a un bolsillo, vault o hucha del mismo banco («To pocket Viaje», «To Vault», «Traspaso a hucha»):
+/// es tu propio dinero, no un gasto ni un ingreso, sin tocar el saldo de la cuenta remunerada (`isSavingsTransfer`).
+public func isOwnPocketTransfer(_ m: Movement) -> Bool {
+    guard !m.isShop, m.ownTransfer != false, !m.flaggedNotMine, !m.excludedFromSpending else { return false }
+    func matches(_ text: String?) -> Bool {
+        guard let text else { return false }
+        let words = foldedWords(text)
+        guard words.contains(where: { ownPocketNouns.contains($0) }) else { return false }
+        return words.count == 1 || words.contains(where: { ownPocketCues.contains($0) })
+    }
+    return matches(m.merchant) || matches(m.bankMerchant)
+}
+
 /// Ids de los movimientos que son traspasos: los de los pares más los que el dueño marcó con `ownTransfer == true`.
 public func ownTransferIDs(in movements: [Movement]) -> Set<UUID> {
     var ids = Set<UUID>()
@@ -93,9 +112,11 @@ public func ownTransferIDs(in movements: [Movement]) -> Set<UUID> {
         ids.insert(pair.incomeID)
     }
     for m in movements where m.ownTransfer == true { ids.insert(m.id) }
-    // Los traspasos con la cuenta remunerada de Revolut también son entre tus cuentas (salvo que el dueño diga que no):
-    // ni gasto, ni ingreso, ni presupuesto, ni aviso de pago grande.
-    for m in movements where m.ownTransfer != false && isSavingsTransfer(m) { ids.insert(m.id) }
+    // Los traspasos con la cuenta remunerada de Revolut y tus bolsillos/huchas también son entre tus cuentas
+    // (salvo que el dueño diga que no): ni gasto, ni ingreso, ni presupuesto, ni aviso de pago grande.
+    for m in movements where m.ownTransfer != false && (isSavingsTransfer(m) || isOwnPocketTransfer(m)) {
+        ids.insert(m.id)
+    }
     return ids
 }
 

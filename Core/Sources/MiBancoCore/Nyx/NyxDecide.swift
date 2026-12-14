@@ -176,17 +176,26 @@ public func nyxLearningObservations(memory: NyxMemory, alertSettings: AlertSetti
         let actedAfter = (memory.merchantActions[merchantKey] ?? []).contains { $0 >= earliestOfTwo && $0 <= now }
         guard !actedAfter else { continue }
 
-        let displayName = memory.entries.first { entry in
+        let matchingEntries = memory.entries.filter { entry in
             guard let m = entry.observation.facts.merchant else { return false }
             return normalizeMerchant(m) == merchantKey
-        }?.observation.facts.merchant ?? merchantKey
+        }
+        let displayName = matchingEntries.first?.observation.facts.merchant ?? merchantKey
+        let merchantIsShop: Bool?
+        if matchingEntries.contains(where: { $0.observation.facts.merchantIsShop == false }) {
+            merchantIsShop = false
+        } else if matchingEntries.contains(where: { $0.observation.facts.merchantIsShop == true }) {
+            merchantIsShop = true
+        } else {
+            merchantIsShop = nil
+        }
 
         out.append(NyxObservation(
             situation: .suggestMute,
             subject: "\(merchantKey)|\(monthKey)",
             priority: .quiet,
             observedAt: now,
-            facts: NyxFacts(merchant: displayName)))
+            facts: NyxFacts(merchant: displayName, merchantIsShop: merchantIsShop)))
     }
 
     // 2. ¿Dejo estos avisos? (≥ 3 descartes en 30 días del mismo interruptor sin atender ninguno, interruptor encendido, no propuesto en 30 días).

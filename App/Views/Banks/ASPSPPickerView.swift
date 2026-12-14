@@ -22,27 +22,38 @@ struct ASPSPPickerView: View {
     var body: some View {
         List {
             Section {
-                ForEach(Array(filtered.enumerated()), id: \.offset) { _, item in
-                    Button {
-                        onSelect(item)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: Theme.Space.row) {
-                            Text(item.name)
-                                .titan(.option)
-                                .foregroundStyle(Theme.label)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.passive)
-                                .accessibilityHidden(true)
+                if filtered.isEmpty {
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "No hay bancos disponibles ahora mismo."
+                         : "No encuentro «\(query.trimmingCharacters(in: .whitespacesAndNewlines))» en la lista.")
+                        .titan(.callout)
+                        .foregroundStyle(Theme.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 8)
+                        .listRowBackground(Theme.grouped)
+                } else {
+                    ForEach(Array(filtered.enumerated()), id: \.offset) { _, item in
+                        Button {
+                            onSelect(item)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: Theme.Space.row) {
+                                Text(item.name)
+                                    .titan(.option)
+                                    .foregroundStyle(Theme.label)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Theme.passive)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.groupedRow)
+                        .listRowBackground(Theme.grouped)
+                        .listRowSeparatorTint(Theme.separator)
                     }
-                    .buttonStyle(.row)
-                    .listRowBackground(Theme.grouped)
-                    .listRowSeparatorTint(Theme.separator)
                 }
             } header: {
                 SettingsHeader("Elige tu banco en la lista")

@@ -533,8 +533,19 @@ actor BankSync {
                 psuHeaders: effectivePSU, store: store, calendar: calendar)
         } catch {
             // Una cancelación (caducó la tarea de fondo, la app se va) o un fallo local (disco) no son un fallo del
-            // banco: no se anotan.
-            if error is CancellationError || Task.isCancelled || !isBankFailure(error) { return nil }
+            // banco: no se anotan. Si no llegó a salir a la red, se devuelve el hueco del cupo diario.
+            if error is CancellationError || Task.isCancelled || !isBankFailure(error) {
+                if !(await reach.mayHaveReachedBank) {
+                    let liveSession = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
+                    if liveSession?.sessionID == session.sessionID {
+                        _ = try? store.update { ledger in
+                            guard let current = ledger.state.links[bank] else { return }
+                            ledger.setLink(bank, current.recordingUnreachedAttempt(at: attemptAt))
+                        }
+                    }
+                }
+                return nil
+            }
             if effectivePSU != nil, isPSUHeaderRejection(error) {
                 return await handlePSURejection(
                     bank: bank, trigger: trigger, session: session, client: client,
@@ -668,7 +679,18 @@ actor BankSync {
                 bank: bank, session: session, client: fallbackClient, dateFrom: fallbackDateFrom, strategy: fallbackStrategy,
                 psuHeaders: nil, store: store, calendar: calendar)
         } catch {
-            if error is CancellationError || Task.isCancelled || !isBankFailure(error) { return nil }
+            if error is CancellationError || Task.isCancelled || !isBankFailure(error) {
+                if !(await fallbackReach.mayHaveReachedBank) {
+                    let liveSession = (try? KeychainVault.codable(StoredSession.self, for: KeychainVault.session(for: bank))) ?? nil
+                    if liveSession?.sessionID == session.sessionID {
+                        _ = try? store.update { ledger in
+                            guard let current = ledger.state.links[bank] else { return }
+                            ledger.setLink(bank, current.recordingUnreachedAttempt(at: fallbackAttemptAt))
+                        }
+                    }
+                }
+                return nil
+            }
             return await recordFailure(
                 bank, error, startedSession: session.sessionID, attemptAt: fallbackAttemptAt, store: store,
                 reachedBank: await fallbackReach.mayHaveReachedBank)

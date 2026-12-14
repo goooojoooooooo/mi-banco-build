@@ -148,7 +148,7 @@ final class AccountBookModel {
     private(set) var generation = 0
     @ObservationIgnored private let service: String
     @ObservationIgnored private var loadFailed = false
-    @ObservationIgnored private var observer: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var observer: Task<Void, Never>?
 
     init(service: String = AccountBookStore.service) {
         self.service = service
@@ -169,6 +169,10 @@ final class AccountBookModel {
                 self.reload()
             }
         }
+    }
+
+    deinit {
+        observer?.cancel()
     }
 
     func reload() {

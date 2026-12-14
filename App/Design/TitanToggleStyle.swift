@@ -3,11 +3,11 @@ import SwiftUI
 /// Interruptor en blanco y negro (el verde es solo para el dinero que entra): carril #39393D → #F2F2F7,
 /// bolita blanca → negra con un muelle. Zona táctil de toda la fila; para VoiceOver sigue siendo un interruptor.
 struct TitanToggleStyle: ToggleStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motion) private var motion
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.25)) {
+            withAnimation(motion.animation(.toggle)) {
                 configuration.isOn.toggle()
             }
         } label: {

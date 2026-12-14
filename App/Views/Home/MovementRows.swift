@@ -144,14 +144,14 @@ struct MovementRowView: View {
                                     if row.subtitle.isEmpty {
                                         Text("Sin confirmar por el banco")
                                             .foregroundStyle(Theme.warning)
-                                            .lineLimit(1)
+                                            .lineLimit(stacked ? nil : 1)
                                     } else {
                                         Text("\(row.subtitle)\(Text(" · Sin confirmar por el banco").foregroundStyle(Theme.warning))")
-                                            .lineLimit(1)
+                                            .lineLimit(stacked ? nil : 1)
                                     }
                                 } else if !row.subtitle.isEmpty {
                                     Text(row.subtitle)
-                                        .lineLimit(1)
+                                        .lineLimit(stacked ? nil : 1)
                                 }
                             }
                             .titan(.subtitle)

@@ -40,4 +40,6 @@ extension ButtonStyle where Self == PressableButtonStyle {
 
 extension ButtonStyle where Self == RowPressStyle {
     static var row: RowPressStyle { RowPressStyle() }
+    /// Para filas que ya descansan sobre `Theme.grouped` (Ajustes, listas en grupo): destaca con `Theme.raised`.
+    static var groupedRow: RowPressStyle { RowPressStyle(background: Theme.raised) }
 }

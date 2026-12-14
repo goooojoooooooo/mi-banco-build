@@ -57,6 +57,47 @@ public struct CSVTable: Equatable, Sendable {
             maxColumns: maxColumns,
             maxCellLength: maxCellLength
         )
+        return try alignRecords(records)
+    }
+
+    /// Busca la cabecera real saltándose hasta 15 líneas iniciales de metadatos (extractos de CaixaBank / imagin).
+    static func parseSkippingPreamble(_ data: Data, matching: ([String]) -> Bool) throws -> CSVTable? {
+        guard let text = decodeCSVText(data) else { throw StatementError.unreadable }
+        let scalars = Array(text.unicodeScalars)
+        var lineStarts: [Int] = []
+        var i = 0
+        while i < scalars.count, lineStarts.count < 15 {
+            while i < scalars.count, scalars[i] == "\r" || scalars[i] == "\n" { i += 1 }
+            guard i < scalars.count else { break }
+            lineStarts.append(i)
+            while i < scalars.count, scalars[i] != "\r" && scalars[i] != "\n" { i += 1 }
+        }
+        for start in lineStarts.dropFirst() {
+            let lineEnd = scalars[start...].firstIndex(where: { $0 == "\r" || $0 == "\n" }) ?? scalars.count
+            let headerSlice = Array(scalars[start..<lineEnd])
+            let delimiter = detectDelimiter(headerSlice)
+            guard let headerRecord = try? splitRecords(
+                headerSlice,
+                delimiter: delimiter,
+                maxRows: 1,
+                maxColumns: maxColumns,
+                maxCellLength: maxCellLength
+            ).first else { continue }
+            let names = headerRecord.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard matching(names) else { continue }
+            let records = try splitRecords(
+                Array(scalars[start...]),
+                delimiter: delimiter,
+                maxRows: maxRows,
+                maxColumns: maxColumns,
+                maxCellLength: maxCellLength
+            )
+            return try alignRecords(records)
+        }
+        return nil
+    }
+
+    private static func alignRecords(_ records: [[String]]) throws -> CSVTable {
         guard let header = records.first else { throw StatementError.empty }
         let body = records.dropFirst()
         let names = header.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -253,7 +253,8 @@ public func nyxMoneyObservations(state: LedgerState, book: AccountBook, newMovem
             observedAt: now,
             facts: NyxFacts(merchant: shortfall.charge.name, bank: shortfall.bank, otherBank: shortfall.suggestedFrom,
                             cents: shortfall.charge.cents, balanceCents: shortfall.balanceCents,
-                            suggestedCents: shortfall.suggestedCents, day: chargeDay),
+                            suggestedCents: shortfall.suggestedCents, day: chargeDay,
+                            merchantIsShop: shortfall.charge.counterparty == nil),
             viaInstantAlert: false))
     }
 

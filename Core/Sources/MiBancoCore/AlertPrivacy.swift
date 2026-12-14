@@ -77,6 +77,8 @@ public func movementNotificationUserInfo(
     merchantMonth: MerchantHistory?,
     todaySpentCents: Int?,
     hidden: Bool,
+    totalCents: Int? = nil,
+    hasMultipleBalances: Bool? = nil,
     routeKey: String = "route",
     routeValue: String = "movement",
     movementIDKey: String = "movementID"
@@ -98,17 +100,20 @@ public func movementNotificationUserInfo(
         info["monthCount"] = merchantMonth.countThisMonth
         if !hidden { info["monthCents"] = merchantMonth.totalThisMonthCents }
     }
+    let isMulti = hasMultipleBalances ?? (balances.count > 1)
     if hidden {
         info["isIncome"] = m.amountCents > 0
         info["isNegative"] = m.amountCents < 0
         info["hasBalance"] = balances[m.bank.rawValue] != nil
         info["hasTodaySpent"] = (todaySpentCents ?? 0) > 0
-        if balances.count > 1 { info["hasMultipleBalances"] = true }
+        if isMulti { info["hasMultipleBalances"] = true }
     } else {
         info["amountCents"] = m.amountCents
         info["balances"] = balances
         if let previousBalance { info["previousBalance"] = previousBalance }
         if let todaySpentCents { info["todaySpent"] = todaySpentCents }
+        if isMulti { info["hasMultipleBalances"] = true }
+        if isMulti, let totalCents { info["totalCents"] = totalCents }
     }
     return info
 }

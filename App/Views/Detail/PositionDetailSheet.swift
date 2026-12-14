@@ -10,6 +10,7 @@ struct PositionDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.motion) private var motion
     @State private var entrance = Entrance()
 
     private var demoKeepsVisible: Bool {
@@ -41,13 +42,11 @@ struct PositionDetailSheet: View {
                     .accessibilityHidden(true)
             }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
         .onAppear {
             entrance = Entrance(token: 1, active: true, scope: .assembly)
         }
         .task {
-            try? await Task.sleep(for: .seconds(1.6))
+            try? await Task.sleep(for: .seconds(motion.seconds(1.6)))
             entrance.active = false
         }
     }
@@ -60,7 +59,6 @@ private struct PositionDetailContent: View {
     let onClose: () -> Void
 
     @Environment(AppPreferences.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -101,12 +99,12 @@ private struct PositionDetailContent: View {
                         .foregroundStyle(Theme.label)
                         .multilineTextAlignment(.center)
                         .padding(.top, 12)
-                        .staggeredEntrance(5, rise: 8)
+                        .staggeredEntrance(0, rise: 8)
                     Text(value.position.instrument)
                         .titan(.subtitle)
                         .foregroundStyle(Theme.label3)
                         .padding(.top, 3)
-                        .staggeredEntrance(5, rise: 8)
+                        .staggeredEntrance(0, rise: 8)
 
                     if let cents = value.valueCents {
                         // Rueda; con el ojo cerrado `RollingAmount` dibuja la máscara y VoiceOver dice «importe oculto».
@@ -115,13 +113,13 @@ private struct PositionDetailContent: View {
                             .tracking(-amountSize * 0.03)
                             .foregroundStyle(Theme.label)
                             .padding(.top, 10)
-                            .staggeredEntrance(6, rise: 10)
+                            .staggeredEntrance(1, rise: 10)
                     } else {
                         Text("Sin precio")
                             .titan(.sheetTitle)
                             .foregroundStyle(Theme.label2)
                             .padding(.top, 14)
-                            .staggeredEntrance(6, rise: 10)
+                            .staggeredEntrance(1, rise: 10)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -154,7 +152,7 @@ private struct PositionDetailContent: View {
                         isSensitive: value.priceEUR != nil
                     )
                     if let todayCents = value.todayChangeCents, let changeDay = positionChangeDay {
-                        let key = DateText.madridCalendar.isDate(changeDay, inSameDayAs: Date())
+                        let key = DateText.madridCalendar.isDate(changeDay, inSameDayAs: AppClock.now)
                             ? "Hoy"
                             : "Última sesión (\(DateText.madridWeekday(changeDay)))"
                         let tenths = PositionFormatting.todayTenths(for: value)
@@ -180,7 +178,7 @@ private struct PositionDetailContent: View {
                         )
                     }
                 }
-                .staggeredEntrance(7)
+                .staggeredEntrance(2)
 
                 if !transactions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -195,12 +193,12 @@ private struct PositionDetailContent: View {
                             }
                         }
                     }
-                    .staggeredEntrance(8)
+                    .staggeredEntrance(3)
                 }
 
                 if editingPrice {
                     manualPriceEditor
-                        .staggeredEntrance(9)
+                        .staggeredEntrance(4)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
@@ -220,12 +218,12 @@ private struct PositionDetailContent: View {
                         )
                     }
                 }
-                .staggeredEntrance(10)
+                .staggeredEntrance(5)
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 32)
-            .animation(reduceMotion ? nil : Theme.Motion.morph, value: editingPrice)
-            .animation(reduceMotion ? nil : Theme.Motion.quick, value: priceError)
+            .animation(motion.calmAnimation(.row), value: editingPrice)
+            .animation(motion.calmAnimation(.snap), value: priceError)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
@@ -295,7 +293,7 @@ private struct PositionDetailContent: View {
         case .none: timestamp = nil
         }
         guard let timestamp else { return false }
-        return Date().timeIntervalSince(timestamp) > 4 * 86_400
+        return AppClock.now.timeIntervalSince(timestamp) > 4 * 86_400
     }
 
     private var priceSummaryText: String {
@@ -304,7 +302,7 @@ private struct PositionDetailContent: View {
         let staleSuffix = isPriceStale ? " · antiguo" : ""
         switch value.origin {
         case .market(let date):
-            let when = DateText.madridCalendar.isDate(date, inSameDayAs: Date())
+            let when = DateText.madridCalendar.isDate(date, inSameDayAs: AppClock.now)
                 ? DateText.madridTime(date)
                 : DateText.madridDay(date)
             return "\(formatted) · mercado, \(when)\(staleSuffix)"
@@ -433,12 +431,16 @@ private struct PositionDetailContent: View {
     }
 
     private var manualPriceEditor: some View {
-        DetailGroup {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return DetailGroup {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+                layout {
                     // SEC-05: componente único enmascarado; con el ojo cerrado nunca monta ni desenfoca la cifra real.
                     MaskedAmountTextField(
-                        placeholder: "Precio en € (vacío para quitar)",
+                        placeholder: "Precio en €",
                         text: $priceText,
                         hidden: preferences.privateMode,
                         editing: priceFocused
@@ -465,25 +467,32 @@ private struct PositionDetailContent: View {
                             }
                         }
 
-                    if priceSaved {
-                        DrawnCheck(lineWidth: 2, color: Theme.label)
-                            .frame(width: 18, height: 18)
-                            .transition(.opacity)
-                            .accessibilityLabel("Guardado")
-                    }
+                    HStack(spacing: 10) {
+                        if priceSaved {
+                            DrawnCheck(lineWidth: 2, color: Theme.label)
+                                .frame(width: 18, height: 18)
+                                .transition(.opacity)
+                                .accessibilityLabel("Guardado")
+                        }
 
-                    Button(action: commitManualPrice) {
-                        Text("Guardar")
-                            .titan(.subtitle)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Theme.onTileSelected)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(Theme.tileSelected, in: Capsule())
-                            .contentShape(Capsule())
+                        Button(action: commitManualPrice) {
+                            Text("Guardar")
+                                .titan(.subtitle)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.onTileSelected)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(Theme.tileSelected, in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.pressable)
                     }
-                    .buttonStyle(.pressable)
                 }
+
+                Text("Déjalo vacío para quitar el precio a mano.")
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label3)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let priceError {
                     Text(priceError)
@@ -545,7 +554,7 @@ private struct PositionDetailContent: View {
             saveCloseTask = Task {
                 try? await Task.sleep(for: .milliseconds(900))
                 guard !Task.isCancelled else { return }
-                withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
+                withAnimation(motion.calmAnimation(.snap)) {
                     priceSaved = false
                     editingPrice = false
                 }
@@ -569,7 +578,7 @@ private struct PositionDetailContent: View {
             priceError = nil
             priceSaved = false
             saveTick += 1
-            withAnimation(reduceMotion ? nil : Theme.Motion.quick) {
+            withAnimation(motion.calmAnimation(.snap)) {
                 editingPrice = false
             }
         } catch {
@@ -584,6 +593,7 @@ private struct PositionSheetAction: View {
     let systemImage: String
     var divided = false
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
@@ -596,10 +606,13 @@ private struct PositionSheetAction: View {
                 Text(title)
                     .titan(.option)
                     .foregroundStyle(Theme.label)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }

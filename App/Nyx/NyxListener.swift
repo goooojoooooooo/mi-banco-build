@@ -323,7 +323,7 @@ final class NyxListener {
 @MainActor
 final class SystemSpeechBackend: NyxSpeechBackend {
     private static let spanishLocale = Locale(identifier: "es-ES")
-    private lazy var audioEngine = AVAudioEngine()
+    private var audioEngine: AVAudioEngine?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var tapInstalled = false
@@ -381,15 +381,22 @@ final class SystemSpeechBackend: NyxSpeechBackend {
         request.shouldReportPartialResults = true
         recognitionRequest = request
 
-        let inputNode = audioEngine.inputNode
+        let engine = AVAudioEngine()
+        audioEngine = engine
+        let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
+        // Una ruta de audio inactiva o cambiada (AirPods, CarPlay, llamada) puede dar 0 Hz / 0 canales y disparar NSException.
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            stopRecognition()
+            return false
+        }
         Self.installAudioTap(on: inputNode, format: format, requestBox: SpeechRequestBox(request),
                              levelTap: VoiceLevelTap(onLevel: onLevel))
         tapInstalled = true
 
-        audioEngine.prepare()
+        engine.prepare()
         do {
-            try audioEngine.start()
+            try engine.start()
         } catch {
             stopRecognition()
             return false
@@ -401,11 +408,17 @@ final class SystemSpeechBackend: NyxSpeechBackend {
     }
 
     func stopRecognition() {
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
-        if tapInstalled {
-            audioEngine.inputNode.removeTap(onBus: 0)
+        if let engine = audioEngine {
+            if engine.isRunning {
+                engine.stop()
+            }
+            if tapInstalled {
+                engine.inputNode.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            engine.reset()
+            audioEngine = nil
+        } else {
             tapInstalled = false
         }
         recognitionRequest?.endAudio()
@@ -428,7 +441,7 @@ final class SystemSpeechBackend: NyxSpeechBackend {
     ) {
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             requestBox.append(buffer)
-            if let channels = buffer.floatChannelData {
+            if let channels = buffer.floatChannelData, buffer.format.channelCount > 0, buffer.frameLength > 0 {
                 let samples = UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength))
                 levelTap.feed(samples, at: ProcessInfo.processInfo.systemUptime)
             }

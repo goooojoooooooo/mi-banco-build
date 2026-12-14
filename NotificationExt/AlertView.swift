@@ -16,6 +16,7 @@ struct AlertView: View {
     /// del estado final antes de empezar.
     @State private var landedRevision = -1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var landed: Bool { measuring || landedRevision == model.revision }
 
@@ -50,26 +51,36 @@ struct AlertView: View {
 
     private func strip(_ lines: [(label: String, value: String)]) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        let stacked = typeSize.isAccessibilitySize
+        let mask = AmountMask.text(negative: false, showsPlus: false)
         return VStack(spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                HStack(alignment: .firstTextBaseline) {
+                let layout = stacked
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                let spokenValue = model.hidden ? line.value.replacingOccurrences(of: mask, with: "importe oculto") : line.value
+                layout {
                     Text(line.label)
                         .font(Theme.font(.footnote))
                         .foregroundStyle(Theme.card2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 8)
+                        .lineLimit(stacked ? nil : 1)
+                        .minimumScaleFactor(stacked ? 1 : 0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !stacked { Spacer(minLength: 8) }
                     Text(line.value)
                         .font(Theme.font(.footnote, weight: .semibold))
                         .privacySensitive()
                         .foregroundStyle(Theme.label)
-                        .lineLimit(1)
+                        .lineLimit(stacked ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(Theme.separator).frame(height: 0.5).opacity(index == lines.count - 1 ? 0 : 1)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(line.label): \(spokenValue)")
                 .modifier(Rise(landed: landed, reduceMotion: reduceMotion,
                                animation: step(0.08 + Theme.Motion.expressiveStagger(index))))
             }

@@ -18,6 +18,17 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendab
 /// sin redirecciones automáticas y con tope de tamaño de respuesta en streaming (SEC-09).
 struct URLSessionTransport: HTTPTransport {
     private static let noRedirectDelegate = NoRedirectDelegate()
+    /// Sesión efímera compartida (sin caché ni cookies) para no filtrar instancias/colas en cada sincronización.
+    private static let sharedSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+        return URLSession(configuration: configuration)
+    }()
     private let session: URLSession
     private let maxResponseBytes: Int
 
@@ -33,17 +44,19 @@ struct URLSessionTransport: HTTPTransport {
     #endif
 
     private init(protocolClasses: [AnyClass]?, maxResponseBytes: Int) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 60
         if let protocolClasses {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCache = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            configuration.timeoutIntervalForRequest = 30
+            configuration.timeoutIntervalForResource = 60
             configuration.protocolClasses = protocolClasses
+            session = URLSession(configuration: configuration)
+        } else {
+            session = Self.sharedSession
         }
-        session = URLSession(configuration: configuration)
         self.maxResponseBytes = maxResponseBytes
     }
 

@@ -105,7 +105,7 @@ import Testing
         pay("Paid €4.50 at Get Juice", 450, "Get Juice"),
         unread("€4.50 at Get Juice"),
         pay("Card payment of €12.50 at Win Win Pizza", 1_250, "Win Win Pizza"),
-        pay("Payment of €9.99 to Up To Date", 999, nil),
+        pay("Payment of €9.99 to Up To Date", 999, "Up To Date"),
         // NB2: rechazos y códigos con palabras de seguridad.
         unread("Pago de 20 € denegado. Si no reconoces este intento, bloquea la tarjeta"),
         unread("Payment of €20.00 declined. If this wasn't you, freeze your card"),
@@ -185,7 +185,7 @@ import Testing
         pay("Has pagado 12,00 € en El Regalo", 1_200, "El Regalo"),
         pay("Has pagado 12,50 € en la tienda Get Fit", 1_250, "la tienda Get Fit"),
         // m2: quien paga un ingreso, tras « de » / « from ».
-        income("Received €20.00 from Get Fit Ltd", 2_000, nil),
+        income("Received €20.00 from Get Fit Ltd", 2_000, "Get Fit Ltd"),
         income("Has recibido 20 € de Win Ltd", 2_000, "Win Ltd"),
         income("Has recibido una transferencia de 1.500,00 € de Nómina Gana SL", 150_000, "Nómina Gana SL"),
         income("Reembolso de 12,50 € de Get Juice", 1_250, "Get Juice"),

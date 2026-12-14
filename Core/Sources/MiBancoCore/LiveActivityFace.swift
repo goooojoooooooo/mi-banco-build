@@ -44,6 +44,9 @@ public struct LiveActivityFace: Equatable, Sendable {
         if person && (hidden || name.isEmpty) {
             // Una persona con el ojo cerrado: nunca su nombre (plan-1, avisos reales).
             headline = personHeadline(kind: kind)
+        } else if hidden && name.contains(where: \.isNumber) {
+            // SEC-06: con el ojo cerrado ningún dígito, tampoco dentro del nombre de una tienda.
+            headline = isIncome ? "Ingreso" : "Pago"
         } else {
             headline = name.isEmpty ? (isIncome ? "Ingreso" : "Pago") : name
         }

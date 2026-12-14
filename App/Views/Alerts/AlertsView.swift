@@ -76,6 +76,7 @@ struct AlertsView: View {
                     .padding(.bottom, Theme.Space.section)
                 }
                 .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
                 .background(Theme.canvas.ignoresSafeArea())
                 .nyxDockInset()
                 .navigationTitle("Avisos")
@@ -290,6 +291,7 @@ private struct RollingSentence: View {
             }
         } else {
             Text(text)
+                .privacySensitive()
         }
     }
 
@@ -469,12 +471,28 @@ func maskingAmounts(_ text: String, with replacement: String? = nil, everyNumber
         var j = i
         while j < chars.count, chars[j].isASCII, chars[j].isNumber || chars[j] == "." || chars[j] == "," { j += 1 }
         let followedByEuro = j + 1 < chars.count && (chars[j] == "\u{00A0}" || chars[j] == " ") && chars[j + 1] == "€"
-        if everyNumber && !followedByEuro {
+        let percentSpaceLen: Int
+        if j < chars.count && chars[j] == "%" {
+            percentSpaceLen = 1
+        } else if j + 1 < chars.count && (chars[j] == "\u{00A0}" || chars[j] == " ") && chars[j + 1] == "%" {
+            percentSpaceLen = 2
+        } else {
+            percentSpaceLen = 0
+        }
+        let followedByPercent = percentSpaceLen > 0
+        if everyNumber && !followedByEuro && !followedByPercent {
             out += replacement ?? "•••"
         } else if followedByEuro {
             if let replacement {
                 out += replacement
                 j += 2
+            } else {
+                out += "•••"
+            }
+        } else if followedByPercent {
+            if let replacement {
+                out += replacement
+                j += percentSpaceLen
             } else {
                 out += "•••"
             }

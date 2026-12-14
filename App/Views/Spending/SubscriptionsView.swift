@@ -85,6 +85,7 @@ struct SubscriptionsView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .navigationTitle("Suscripciones")
         .navigationBarTitleDisplayMode(.large)
+        .keepsTabBarExpanded()
         .assemblesOnFirstAppear()
         .sensoryFeedback(.error, trigger: errorTick)
         #if DEBUG
@@ -149,6 +150,7 @@ struct HiddenSubscriptionsView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .navigationTitle("Ocultas")
         .navigationBarTitleDisplayMode(.large)
+        .keepsTabBarExpanded()
         .assemblesOnFirstAppear()
         .onChange(of: hidden.isEmpty) { _, empty in
             if empty { dismiss() }
@@ -377,6 +379,7 @@ struct SubscriptionRowView: View {
             .fixedSize()
             .contentTransition(.identity)
             .privacySensitive()
+            .accessibilityLabel(spokenAmount(row.amountCents, hidden: hidden))
         if let change = row.priceChange {
             Text(hidden ? maskingAmounts(change) : change)
                 .titan(.meta)
@@ -384,6 +387,7 @@ struct SubscriptionRowView: View {
                 .lineLimit(1)
                 .contentTransition(.identity)
                 .privacySensitive()
+                .accessibilityLabel(hidden ? (row.priceWentUp ? "Sube el precio" : "Baja el precio") : change)
         }
     }
 

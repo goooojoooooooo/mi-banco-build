@@ -37,6 +37,7 @@ enum AlertPoster {
     /// `merchantMonth`: compras y gasto de este mes en ese comercio (con este pago). `todaySpentCents`: gastado hoy.
     /// `isTest`: el aviso de «Probar aviso», siempre con el mismo identificador (uno nuevo sustituye al anterior).
     static func post(movement m: Movement, balance: Int?, estimated: Bool, balances: [String: Int], previousBalance: Int?,
+                     totalCents: Int? = nil, hasMultipleBalances: Bool? = nil,
                      merchantMonth: MerchantHistory? = nil, todaySpentCents: Int? = nil, isTest: Bool = false,
                      passive: Bool = false) async {
         // Ojo cerrado al componerlo: ni importe ni saldo en el texto plegado ni en `userInfo` (SEC-06).
@@ -59,6 +60,8 @@ enum AlertPoster {
             merchantMonth: merchantMonth,
             todaySpentCents: todaySpentCents,
             hidden: hidden,
+            totalCents: totalCents,
+            hasMultipleBalances: hasMultipleBalances,
             routeKey: AlertRoute.Keys.route,
             routeValue: AlertRoute.Keys.movementRoute,
             movementIDKey: AlertRoute.Keys.movementID

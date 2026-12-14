@@ -203,8 +203,8 @@ final class LedgerModel {
     /// Tareas de segundo plano de iOS abiertas mientras se escribe cada cambio aparte (C-2).
     @ObservationIgnored private var asideWriteTasks: [Int: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored private var backgroundDrainTaskID: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored private var observer: Task<Void, Never>?
-    @ObservationIgnored private var syncObserver: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var observer: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var syncObserver: Task<Void, Never>?
     /// Publicación aplazada de una llegada; cualquier publicación posterior la deja sin efecto.
     @ObservationIgnored private var staged: Task<Void, Never>?
     /// Estado ya en vuelo para una llegada animada (evita re-escalonar el mismo cambio si llega un aviso repetido).
@@ -303,6 +303,11 @@ final class LedgerModel {
                 model.reloadAfterSync()
             }
         }
+    }
+
+    deinit {
+        observer?.cancel()
+        syncObserver?.cancel()
     }
 
     /// El «ahora» del libro: el reloj (en la demo, `-MiBancoDemoToday` puede fijarlo para probar otros días).

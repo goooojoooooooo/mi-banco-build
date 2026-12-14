@@ -84,26 +84,36 @@ enum LedgerDarwinSignal {
 
     private final class EchoGate: @unchecked Sendable {
         private let lock = NSLock()
-        private var pending = 0
+        private var installed = false
+        private var pending = false
+
+        func markInstalled() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !installed else { return false }
+            installed = true
+            pending = false
+            return true
+        }
 
         func markLocalPost() {
             lock.lock()
-            pending += 1
+            // Solo arma el eco si el observador Darwin ya está instalado; Bool coalescea múltiples avisos como notifyd.
+            if installed { pending = true }
             lock.unlock()
         }
 
         func consumeLocalEcho() -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            guard pending > 0 else { return false }
-            pending -= 1
+            guard pending else { return false }
+            pending = false
             return true
         }
     }
 
     private static let ingestGate = EchoGate()
     private static let syncGate = EchoGate()
-    @MainActor private static var installed = false
 
     /// Publica en este proceso y avisa a otros procesos (sin duplicar el eco en el proceso emisor).
     static func notifyIngest() {
@@ -126,34 +136,39 @@ enum LedgerDarwinSignal {
 
     @MainActor
     static func installObserver() {
-        guard !installed else { return }
-        installed = true
+        let installedIngest = ingestGate.markInstalled()
+        let installedSync = syncGate.markInstalled()
+        guard installedIngest || installedSync else { return }
         let center = CFNotificationCenterGetDarwinNotifyCenter()
-        CFNotificationCenterAddObserver(
-            center,
-            nil,
-            { _, _, _, _, _ in
-                guard !LedgerDarwinSignal.ingestGate.consumeLocalEcho() else { return }
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
-                }
-            },
-            ingestName as CFString,
-            nil,
-            .deliverImmediately
-        )
-        CFNotificationCenterAddObserver(
-            center,
-            nil,
-            { _, _, _, _, _ in
-                guard !LedgerDarwinSignal.syncGate.consumeLocalEcho() else { return }
-                DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
-                }
-            },
-            syncName as CFString,
-            nil,
-            .deliverImmediately
-        )
+        if installedIngest {
+            CFNotificationCenterAddObserver(
+                center,
+                nil,
+                { _, _, _, _, _ in
+                    guard !LedgerDarwinSignal.ingestGate.consumeLocalEcho() else { return }
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .ledgerDidChange, object: nil)
+                    }
+                },
+                ingestName as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
+        if installedSync {
+            CFNotificationCenterAddObserver(
+                center,
+                nil,
+                { _, _, _, _, _ in
+                    guard !LedgerDarwinSignal.syncGate.consumeLocalEcho() else { return }
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .ledgerDidSyncFromBank, object: nil)
+                    }
+                },
+                syncName as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
     }
 }

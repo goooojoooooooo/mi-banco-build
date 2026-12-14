@@ -335,6 +335,7 @@ struct OwnTransferRow: View {
     let isOn: Bool
     let model: LedgerModel
 
+    @Environment(\.motion) private var motion
     @State private var tick = 0
     @State private var errorTick = 0
     @State private var failed = false
@@ -347,6 +348,7 @@ struct OwnTransferRow: View {
                     .foregroundStyle(Theme.label)
             }
             .toggleStyle(TitanToggleStyle())
+            .accessibilityHint("No cuenta como gasto ni como ingreso.")
             .accessibilityIdentifier("own-transfer-toggle")
             Text("No cuenta como gasto ni como ingreso.")
                 .titan(.meta)
@@ -366,7 +368,7 @@ struct OwnTransferRow: View {
         .onChange(of: model.lastAsideSaveFailure) { _, failure in
             guard case .ownTransfer(let id) = failure?.tag, id == movement.id else { return }
             errorTick += 1
-            withAnimation(Theme.Motion.quick) { failed = true }
+            withAnimation(motion.calmAnimation(.snap)) { failed = true }
         }
         .sensoryFeedback(Haptics.toggle, trigger: tick)
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -379,7 +381,7 @@ struct OwnTransferRow: View {
             failed = false
         } catch {
             errorTick += 1
-            withAnimation(Theme.Motion.quick) { failed = true }
+            withAnimation(motion.calmAnimation(.snap)) { failed = true }
         }
     }
 }

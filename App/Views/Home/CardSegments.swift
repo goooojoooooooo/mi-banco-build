@@ -53,7 +53,8 @@ struct CardSegments: View {
                 SegmentIndicator(
                     motion: motion,
                     count: cards.count,
-                    segmentWidth: geo.size.width / CGFloat(max(cards.count, 1))
+                    segmentWidth: geo.size.width / CGFloat(max(cards.count, 1)),
+                    segmentHeight: geo.size.height
                 )
             }
         }
@@ -131,12 +132,13 @@ private struct SegmentIndicator: View {
     let motion: HomeMotion
     let count: Int
     let segmentWidth: CGFloat
+    let segmentHeight: CGFloat
 
     var body: some View {
         let last = CGFloat(max(count - 1, 0))
         let position = min(max(motion.carouselPosition, 0), last)
         Color.clear
-            .frame(width: max(segmentWidth - 6, 0), height: 36)
+            .frame(width: max(segmentWidth - 6, 0), height: max(segmentHeight - 8, 36))
             .glassSurface(Capsule())
             .offset(x: position * segmentWidth + 3, y: 4)
             .accessibilityHidden(true)

@@ -29,6 +29,7 @@ final class TitaniumRefreshState {
     private(set) var doneTick = 0
 
     @ObservationIgnored private var outcome: Bool?
+    @ObservationIgnored private var runID = 0
 
     /// Se soltó la lista con `pull` puntos de tirón: si llega al umbral y no hay otra en marcha, actualiza.
     /// `action` devuelve si todo fue bien (con un fallo no se dice «Al día»).
@@ -42,17 +43,23 @@ final class TitaniumRefreshState {
         busy = true
         done = false
         outcome = nil
+        runID &+= 1
+        let id = runID
         #if DEBUG
         HomeProbe.shared.refreshes += 1
         #endif
-        Task { await run(motion: motion, action: action) }
+        Task { await run(id: id, motion: motion, action: action) }
     }
 
-    private func run(motion: MotionContext, action: @escaping @MainActor () async -> Bool) async {
+    private func run(id: Int, motion: MotionContext, action: @escaping @MainActor () async -> Bool) async {
         if !motion.reduce {
             withAnimation(motion.animation(.snap)) { hold = Self.holdDistance }
         }
-        Task { outcome = await action() }
+        let work = Task { [weak self] in
+            let result = await action()
+            guard let self, self.runID == id else { return }
+            self.outcome = result
+        }
         // Una pasada cada 0,9 s: la ola tiene vida mientras actualiza (no parece un indicador parado).
         let pass = motion.seconds(0.9)
         var passes = 0
@@ -64,6 +71,7 @@ final class TitaniumRefreshState {
             try? await Task.sleep(for: .seconds(pass + motion.seconds(0.05)))
             passes += 1
         } while outcome == nil && passes < 12
+        work.cancel()
         glinting = false
         if outcome == true {
             withAnimation(motion.reduce ? motion.fade : .easeOut(duration: motion.seconds(0.15))) { done = true }

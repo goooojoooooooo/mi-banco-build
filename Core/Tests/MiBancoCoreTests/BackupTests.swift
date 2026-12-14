@@ -117,8 +117,8 @@ private func tempDirectory() -> URL {
     }
 
     @Test func nombres() {
-        #expect(backupFileName(exportedAt: nov(20, 9), calendar: cal) == "MiBanco-2026-11-20.json")
-        #expect(movementsCSVFileName(exportedAt: nov(20, 9), calendar: cal) == "MiBanco-movimientos-2026-11-20.csv")
+        #expect(backupFileName(exportedAt: nov(20, 9), calendar: cal) == "Onyx-2026-11-20.json")
+        #expect(movementsCSVFileName(exportedAt: nov(20, 9), calendar: cal) == "Onyx-movimientos-2026-11-20.csv")
     }
 
     @Test func csvEscapaPuntoYComaYComillas() {

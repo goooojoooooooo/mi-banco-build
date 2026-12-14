@@ -70,7 +70,11 @@ public enum StatementFormat: String, Sendable {
 /// Lee un extracto CSV del banco esperado. Orden de errores: sin filas -> `.empty`; comilla sin cerrar -> `.unreadable`; formato no reconocido ->
 /// `.unknownFormat`; de otro banco -> `.wrongBank`; faltan columnas -> `.missingColumns`.
 public func parseStatement(_ data: Data, expected bank: BankID, now: Date, calendar: Calendar) throws -> ParsedStatement {
-    let table = try CSVTable.parse(data)
+    var table = try CSVTable.parse(data)
+    if StatementFormat.detect(table) == nil,
+       let skipped = try CSVTable.parseSkippingPreamble(data, matching: { StatementFormat.detect(CSVTable(headers: $0, rows: [])) != nil }) {
+        table = skipped
+    }
     guard !table.rows.isEmpty || table.malformedRows > 0 else { throw StatementError.empty }
     guard let format = StatementFormat.detect(table) else { throw StatementError.unknownFormat }
     guard format.bank == bank else { throw StatementError.wrongBank(detected: format.bank) }

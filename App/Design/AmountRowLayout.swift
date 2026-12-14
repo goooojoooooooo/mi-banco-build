@@ -51,8 +51,8 @@ struct AmountRowLayout: Layout {
             // Uso equivocado (no son dos hijos): ocupa lo que se le ofrezca y no coloca nada raro.
             return proposal.replacingUnspecifiedDimensions()
         }
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? split.title.width + spacing + split.amount.width
-        return CGSize(width: width, height: split.height)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ceil(split.title.width + spacing + split.amount.width)
+        return CGSize(width: width, height: ceil(split.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

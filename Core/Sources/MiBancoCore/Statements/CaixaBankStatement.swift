@@ -16,6 +16,14 @@ private func isoDay(fromSpanish raw: String) -> String? {
     return "\(y)-\(pad(m))-\(pad(d))"
 }
 
+/// Textos genéricos en «Movimiento» donde el comercio o concepto real suele venir en la columna «Más datos».
+private let genericCaixaMovements: Set<String> = [
+    "compra", "compra tarjeta", "compra con tarjeta", "pago", "pago tarjeta", "pago con tarjeta",
+    "transferencia", "transferencia emitida", "transferencia recibida", "transferencia sepa",
+    "bizum", "bizum enviado", "bizum recibido", "recibo", "recibo domiciliado",
+    "adeudo", "adeudo directo", "cargo", "ingreso", "traspaso", "abono", "domiciliacion",
+]
+
 /// imagin / CaixaBank (sin verificar con un fichero real): fechas dd/MM/yyyy, solo día; importes europeos.
 func parseCaixaBankStatement(_ table: CSVTable, now: Date, calendar: Calendar) throws -> ParsedStatement {
     let date = table.column(dateAliases)
@@ -26,6 +34,7 @@ func parseCaixaBankStatement(_ table: CSVTable, now: Date, calendar: Calendar) t
     if text == nil { missing.append("movimiento") }
     if amount == nil { missing.append("importe") }
     guard missing.isEmpty else { throw StatementError.missingColumns(missing) }
+    let more = table.column(moreAliases)
     let balance = table.column(balanceAliases)
 
 
@@ -43,7 +52,11 @@ func parseCaixaBankStatement(_ table: CSVTable, now: Date, calendar: Calendar) t
             continue
         }
         let raw = table.cell(row, text)
-        let merchant = cleanBankMerchant(raw)
+        let extra = table.cell(row, more)
+        let primaryMerchant = cleanBankMerchant(raw)
+        let extraMerchant = cleanBankMerchant(extra)
+        let isGenericPrimary = primaryMerchant.isEmpty || genericCaixaMovements.contains(normalizeMerchant(primaryMerchant))
+        let merchant = (isGenericPrimary && !extraMerchant.isEmpty) ? extraMerchant : primaryMerchant
         // La clave sale de los valores LEÍDOS (día, céntimos, texto normalizado): otro formato de fecha o de número en
         // una reexportación da la misma clave.
         let key = [day.day, String(cents), normalizedStatementText(raw)].joined(separator: "|")

@@ -165,7 +165,7 @@ struct HomeTopBar: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
                         .foregroundStyle(Theme.label3)
-                        .frame(width: 30, height: 44)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -182,6 +182,11 @@ struct HomeTopBar: View {
     }
 
     private func togglePrivacy() {
+        // B-4: durante grabación/duplicación de pantalla el ojo está forzado cerrado: no pisar la preferencia del dueño.
+        if preferences.screenCaptured {
+            AccessibilityNotification.Announcement("Grabación de pantalla activa: importes ocultos").post()
+            return
+        }
         if preferences.privateMode {
             // Al mostrar, lo que aún se difumine en otras pantallas vuelve con un fundido (los importes de Inicio son
             // máscaras que cambian en el acto, y los que ruedan hacen su propia entrada).

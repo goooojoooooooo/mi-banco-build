@@ -86,6 +86,7 @@ struct UpcomingCalendarView: View {
         .background(Theme.canvas.ignoresSafeArea())
         .navigationTitle("Próximos cobros")
         .navigationBarTitleDisplayMode(.inline)
+        .keepsTabBarExpanded()
         .assemblesOnFirstAppear()
         .onAppear { FluidityMonitor.shared.begin(.upcoming) }
         .task(id: key) {

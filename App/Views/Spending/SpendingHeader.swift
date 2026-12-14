@@ -95,6 +95,7 @@ struct SpendingSentences: View {
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
             } else {
                 Text(text)
+                    .privacySensitive()
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
         }

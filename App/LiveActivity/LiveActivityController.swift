@@ -331,7 +331,7 @@ enum LiveActivityController {
                     state.monthCents = redacted.monthCents
                     state.hasMultipleBalances = redacted.hasMultipleBalances
                     state.hidden = true
-                    if state.shop != true { state.merchant = nil }
+                    if state.shop != true || state.merchant?.contains(where: \.isNumber) == true { state.merchant = nil }
                     if let title = title(of: state, hidden: true) { state.title = title }
                 } else {
                     state = withFigures(state, bank: bank, balance: balance, estimated: estimated, total: total)
@@ -458,7 +458,8 @@ enum LiveActivityController {
             let eyeNow = eyeClosed
             let needsScrub = eyeNow && (state.balanceCents != nil || state.lastAmountCents != nil || state.totalCents != nil
                 || state.todaySpentCents != nil || state.monthCents != nil
-                || (state.shop != true && state.merchant != nil))
+                || (state.shop != true && state.merchant != nil)
+                || state.merchant?.contains(where: \.isNumber) == true)
             let reconciled = SharedPrivacy.reconciled(current: state.hidden, eyeNow: eyeNow)
             guard reconciled != nil || needsScrub else { continue }
             let hidden = reconciled ?? eyeNow
@@ -479,12 +480,23 @@ enum LiveActivityController {
                 state.hasTodaySpent = redacted.hasTodaySpent
                 state.monthCents = redacted.monthCents
                 state.hasMultipleBalances = redacted.hasMultipleBalances
-                // I-2 (avisos reales): con el ojo cerrado solo queda el nombre de una tienda.
-                if state.shop != true { state.merchant = nil }
+                // I-2 (avisos reales) + SEC-06: con el ojo cerrado solo queda el nombre de una tienda sin cifras.
+                if state.shop != true || state.merchant?.contains(where: \.isNumber) == true { state.merchant = nil }
             }
             // M-2: el título sigue al ojo (al abrirlo vuelve «Has pagado…» si hay cifra; al cerrarlo, «Pago en…»).
             if let title = title(of: state, hidden: hidden) { state.title = title }
             await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
+        }
+    }
+
+    /// Cierra todas las Live Activities vivas (p. ej. al restaurar una copia de seguridad, para no dejar cifras viejas).
+    static func endAll() async {
+        await gate.run {
+            await cancelTestDismissTimer()
+            await stashClear()
+            for activity in Live.activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
         }
     }
 

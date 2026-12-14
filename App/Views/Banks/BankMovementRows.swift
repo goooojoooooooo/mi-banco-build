@@ -64,11 +64,30 @@ private struct BankMovementRow: View {
                             .titan(.row)
                             .foregroundStyle(Theme.label)
                             .lineLimit(stacked ? nil : 1)
-                        if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .titan(.subtitle)
-                                .foregroundStyle(row.unconfirmed && row.subtitle.isEmpty ? Theme.warning : Theme.label3)
-                                .lineLimit(1)
+                        if !row.subtitle.isEmpty || row.unconfirmed || movement.flaggedNotMine {
+                            HStack(spacing: 4) {
+                                if movement.flaggedNotMine {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Theme.warning)
+                                        .accessibilityHidden(true)
+                                }
+                                if row.unconfirmed {
+                                    if row.subtitle.isEmpty {
+                                        Text("Sin confirmar por el banco")
+                                            .foregroundStyle(Theme.warning)
+                                            .lineLimit(stacked ? nil : 1)
+                                    } else {
+                                        Text("\(row.subtitle)\(Text(" · Sin confirmar por el banco").foregroundStyle(Theme.warning))")
+                                            .lineLimit(stacked ? nil : 1)
+                                    }
+                                } else if !row.subtitle.isEmpty {
+                                    Text(row.subtitle)
+                                        .lineLimit(stacked ? nil : 1)
+                                }
+                            }
+                            .titan(.subtitle)
+                            .foregroundStyle(Theme.label3)
                         }
                     }
                 }

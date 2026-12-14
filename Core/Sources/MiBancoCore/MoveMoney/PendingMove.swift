@@ -56,9 +56,16 @@ private let moveLifetime: TimeInterval = 3 * 86_400
 public func moveState(_ move: PendingMove, movements: [Movement], now: Date, claimed: Set<UUID> = []) -> MoveState {
     let from = move.createdAt.addingTimeInterval(-moveLookBack)
     let to = move.createdAt.addingTimeInterval(moveLifetime)
+    let fromDay = madridCalendar.startOfDay(for: from)
+    let toDay = madridCalendar.startOfDay(for: to)
     let hit = movements.filter {
-        $0.bank == move.from && $0.kind == .payment && $0.amountCents == -move.amountCents && !$0.flaggedNotMine
-            && !$0.isShop && $0.date <= now && $0.date >= from && $0.date <= to && !claimed.contains($0.id)
+        guard $0.bank == move.from && $0.kind == .payment && $0.amountCents == -move.amountCents && !$0.flaggedNotMine
+                && !$0.isShop && !claimed.contains($0.id) else { return false }
+        if $0.dayOnly {
+            let day = madridCalendar.startOfDay(for: $0.date)
+            return movementCounts($0, upTo: now, calendar: madridCalendar) && day >= fromDay && day <= toDay
+        }
+        return $0.date <= now && $0.date >= from && $0.date <= to
     }.min { $0.date < $1.date }
     if let hit { return .done(movementID: hit.id) }
     return now > to ? .expired : .waiting

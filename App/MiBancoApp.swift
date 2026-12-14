@@ -51,21 +51,27 @@ extension RootView: Equatable {
     }
 }
 
-/// Tirones 2, ronda 2: el libro de la app, uno por proceso. SwiftUI vuelve a crear `AppShellView` cuando reevalúa la
+/// Tirones 2, ronda 2 + 1.0: modelos únicos por proceso. SwiftUI vuelve a crear `AppShellView` cuando reevalúa la
 /// escena (p. ej. al montarse la primera pila de navegación) y el valor inicial de un `@State` se evalúa entonces otra
-/// vez aunque se tire: `LedgerModel()` leía el libro y rehacía la instantánea en el hilo principal (~110 ms).
-@MainActor private enum AppLedger {
-    static let model = LedgerModel()
+/// vez aunque se tire; tenerlos aquí evita releer disco/Llavero en el hilo principal y fugas de observadores huérfanos.
+@MainActor private enum AppModels {
+    static let ledger = LedgerModel()
+    static let portfolio = PortfolioModel()
+    static let accountBook = AccountBookModel()
+    static let briefing = BriefingModel()
+    static let speaker = BriefingSpeaker()
+    static let logos = MerchantLogos()
+    static let preferences = AppPreferences()
 }
 
 private struct AppShellView: View {
-    @State private var model = AppLedger.model
-    @State private var portfolio = PortfolioModel()
-    @State private var accountBook = AccountBookModel()
-    @State private var briefing = BriefingModel()
-    @State private var speaker = BriefingSpeaker()
-    @State private var logos = MerchantLogos()
-    @State private var preferences = AppPreferences()
+    @State private var model = AppModels.ledger
+    @State private var portfolio = AppModels.portfolio
+    @State private var accountBook = AppModels.accountBook
+    @State private var briefing = AppModels.briefing
+    @State private var speaker = AppModels.speaker
+    @State private var logos = AppModels.logos
+    @State private var preferences = AppModels.preferences
     /// Las decisiones de la carcasa (bloqueo, tapa del selector de apps, arranque, marca que vuela) viven en Core, en
     /// `ShellState`, donde se prueban en todos sus estados. Esta vista solo le cuenta lo que pasa y dibuja lo que dice.
     @State private var shell = AppShellView.initialShell()

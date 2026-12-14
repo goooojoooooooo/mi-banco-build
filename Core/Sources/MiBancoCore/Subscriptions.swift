@@ -32,7 +32,7 @@ public func detectSubscriptions(in movements: [Movement], now: Date, calendar: C
                                 notSpending: Set<UUID>? = nil) -> [Subscription] {
     var groups: [String: [Movement]] = [:]
     for m in spendingMovements(in: movements, notSpending: notSpending) {
-        guard let merchant = m.merchant else { continue }
+        guard let merchant = m.displayMerchant else { continue }
         let key = normalizeMerchant(merchant)
         if key.isEmpty { continue }
         groups[m.bank.rawValue + "|" + key, default: []].append(m)
@@ -60,10 +60,10 @@ public func detectSubscriptions(in movements: [Movement], now: Date, calendar: C
         let chainDates = sorted[chainStart...].map(\.date)
         let previous = abs(sorted[sorted.count - 2].amountCents)
         let latest = abs(last.amountCents)
-        let key = normalizeMerchant(last.merchant ?? "")
+        let key = normalizeMerchant(last.displayMerchant ?? "")
         let nextDate = nextAnchoredMonthlyDate(last: last.date, priorDates: chainDates, calendar: calendar)
         result.append(Subscription(
-            id: key, merchant: last.merchant ?? key, bank: last.bank, amountCents: latest,
+            id: key, merchant: last.displayMerchant ?? key, bank: last.bank, amountCents: latest,
             previousAmountCents: previous == latest ? nil : previous, lastDate: last.date,
             nextDate: nextDate,
             // Persona si cualquiera de los cargos de la cadena lo es; si no, la regla con el último cargo.

@@ -402,6 +402,10 @@ struct LedgerSnapshot: Equatable, Sendable {
         }
         let reshaped = !sameShape || touched.contains { $0.old?.date != $0.new?.date }
         let moneyTouched = !sameShape || touched.contains { moneyFields($0.old) != moneyFields($0.new) }
+        // B-2/M-2: cambiar `ownTransfer` o `flaggedNotMine` en un traspaso de la remunerada afecta a `savings`/`total`.
+        let savingsTouched = touched.contains { pair in
+            (pair.old.map(isSavingsTransfer) ?? false) || (pair.new.map(isSavingsTransfer) ?? false)
+        }
         // ¿Puede cambiar quién es traspaso? Todo salvo la nota y la categoría.
         let transfersTouched = !sameShape || touched.contains { pair in
             var x = pair.old, y = pair.new
@@ -453,7 +457,7 @@ struct LedgerSnapshot: Equatable, Sendable {
 
         // Un saldo puesto a mano, la remunerada o un pago que cuenta distinto: las cifras de la cabecera y de cada banco y
         // «Te quedaban», como en `init`.
-        if new.balances != old.balances || new.savings != old.savings || moneyTouched {
+        if new.balances != old.balances || new.savings != old.savings || moneyTouched || savingsTouched {
             let ledger = Ledger(state: new)
             var balances: [BankID: BalanceInfo] = [:]
             for bank in BankID.allCases {
@@ -616,6 +620,6 @@ struct LedgerSnapshot: Equatable, Sendable {
 }
 
 extension Movement {
-    /// Comercio, o "Pago"/"Ingreso" si el aviso no lo dice.
-    var displayTitle: String { merchant ?? (kind == .payment ? "Pago" : "Ingreso") }
+    /// Comercio más rico disponible (aviso o banco), o "Pago"/"Ingreso" si no se conoce.
+    var displayTitle: String { displayMerchant ?? (kind == .payment ? "Pago" : "Ingreso") }
 }

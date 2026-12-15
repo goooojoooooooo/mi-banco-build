@@ -399,12 +399,27 @@ private struct PositionDetailContent: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 6))
 
-        let shownShares = hidden ? "••• acc." : shares
+        let metaLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 6))
+
         return layout {
-            Text("\(Text(verbatim: "\(kind) · ").foregroundStyle(Theme.label))\(Text(verbatim: shownShares).foregroundStyle(Theme.label2))\(Text(verbatim: " · \(day)").foregroundStyle(Theme.label2))")
-                .fixedSize(horizontal: false, vertical: stacked)
-                .contentTransition(.identity)
-                .privacySensitive()
+            metaLayout {
+                if stacked {
+                    Text("\(kind) · \(day)")
+                        .foregroundStyle(Theme.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    MaskedText(hidden ? "" : shares, unit: hidden ? " acc." : "", spoken: shares, hidden: hidden)
+                        .foregroundStyle(Theme.label2)
+                } else {
+                    Text("\(kind) ·")
+                        .foregroundStyle(Theme.label)
+                    MaskedText(hidden ? "" : shares, unit: hidden ? " acc." : "", spoken: shares, hidden: hidden)
+                        .foregroundStyle(Theme.label2)
+                    Text("· \(day)")
+                        .foregroundStyle(Theme.label2)
+                }
+            }
             if !stacked { Spacer(minLength: 4) }
             if amount != nil {
                 MaskedText(cents: abs(op.cashCents), hidden: hidden)

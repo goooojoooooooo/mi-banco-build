@@ -70,7 +70,7 @@ struct WeekBlock: View {
                 .padding(.top, Theme.Space.row)
         }
         .padding(.horizontal, Theme.Space.gutter)
-        .padding(.top, Theme.Space.gutter)
+        .padding(.top, stacked ? Theme.Space.gutter : 4)
         .padding(.bottom, Theme.Space.tight)
     }
 
@@ -258,7 +258,7 @@ private struct WeekBars: View {
                 ForEach(week.days) { day in
                     let isToday = day.id == 6
                     let peakAlign: Alignment = day.id == 0 ? .leading : (day.id == 6 ? .trailing : .center)
-                    VStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         // Reserva el alto exacto del rótulo del pico encima de las barras: no sale hacia arriba
                         // pisando el bloque anterior y, en los extremos (día 0 y hoy), se alinea hacia dentro.
                         Text(" ")
@@ -283,7 +283,6 @@ private struct WeekBars: View {
                         Text(day.initial)
                             .titan(.captionStrong)
                             .foregroundStyle(isToday ? Theme.label : Theme.label3)
-                            .padding(.top, 2)
                     }
                 }
             }

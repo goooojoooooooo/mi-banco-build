@@ -91,8 +91,8 @@ struct HomeView: View {
         Section {
             if card == .investments, let summary = portfolio.summary {
                 PositionRows(summary: summary, onOpen: openPosition)
-                    .listOpacity(listAlpha)
                     .background(Theme.canvas)
+                    .listOpacity(listAlpha)
             } else {
                 QuickActions(
                     card: card,
@@ -103,8 +103,8 @@ struct HomeView: View {
                     onShareIBAN: shareText,
                     onOpenAccounts: openAccounts
                 )
-                .homeEntrance(.row(0), listOpacity: listAlpha)
                 .background(Theme.canvas)
+                .homeEntrance(.row(0), listOpacity: listAlpha)
 
                 PendingMoveBanner(
                     moves: visiblePendingMoves(for: card),
@@ -116,17 +116,16 @@ struct HomeView: View {
                         }
                     }
                 )
-                .homeEntrance(.row(0), listOpacity: listAlpha)
                 .background(Theme.canvas)
+                .listOpacity(listAlpha)
 
                 WeekBlock(card: card, week: snapshot.weeks[card] ?? WeekSpend(), pace: snapshot.pace,
                           balance: card.bank.flatMap { snapshot.balances[$0] })
-                    .homeEntrance(.row(1), listOpacity: listAlpha)
                     .background(Theme.canvas)
+                    .homeEntrance(.row(1), listOpacity: listAlpha)
                 ForEach(entries) { entry in
                     row(entry, snapshot: snapshot, swipes: true)
                         .homeEntrance(.row(2 + entry.order), listOpacity: listAlpha)
-                        .background(Theme.canvas)
                 }
                 if entries.isEmpty {
                     Text("Aún no hay movimientos en esta cuenta.")
@@ -134,7 +133,6 @@ struct HomeView: View {
                         .foregroundStyle(Theme.label2)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
-                        .homeEntrance(.row(2), listOpacity: listAlpha)
                         .background(Theme.canvas)
                 }
             }

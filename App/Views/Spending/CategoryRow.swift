@@ -19,9 +19,6 @@ struct CategoryRow: View {
     var body: some View {
         let hidden = preferences.privateMode
         let stacked = typeSize.isAccessibilitySize
-        let headerLayout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         HStack(spacing: 14) {
             Image(systemName: row.category.symbolName)
                 .font(.system(size: 17, weight: .regular))
@@ -30,24 +27,40 @@ struct CategoryRow: View {
                 .background(Theme.raised, in: .rect(cornerRadius: Theme.Radius.logoLarge, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
-                headerLayout {
-                    Text(row.category.displayName)
-                        .titan(.row)
-                        .foregroundStyle(Theme.label)
-                        .lineLimit(stacked ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: stacked)
-                    if !stacked { Spacer(minLength: 8) }
-                    // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
-                    Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
-                        .titan(.row)
-                        .foregroundStyle(Theme.label)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .layoutPriority(1)
-                        .contentTransition(.identity)
-                        .privacySensitive()
+                if stacked {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.category.displayName)
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
+                        Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .contentTransition(.identity)
+                            .privacySensitive()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(row.category.displayName)
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
+                        Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(1)
+                            .contentTransition(.identity)
+                            .privacySensitive()
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 10) {
                     SpendBar(name: row.category.displayName, fraction: row.fraction, previous: row.previousFraction, index: index)
                     // Columna fija (aunque no haya cambio): todas las barras comparten escala y se pueden comparar.

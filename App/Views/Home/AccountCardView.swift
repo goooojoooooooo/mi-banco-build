@@ -299,15 +299,22 @@ private struct CardFront: View {
                 banks
                 // La cuenta remunerada, en su línea: las columnas y esta línea suman la cifra grande.
                 if let savingsCents {
-                    HStack(spacing: 6) {
-                        BankLogo(bank: .rev, size: 16)
-                        Text("Remunerada · estimado")
-                            .titan(.meta)
-                            .foregroundStyle(secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        Spacer(minLength: 8)
+                    let savingsLayout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 6))
+                    savingsLayout {
+                        HStack(spacing: 6) {
+                            BankLogo(bank: .rev, size: 16)
+                            Text("Remunerada · estimado")
+                                .titan(.meta)
+                                .foregroundStyle(secondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+                        }
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                         RollingAmount(cents: savingsCents, revealed: revealed)
                             .titan(.meta)
+                            .layoutPriority(1)
                             .modifier(RollStartVeil())
                             .accessibilityIdentifier("card-savings")
                     }
@@ -371,7 +378,7 @@ private struct CardFront: View {
                         .titan(.subtitle)
                         .fontWeight(.medium)
                         .foregroundStyle(todayCents > 0 ? Theme.income : Theme.label)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -402,7 +409,7 @@ private struct CardFront: View {
                     MaskedAmountText(line, masked: maskingAmounts(line, everyNumber: true))
                         .titan(.meta)
                         .foregroundStyle(secondary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 let hasMixedTimes: Bool = {
@@ -429,24 +436,30 @@ private struct CardFront: View {
                     Text(missingText + suffix)
                         .titan(.caption)
                         .foregroundStyle(Theme.warning)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if summary.hasStalePrice, let oldest = summary.oldestPriceAt ?? summary.pricedAt {
                     Text("Precio antiguo (del \(DateText.madridDay(oldest)))")
                         .titan(.caption)
                         .foregroundStyle(Theme.warning)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                 } else if hasMixedTimes, let oldest = summary.oldestPriceAt {
                     Text(PositionFormatting.oldestPriceTimestamp(oldest))
                         .titan(.caption)
                         .foregroundStyle(secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                 } else if let pricedAt = summary.pricedAt {
                     let timestamp = PositionFormatting.priceTimestamp(pricedAt, plural: summary.positions.count != 1)
                     Text(timestamp)
                         .titan(.caption)
                         .foregroundStyle(secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                 }
             }
         }
@@ -519,6 +532,7 @@ private struct CardFront: View {
                         BankLogo(bank: bank, size: 16)
                         Text(bank.shortName)
                             .lineLimit(stacked ? nil : 1)
+                            .minimumScaleFactor(stacked ? 1 : 0.75)
                             .fixedSize(horizontal: false, vertical: stacked)
                     }
                     .titan(.meta)
@@ -534,6 +548,7 @@ private struct CardFront: View {
                             .titan(.caption)
                             .foregroundStyle(secondary)
                             .lineLimit(stacked ? nil : 1)
+                            .minimumScaleFactor(stacked ? 1 : 0.75)
                             .fixedSize(horizontal: false, vertical: stacked)
                             .padding(.top, 2)
                     } else {
@@ -668,8 +683,13 @@ private struct CardBack: View {
                         Text(isSyncing ? "Actualizando…" : refreshedCheck ? "Actualizado" : refreshFailed ? "No se pudo actualizar" : "Actualizar")
                             .titan(.option)
                             .foregroundStyle(Theme.onTileSelected)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.8)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                     }
                     .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                     .frame(minHeight: 44)
                     .background(refreshFailed ? Theme.warning : Theme.tileSelected, in: Capsule())
                     .contentShape(Capsule())
@@ -748,11 +768,16 @@ private struct CardBack: View {
                     .foregroundStyle(secondary)
                     .padding(.top, 14)
             } else {
-                HStack(spacing: 6) {
+                let costLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                costLayout {
                     Text(hasIncomplete ? "Coste parcial:" : "Coste:")
                         .titan(.cardTitle)
                     MaskedAmountText(formatEUR(summary.costCents), masked: maskedEUR(summary.costCents, sign: false))
                         .titan(.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 .padding(.top, 14)
             }
@@ -900,7 +925,6 @@ private struct CardBackStatusLines: View {
     let secondary: Color
     let explanationText: (Date) -> String
     let secondaryText: (Date) -> String?
-    @Environment(\.motion) private var motion
 
     var body: some View {
         if flipped {
@@ -912,23 +936,24 @@ private struct CardBackStatusLines: View {
         }
     }
 
-    @ViewBuilder
     private func content(now: Date) -> some View {
         let status = explanationText(now)
-        Text(status)
-            .titan(.subtitle)
-            .foregroundStyle(secondary)
-            .contentTransition(motion.reduce ? .opacity : .numericText())
-            .animation(motion.calmAnimation(.snap), value: status)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 4)
-
-        if let extra = secondaryText(now) {
-            Text(extra)
-                .titan(.meta)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(status)
+                .titan(.subtitle)
                 .foregroundStyle(secondary)
+                .contentTransition(.identity)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                .padding(.top, 4)
+
+            if let extra = secondaryText(now) {
+                Text(extra)
+                    .titan(.meta)
+                    .foregroundStyle(secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

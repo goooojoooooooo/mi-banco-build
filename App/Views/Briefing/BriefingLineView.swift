@@ -41,7 +41,7 @@ struct BriefingLineView: View {
                                 case .text(let text):
                                     Text(text)
                                 case .amount(let cents):
-                                    RollingAmount(cents: cents).foregroundStyle(color)
+                                    RollingAmount(cents: cents, inline: true).foregroundStyle(color)
                                 }
                             }
                         }
@@ -211,20 +211,26 @@ private struct SentenceFlow: Layout {
         return natural.width > width ? ProposedViewSize(width: width, height: nil) : .unspecified
     }
 
-    private func rows(width: CGFloat, subviews: Subviews) -> [Row] {
+    private func baseline(of dimensions: ViewDimensions) -> CGFloat {
+        let raw = dimensions[.firstTextBaseline]
+        if raw.isFinite, raw >= 0, raw <= dimensions.height { return raw }
+        return dimensions.height
+    }
+
+    private func rows(width: CGFloat, subviews: Subviews, wrapEpsilon: CGFloat = 0) -> [Row] {
         var rows: [Row] = []
         var row = Row(range: 0..<0, width: 0, ascent: 0, descent: 0)
         for index in subviews.indices {
             let dimensions = subviews[index].dimensions(in: proposal(for: subviews[index], width: width))
-            if row.range.count > 0, row.width + dimensions.width > width {
+            if row.range.count > 0, row.width + dimensions.width > width + wrapEpsilon {
                 rows.append(row)
                 row = Row(range: index..<index, width: 0, ascent: 0, descent: 0)
             }
-            let baseline = dimensions[.firstTextBaseline]
+            let base = baseline(of: dimensions)
             row.range = row.range.lowerBound..<(index + 1)
             row.width += dimensions.width
-            row.ascent = max(row.ascent, baseline)
-            row.descent = max(row.descent, dimensions.height - baseline)
+            row.ascent = max(row.ascent, base)
+            row.descent = max(row.descent, dimensions.height - base)
         }
         if row.range.count > 0 { rows.append(row) }
         return rows
@@ -233,20 +239,23 @@ private struct SentenceFlow: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
         let lines = rows(width: width, subviews: subviews)
+        let widest = ceil(lines.map(\.width).max() ?? 0)
         return CGSize(
-            width: min(width, lines.map(\.width).max() ?? 0),
-            height: lines.reduce(0) { $0 + $1.ascent + $1.descent })
+            width: width.isFinite ? min(width, widest) : widest,
+            height: ceil(lines.reduce(0) { $0 + $1.ascent + $1.descent }))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let limit = max(bounds.width, proposal.width ?? bounds.width)
         var y = bounds.minY
-        for row in rows(width: bounds.width, subviews: subviews) {
+        for row in rows(width: limit, subviews: subviews, wrapEpsilon: 0.5) {
             var x = bounds.minX
             for index in row.range {
-                let size = self.proposal(for: subviews[index], width: bounds.width)
+                let size = self.proposal(for: subviews[index], width: limit)
                 let dimensions = subviews[index].dimensions(in: size)
+                let base = baseline(of: dimensions)
                 subviews[index].place(
-                    at: CGPoint(x: x, y: y + row.ascent - dimensions[.firstTextBaseline]),
+                    at: CGPoint(x: x, y: y + row.ascent - base),
                     anchor: .topLeading, proposal: size)
                 x += dimensions.width
             }

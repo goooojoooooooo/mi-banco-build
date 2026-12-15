@@ -192,11 +192,14 @@ private struct InsightRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Text(when)
                     .titan(.meta)
                     .foregroundStyle(Theme.label3)
+                    .lineLimit(1)
+                    .fixedSize()
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
@@ -366,59 +369,74 @@ struct SentencePieces: Equatable {
 }
 
 /// Coloca sus piezas como las palabras de un párrafo: una tras otra y, cuando la siguiente no cabe, en la línea de
-/// abajo. Cada pieza va centrada en el alto de su línea. Una pieza más ancha que la línea se queda con el ancho de la línea.
+/// abajo, alineadas sobre la misma línea de base. Una pieza más ancha que la línea recibe el ancho de la línea.
 /// También la usa la cabecera de Suscripciones («… al mes · … al año»): un solo juego de vistas que salta de línea.
+/// Redondea hacia arriba en `sizeThatFits` y usa una pequeña tolerancia al colocar para que el redondeo a píxel físico
+/// nunca empuje la última palabra a una línea extra fuera del alto reservado (sin pisar la frase de abajo).
 struct ParagraphFlow: Layout {
-    private struct Arrangement {
-        var frames: [CGRect] = []
-        var size = CGSize.zero
+    private struct Row {
+        var range: Range<Int>
+        var width: CGFloat
+        var ascent: CGFloat
+        var descent: CGFloat
+    }
+
+    private func proposal(for subview: LayoutSubview, width: CGFloat) -> ProposedViewSize {
+        let natural = subview.sizeThatFits(.unspecified)
+        return natural.width > width ? ProposedViewSize(width: width, height: nil) : .unspecified
+    }
+
+    private func baseline(of dimensions: ViewDimensions) -> CGFloat {
+        let raw = dimensions[.firstTextBaseline]
+        if raw.isFinite, raw >= 0, raw <= dimensions.height { return raw }
+        return dimensions.height
+    }
+
+    private func rows(width: CGFloat, subviews: Subviews, wrapEpsilon: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row(range: 0..<0, width: 0, ascent: 0, descent: 0)
+        for index in subviews.indices {
+            let dimensions = subviews[index].dimensions(in: proposal(for: subviews[index], width: width))
+            if row.range.count > 0, row.width + dimensions.width > width + wrapEpsilon {
+                rows.append(row)
+                row = Row(range: index..<index, width: 0, ascent: 0, descent: 0)
+            }
+            let base = baseline(of: dimensions)
+            row.range = row.range.lowerBound..<(index + 1)
+            row.width += dimensions.width
+            row.ascent = max(row.ascent, base)
+            row.descent = max(row.descent, dimensions.height - base)
+        }
+        if row.range.count > 0 { rows.append(row) }
+        return rows
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(subviews, width: proposal.width ?? .infinity).size
+        let limit = proposal.width ?? .infinity
+        let lines = rows(width: limit, subviews: subviews, wrapEpsilon: 0)
+        let widest = ceil(lines.map(\.width).max() ?? 0)
+        return CGSize(
+            width: limit.isFinite ? min(limit, widest) : widest,
+            height: ceil(lines.reduce(0) { $0 + $1.ascent + $1.descent })
+        )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let arrangement = arrange(subviews, width: bounds.width)
-        for (index, frame) in arrangement.frames.enumerated() where index < subviews.count {
-            subviews[index].place(
-                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                anchor: .topLeading, proposal: ProposedViewSize(frame.size))
-        }
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> Arrangement {
-        var out = Arrangement()
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowStart = 0
-        var rowHeight: CGFloat = 0
-
-        // Cierra la línea en curso: centra cada pieza en el alto de la línea y baja a la siguiente.
-        func closeRow() {
-            for i in rowStart..<out.frames.count {
-                out.frames[i].origin.y = y + (rowHeight - out.frames[i].height) / 2
+        let limit = max(bounds.width, proposal.width ?? bounds.width)
+        var y = bounds.minY
+        for row in rows(width: limit, subviews: subviews, wrapEpsilon: 0.5) {
+            var x = bounds.minX
+            for index in row.range {
+                let prop = self.proposal(for: subviews[index], width: limit)
+                let dimensions = subviews[index].dimensions(in: prop)
+                let base = baseline(of: dimensions)
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y + row.ascent - base),
+                    anchor: .topLeading, proposal: prop)
+                x += dimensions.width
             }
-            y += rowHeight
-            x = 0
-            rowHeight = 0
-            rowStart = out.frames.count
+            y += row.ascent + row.descent
         }
-
-        for subview in subviews {
-            var size = subview.sizeThatFits(.unspecified)
-            if size.width > width {
-                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            }
-            if x > 0, x + size.width > width { closeRow() }
-            out.frames.append(CGRect(x: x, y: y, width: size.width, height: size.height))
-            x += size.width
-            rowHeight = max(rowHeight, size.height)
-            out.size.width = max(out.size.width, x)
-        }
-        closeRow()
-        out.size.height = y
-        return out
     }
 }
 

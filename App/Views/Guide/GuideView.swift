@@ -56,6 +56,8 @@ private struct GuideTrackRow: View {
                             .titan(.meta)
                             .fontWeight(.semibold)
                             .foregroundStyle(Theme.label2)
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .overlay(Capsule().stroke(Theme.label3, lineWidth: 1))

@@ -14,6 +14,7 @@ struct SlideToConfirm: View {
     @State private var done = false
     @State private var confirmCount = 0
     @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 56
 
     private var height: CGFloat { min(max(scaledHeight, 56), 84) }
@@ -32,12 +33,13 @@ struct SlideToConfirm: View {
                 Text(title)
                     .titan(.option)
                     .foregroundStyle(Theme.label2)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.leading, thumb + 6)
-                    .padding(.trailing, 12)
-                    .opacity(done ? 0 : Double(1 - progress * 1.4))
+                    .padding(.leading, thumb + 14)
+                    .padding(.trailing, 14)
+                    .opacity(done ? 0 : Double(max(0, 1 - progress * 2.4)))
                 Circle()
                     .fill(tint)
                     .frame(width: thumb, height: thumb)

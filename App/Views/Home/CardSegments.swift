@@ -11,13 +11,14 @@ struct CardSegments: View {
     @Environment(\.motion) private var kit
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// Con tamaños de accesibilidad los segmentos en anchura fija se montaban unos sobre otros («Revolutimagin»,
-    /// «Trade…»): en una tira horizontal desplazable cada cápsula se lee entera y conserva 44 pt de alto mínimo.
+    /// Con tamaños de accesibilidad (o con 5 segmentos a letra muy grande) los segmentos en anchura fija se montaban
+    /// unos sobre otros («Revolutimagin», «Trade…»): en una tira horizontal desplazable cada cápsula se lee entera y
+    /// conserva 44 pt de alto mínimo.
     private var scrollsHorizontally: Bool {
         #if DEBUG
         if DemoMode.oldHomeAX { return false }
         #endif
-        return typeSize.isAccessibilitySize
+        return typeSize.isAccessibilitySize || (cards.count >= 5 && typeSize >= .xLarge)
     }
 
     var body: some View {
@@ -40,6 +41,7 @@ struct CardSegments: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle((selection ?? .all) == card ? Theme.label : Theme.label3)
+                        .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }

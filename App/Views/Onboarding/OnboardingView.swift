@@ -11,6 +11,7 @@ struct OnboardingView: View {
     let onFinish: (_ openBanksSettings: Bool) -> Void
 
     @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// El bloqueo y el montaje por capas, tal como los da la carcasa (`RootView`), en vez de deducirlos de la puerta.
     @Environment(\.shellReveal) private var shell
     /// Costura de la carcasa (`AppShellView`): si la marca del primer arranque vuela hasta aquí, la propia espera
@@ -160,48 +161,70 @@ struct OnboardingView: View {
     }
 
     private var topBar: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                ForEach(1...3, id: \.self) { index in
-                    ZStack {
-                        Capsule()
-                            .fill(Theme.raised)
-                            .frame(width: index == step ? 24 : 8, height: 8)
-                        if index == step {
-                            Capsule()
-                                .fill(Theme.label)
-                                .frame(width: 24, height: 8)
-                                .matchedGeometryEffect(id: "onboarding-dot", in: dotsNamespace)
-                        }
+        let stacked = typeSize.isAccessibilitySize
+        return Group {
+            if stacked {
+                VStack(spacing: 8) {
+                    HStack {
+                        Spacer()
+                        skipButton
+                    }
+                    stepDots
+                }
+            } else {
+                ZStack {
+                    stepDots
+                    HStack {
+                        Spacer()
+                        skipButton
                     }
                 }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Paso \(step) de 3")
-
-            HStack {
-                Spacer()
-                Button {
-                    onFinish(false)
-                } label: {
-                    Text("Saltar")
-                        .titan(.option)
-                        .foregroundStyle(Theme.label2)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityIdentifier("onboarding-skip")
             }
         }
         .padding(.horizontal, Theme.Space.gutter)
         .padding(.top, 8)
     }
 
+    private var stepDots: some View {
+        HStack(spacing: 8) {
+            ForEach(1...3, id: \.self) { index in
+                ZStack {
+                    Capsule()
+                        .fill(Theme.raised)
+                        .frame(width: index == step ? 24 : 8, height: 8)
+                    if index == step {
+                        Capsule()
+                            .fill(Theme.label)
+                            .frame(width: 24, height: 8)
+                            .matchedGeometryEffect(id: "onboarding-dot", in: dotsNamespace)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Paso \(step) de 3")
+    }
+
+    private var skipButton: some View {
+        Button {
+            onFinish(false)
+        } label: {
+            Text("Saltar")
+                .titan(.option)
+                .foregroundStyle(Theme.label2)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("onboarding-skip")
+    }
+
     private var stepTransition: AnyTransition {
         if motion.reduce {
-            return .opacity
+            return RollingDigits.sequentialFade(motion)
         }
         return .asymmetric(
             insertion: .move(edge: .trailing).combined(with: .opacity),

@@ -21,8 +21,11 @@ struct MonthSelector: View {
                 Text(title)
                     .titan(.cardTitle)
                     .foregroundStyle(Theme.label)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .id(title)
-                    .transition(.opacity)
+                    .transition(RollingDigits.sequentialFade(motion))
             }
             .animation(motion.calmAnimation(.enter), value: title)
             .frame(minHeight: 44)
@@ -92,13 +95,14 @@ struct SpendingSentences: View {
                     .transition(.identity)
             } else if counts {
                 CountingWholeEuros(text: text)
-                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    .transition(.identity)
             } else {
                 Text(text)
                     .privacySensitive()
-                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    .transition(.identity)
             }
         }
+        .transaction(value: hidden) { $0.animation = nil }
         .titan(.callout)
         .foregroundStyle(Theme.label2)
         .fixedSize(horizontal: false, vertical: true)

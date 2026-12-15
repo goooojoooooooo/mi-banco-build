@@ -134,12 +134,15 @@ struct TitaniumRefreshIndicator: View {
                 .scaleEffect(kit.reduce ? 1 : 0.7 + 0.3 * drawn)
                 .overlay(alignment: .bottom) {
                     if state.done {
-                        // Legible en el poco tiempo que está: 13 pt (crece con el tamaño de texto), blanco al 70 %.
+                        // Legible en el poco tiempo que está y se apaga antes de que la lista suba y «Tu dinero» ocupe
+                        // este espacio (nunca se superpone a «Tu dinero»).
                         Text("Al día")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.white.opacity(0.7))
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .fixedSize()
                             .offset(y: 16)
+                            .opacity(min(1, max(0, (gap - 46) / 18)))
                             .transition(.opacity)
                             .accessibilityIdentifier("home-refresh-done")
                     }

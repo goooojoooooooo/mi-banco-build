@@ -559,7 +559,7 @@ private struct BankHeaderBar: View {
                 BankMiniTitle(scroll: scroll, title: title, balanceCents: balanceCents, hidden: hidden, reduce: reduce)
                     .frame(height: 44)
                     // Sitio para el botón de volver a la izquierda (y lo mismo a la derecha, para quedar centrado).
-                    .padding(.horizontal, 76)
+                    .padding(.horizontal, 92)
                     // Con Reducir movimiento (sin recorrido), su llegada y su ida también son un fundido.
                     .animation(reduce ? fade : nil, value: BankHeaderMath.miniTitle(p))
             }
@@ -589,6 +589,7 @@ private struct BankMiniTitle: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.label)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if let balanceCents {
                     // Animaciones 1: si el saldo cambia con el título a la vista, rueda (nunca al aparecer). Con el ojo
                     // cerrado (el del dueño o el de la grabación), la máscara del kit: ninguna cifra montada.
@@ -604,8 +605,8 @@ private struct BankMiniTitle: View {
                         .accessibilityLabel(hidden ? "importe oculto" : formatEUR(balanceCents))
                 }
             }
-            // La barra es una guía de orientación: con letra enorme se queda en un tamaño que cabe en ella.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            // La barra es una guía de orientación: con letra grande se acota para caber dentro de los 44 pt sin pisar el botón de volver.
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(balanceCents.map { "\(title), \(spokenAmount($0, hidden: hidden))" } ?? title)
             .accessibilityAddTraits(.isHeader)

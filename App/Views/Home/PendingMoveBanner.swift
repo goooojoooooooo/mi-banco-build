@@ -13,6 +13,7 @@ struct PendingMoveBanner: View {
 
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !moves.isEmpty {
@@ -30,6 +31,7 @@ struct PendingMoveBanner: View {
         let targetName = accountBook.displayName(for: move.target)
         let isDone: Bool = if case .done = state { true } else { false }
         let hidden = preferences.privateMode
+        let stacked = typeSize.isAccessibilitySize
         let spoken: String = isDone
             ? "He visto salir \(spokenAmount(move.amountCents, hidden: hidden)) de \(move.from.displayName) para \(targetName)"
             : "Esperando: \(spokenAmount(move.amountCents, hidden: hidden)) de \(move.from.displayName) a \(targetName)"
@@ -40,25 +42,31 @@ struct PendingMoveBanner: View {
         let dismissLabel = hidden
             ? "Quitar el traspaso a \(targetName)"
             : "Quitar el traspaso de \(spokenAmount(move.amountCents, hidden: false)) a \(targetName)"
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
 
-        return HStack(spacing: 12) {
-            if isDone {
-                SuccessMark(size: 20)
-                    .transition(.opacity)
-            } else {
-                Image(systemName: "clock")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Theme.label2)
-                    .accessibilityHidden(true)
+        return rowLayout {
+            HStack(spacing: 12) {
+                if isDone {
+                    SuccessMark(size: 20)
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: "clock")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.label2)
+                        .accessibilityHidden(true)
+                }
+
+                // Sin fundido cruzado entre dos frases distintas mientras desaparece «Quitar» y cambia el ancho.
+                Text(sentence)
+                    .titan(.subtitle)
+                    .contentTransition(.identity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .privacySensitive()
+                    .accessibilityLabel(spoken)
             }
-
-            Text(sentence)
-                .titan(.subtitle)
-                .contentTransition(.opacity)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .privacySensitive()
-                .accessibilityLabel(spoken)
 
             if !isDone {
                 Button {
@@ -68,7 +76,9 @@ struct PendingMoveBanner: View {
                         .titan(.meta)
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.label2)
-                        .padding(.horizontal, 10)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, stacked ? 0 : 10)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }

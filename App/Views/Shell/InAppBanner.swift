@@ -24,6 +24,7 @@ struct InAppBanner: View {
 
     @Environment(\.motion) private var motion
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var dropped = false
     @State private var errorTick = 0
     @State private var open: CGFloat = 0
@@ -68,7 +69,7 @@ struct InAppBanner: View {
         }
         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
         .padding(.horizontal, 10)
-        .offset(y: dropped || motion.reduce ? 0 : -160)
+        .offset(y: dropped || motion.reduce ? 0 : -max(160, headHeight + 48))
         .opacity(motion.reduce ? (dropped ? 1 : 0) : 1)
         .task { await run() }
         .sensoryFeedback(Haptics.error, trigger: errorTick)
@@ -85,22 +86,31 @@ struct InAppBanner: View {
     }
 
     private var head: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                BankLogo(bank: arrival.bank, size: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(arrival.title)
-                        .titan(.option)
-                        .foregroundStyle(Theme.label)
-                        .lineLimit(1)
-                    Text("\(arrival.bank.displayName) · ahora")
-                        .titan(.meta)
-                        .foregroundStyle(Theme.label2)
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return Button(action: onOpen) {
+            layout {
+                HStack(spacing: 12) {
+                    BankLogo(bank: arrival.bank, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(arrival.title)
+                            .titan(.option)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(stacked ? 2 : 1)
+                            .fixedSize(horizontal: false, vertical: stacked)
+                        Text("\(arrival.bank.displayName) · ahora")
+                            .titan(.meta)
+                            .foregroundStyle(Theme.label2)
+                            .lineLimit(stacked ? 2 : 1)
+                    }
                 }
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 RollingAmount(cents: arrival.amountCents, style: .plain(sign: true))
                     .titan(.option)
                     .foregroundStyle(arrival.isIncome ? Theme.income : Theme.label)
+                    .layoutPriority(1)
             }
             .contentShape(Rectangle())
             .frame(minHeight: 44)
@@ -110,15 +120,23 @@ struct InAppBanner: View {
     }
 
     private func details(left: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        let stacked = typeSize.isAccessibilitySize
+        let balanceLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        let actionsLayout = stacked
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            balanceLayout {
                 Text("Te quedan").foregroundStyle(Theme.label2)
-                Spacer(minLength: 8)
+                if !stacked { Spacer(minLength: 8) }
                 RollingAmount(cents: left, revealed: leftRevealed)
                     .foregroundStyle(Theme.label)
+                    .layoutPriority(1)
             }
             .titan(.option)
-            HStack(spacing: 8) {
+            actionsLayout {
                 bannerAction("Añadir nota", action: onOpen)
                 bannerAction("No es mío", tint: Theme.warning, action: notMine)
             }
@@ -130,6 +148,10 @@ struct InAppBanner: View {
             Text(title)
                 .titan(.captionStrong)
                 .foregroundStyle(tint)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(.white.opacity(0.08), in: Capsule())
                 .contentShape(Capsule())

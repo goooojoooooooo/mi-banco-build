@@ -126,7 +126,7 @@ struct InvestmentsSection: View {
     }
 
     private var firstTimePricesAsk: some View {
-        let buttonsLayout = typeSize.isAccessibilitySize
+        let buttonsLayout = typeSize >= .xxLarge
             ? AnyLayout(VStackLayout(spacing: Theme.Space.small))
             : AnyLayout(HStackLayout(spacing: Theme.Space.small))
         return VStack(alignment: .leading, spacing: Theme.Space.row) {
@@ -150,8 +150,11 @@ struct InvestmentsSection: View {
                         .titan(.subtitle)
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.onTileSelected)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Theme.tileSelected, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -167,8 +170,11 @@ struct InvestmentsSection: View {
                         .titan(.subtitle)
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.label)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Theme.raised, in: Capsule())
                         .contentShape(Capsule())
                 }

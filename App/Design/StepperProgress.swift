@@ -45,7 +45,7 @@ struct StepperProgress: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Group {
-                if typeSize.isAccessibilitySize {
+                if typeSize >= .xxLarge {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(steps.indices, id: \.self) { i in
                             HStack(spacing: 12) {
@@ -146,9 +146,13 @@ struct StepperProgress: View {
                 case .below:
                     VStack(spacing: 6) {
                         node
-                        caption.multilineTextAlignment(.center).frame(width: 84)
+                        caption
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .frame(width: 78)
                     }
-                    // Los títulos no empujan las líneas: el nodo manda en el ancho y el título cabe en 84 pt.
+                    // Los títulos no empujan las líneas: el nodo manda en el ancho y el título cabe en 78 pt sin pisar vecinos.
                     .frame(width: 28, alignment: .top)
                 case .beside:
                     HStack(spacing: 12) {
@@ -301,6 +305,9 @@ struct StepPercentText: View {
                 .fontWeight(.semibold)
                 .monospacedDigit()
                 .foregroundStyle(Theme.label)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
                 .contentTransition(motion.reduce ? .opacity : (landsAtOnce ? .numericText(value: Double(value)) : .identity))
                 // Un 100 que llega sin cuenta (importar) cambia cifra a cifra (nunca dos números montados, como el «185»
                 // de un fundido cruzado) en los mismos 0,2 s que el relleno del último nodo.

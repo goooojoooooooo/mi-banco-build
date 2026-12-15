@@ -536,6 +536,7 @@ struct BriefingSheet: View {
                 closedParts: line.closedParts
             )
             .id(spokenNow ? "leyendo-\(line.id)" : line.id)
+            .transition(.identity)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if line.action != nil {
@@ -603,7 +604,8 @@ struct BriefingSheet: View {
     }
 
     private func seenSummaryRow(text: String, scrollProxy: ScrollViewProxy) -> some View {
-        let layout = typeSize.isAccessibilitySize
+        let stacked = typeSize >= .xxLarge
+        let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
@@ -626,12 +628,16 @@ struct BriefingSheet: View {
                 Text("Ver lo que he visto")
                     .titan(.captionStrong)
                     .foregroundStyle(Theme.label)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
                     .frame(minHeight: 44)
                     .background(Theme.raised, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(.pressable)
+            .layoutPriority(1)
             .accessibilityLabel("Ver lo que he visto")
             .accessibilityIdentifier("nyx-see-what-i-saw")
         }
@@ -747,7 +753,7 @@ struct BriefingSheet: View {
 
     private func interestCardView(_ card: InterestCard) -> some View {
         let liked = briefingModel.feedback(for: card.id) == .interested
-        let actionsLayout = typeSize.isAccessibilitySize
+        let actionsLayout = typeSize >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 8))
 
@@ -781,9 +787,11 @@ struct BriefingSheet: View {
                             .accessibilityHidden(true)
                         Text("Me interesa")
                             .titan(.captionStrong)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(liked ? Theme.canvas : Theme.label)
                     .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                     .frame(minHeight: 44)
                     .background(liked ? Theme.label : Theme.raised, in: Capsule())
                     .contentShape(Capsule())
@@ -811,9 +819,11 @@ struct BriefingSheet: View {
                             .accessibilityHidden(true)
                         Text("No me interesa")
                             .titan(.captionStrong)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(Theme.label2)
                     .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                     .frame(minHeight: 44)
                     .background(Theme.raised, in: Capsule())
                     .contentShape(Capsule())
@@ -1620,12 +1630,16 @@ private struct SpokenHighlight: ViewModifier {
     func body(content: Content) -> some View {
         let isCurrent = current == id
         content
-            .opacity(current == nil || isCurrent ? 1 : 0.45)
-            .background(
+            .animation(motion.fade) { view in
+                view.opacity(current == nil || isCurrent ? 1 : 0.45)
+            }
+            .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Theme.raised.opacity(isCurrent ? 1 : 0))
-                    .padding(-6))
-            .animation(motion.fade, value: current)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .animation(motion.fade, value: isCurrent)
+            }
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             #if DEBUG
             // Para las pruebas (lote final): qué línea DIBUJA ahora su resalte (la vista que lo pinta, no el modelo).

@@ -409,7 +409,7 @@ private struct CardFlyer: View {
                         .minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(Theme.label)
-                .frame(height: 34)
+                .frame(minHeight: 34)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
                 // Pegado al borde derecho de la tarjeta mientras se ensancha.

@@ -110,19 +110,20 @@ struct MonthChart: View {
                 month(points: series.current.map(scale.point))
             }
             if !ticks.isEmpty {
-                // La columna de etiquetas: tan ancha como la más ancha; cada una centrada en su línea.
-                ZStack(alignment: .topLeading) {
-                    Color.clear.frame(width: 0)
+                // La columna de etiquetas: tan ancha como la más ancha; cada una centrada en su línea y acotada al alto
+                // del gráfico para que ni se pisen en vertical ni bajen hacia la leyenda con letra grande.
+                ChartTicksLayout(unitYs: ticks.map(scale.y)) {
                     ForEach(ticks, id: \.self) { tick in
                         Text(hidden ? "•••" : formatEURWhole(tick))
                             .titan(.meta)
                             .foregroundStyle(Theme.label3)
                             .privacySensitive()
+                            .lineLimit(1)
                             .fixedSize()
-                            .alignmentGuide(.top) { d in d.height / 2 - Self.chartHeight * scale.y(tick) }
                     }
                 }
-                .frame(height: Self.chartHeight, alignment: .topLeading)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .frame(height: Self.chartHeight)
             }
         }
         .opacity(on ? 1 : 0)
@@ -232,6 +233,28 @@ private struct GridLine: Shape {
         path.move(to: CGPoint(x: rect.minX, y: y))
         path.addLine(to: CGPoint(x: rect.maxX, y: y))
         return path
+    }
+}
+
+/// Columna de etiquetas del eje vertical: coloca cada etiqueta centrada en su línea de rejilla (`unitY`), sin desplazarse
+/// fuera del alto del gráfico ni empujar el bloque hacia la leyenda inferior.
+private struct ChartTicksLayout: Layout {
+    let unitYs: [CGFloat]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let height = proposal.height ?? 124
+        return CGSize(width: ceil(width), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, subview) in subviews.enumerated() where index < unitYs.count {
+            let size = subview.sizeThatFits(.unspecified)
+            let half = size.height / 2
+            let idealY = bounds.minY + bounds.height * unitYs[index]
+            let clampedY = min(max(idealY, bounds.minY + half), bounds.maxY - half)
+            subview.place(at: CGPoint(x: bounds.minX, y: clampedY), anchor: .leading, proposal: .unspecified)
+        }
     }
 }
 

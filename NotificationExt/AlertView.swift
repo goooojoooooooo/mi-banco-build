@@ -72,7 +72,9 @@ struct AlertView: View {
                         .privacySensitive()
                         .foregroundStyle(Theme.label)
                         .lineLimit(stacked ? nil : 1)
+                        .minimumScaleFactor(stacked ? 1 : 0.8)
                         .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
                 }
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)

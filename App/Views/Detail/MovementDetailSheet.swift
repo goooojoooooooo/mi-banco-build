@@ -174,7 +174,11 @@ private struct DetailContent: View {
                                     .opacity(amountLanded ? 1 : 0)
                                     .animation(motion.fade, value: amountLanded)
                                 if snapshot.balances[movement.bank]?.estimated ?? false {
-                                    Text("estimado").titan(.meta).foregroundStyle(Theme.label3)
+                                    Text("estimado")
+                                        .titan(.meta)
+                                        .foregroundStyle(Theme.label3)
+                                        .lineLimit(1)
+                                        .fixedSize()
                                 }
                             }
                         }
@@ -193,7 +197,11 @@ private struct DetailContent: View {
                             Text(movement.bank.displayName)
                         }
                     }
-                    DetailPair(key: "Tipo", divided: true) { Text(kindText) }
+                    DetailPair(key: "Tipo", divided: true) {
+                        Text(kindText)
+                            .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     // Un traspaso entre tus cuentas no es gasto: no tiene categoría (la fila vuelve al apagar el interruptor).
                     if movement.kind == .payment && !snapshot.ownTransfers.contains(movement.id) {
                         CategoryPickerRow(movement: movement, current: snapshot.categories[movement.id] ?? .sinCategoria, model: model)

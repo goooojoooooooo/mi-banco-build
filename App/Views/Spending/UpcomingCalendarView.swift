@@ -208,26 +208,38 @@ struct UpcomingCalendarView: View {
             + (overdue.map { ", \($0)" } ?? "")
         // Lo que se dibuja: la cifra o, con el ojo cerrado, la máscara del kit («−•••,•• €»), no un desenfoque.
         let drawnAmount = hidden ? maskedEUR(-charge.cents, sign: false) : "\u{2212}\(formatEUR(charge.cents))"
-        return HStack(spacing: 12) {
-            MerchantTile(image: logo, symbol: "repeat", size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(charge.name)
-                    .titan(.option)
-                    .foregroundStyle(Theme.label)
-                if let overdue {
-                    Text("\(charge.bank.displayName) · \(overdue)")
-                        .titan(.meta)
-                        .foregroundStyle(Theme.warning)
-                } else {
-                    Text(charge.bank.displayName)
-                        .titan(.meta)
-                        .foregroundStyle(Theme.label3)
+        let stacked = typeSize.isAccessibilitySize
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return rowLayout {
+            HStack(spacing: 12) {
+                MerchantTile(image: logo, symbol: "repeat", size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(charge.name)
+                        .titan(.option)
+                        .foregroundStyle(Theme.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let overdue {
+                        Text("\(charge.bank.displayName) · \(overdue)")
+                            .titan(.meta)
+                            .foregroundStyle(Theme.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(charge.bank.displayName)
+                            .titan(.meta)
+                            .foregroundStyle(Theme.label3)
+                    }
                 }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(drawnAmount)
                 .titan(.option)
                 .foregroundStyle(Theme.label)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+                .padding(.leading, stacked ? 40 : 0)
                 .contentTransition(.identity)
                 .privacySensitive()
                 .accessibilityLabel(hidden ? "importe oculto" : "\u{2212}\(formatEUR(charge.cents))")
@@ -248,20 +260,32 @@ struct UpcomingCalendarView: View {
     private func incomeRow(_ income: ExpectedIncome, divided: Bool, hidden: Bool) -> some View {
         let spoken = "\(income.name), ingreso estimado en \(income.bank.displayName), \(spokenAmount(income.cents, hidden: hidden))"
         let drawnAmount = hidden ? maskedEUR(income.cents, sign: true) : "+\(formatEUR(income.cents))"
-        return HStack(spacing: 12) {
-            BankLogo(bank: income.bank, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(income.name)
-                    .titan(.option)
-                    .foregroundStyle(Theme.label)
-                Text("\(income.bank.displayName) · ingreso habitual")
-                    .titan(.meta)
-                    .foregroundStyle(Theme.label3)
+        let stacked = typeSize.isAccessibilitySize
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return rowLayout {
+            HStack(spacing: 12) {
+                BankLogo(bank: income.bank, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(income.name)
+                        .titan(.option)
+                        .foregroundStyle(Theme.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("\(income.bank.displayName) · ingreso habitual")
+                        .titan(.meta)
+                        .foregroundStyle(Theme.label3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(drawnAmount)
                 .titan(.option)
                 .foregroundStyle(Theme.income)
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+                .padding(.leading, stacked ? 40 : 0)
                 .contentTransition(.identity)
                 .privacySensitive()
                 .accessibilityLabel(hidden ? "importe oculto" : "+\(formatEUR(income.cents))")
@@ -375,7 +399,7 @@ struct UpcomingCalendarView: View {
 
     private func balancesFooter(day: UpcomingDay, hidden: Bool) -> some View {
         let ordered = BankID.allCases.filter { day.balanceAfter[$0] != nil }
-        let layout = typeSize.isAccessibilitySize
+        let layout = typeSize >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
         return VStack(alignment: .leading, spacing: 4) {
@@ -400,6 +424,8 @@ struct UpcomingCalendarView: View {
                             Text(bank.shortName)
                                 .titan(.caption)
                                 .foregroundStyle(Theme.label3)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             Text(drawn)
                                 .titan(.meta)
                                 .fontWeight(.medium)

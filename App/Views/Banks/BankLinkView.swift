@@ -567,7 +567,10 @@ struct BankLinkView: View {
                     .foregroundStyle(Theme.label)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 10) {
+                let resumeLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                resumeLayout {
                     Button {
                         resume()
                     } label: {
@@ -575,6 +578,10 @@ struct BankLinkView: View {
                             .titan(.option)
                             .fontWeight(.semibold)
                             .foregroundStyle(Theme.canvas)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(Theme.label, in: Capsule())
                             .contentShape(Capsule())
@@ -587,6 +594,10 @@ struct BankLinkView: View {
                         Text("Empezar de nuevo")
                             .titan(.option)
                             .foregroundStyle(Theme.label)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(Theme.raised, in: Capsule())
                             .contentShape(Capsule())
@@ -1004,7 +1015,6 @@ private struct BankLiveStatusText: View {
         }
     }
 
-    @ViewBuilder
     private func linesView(now: Date) -> some View {
         let computed = bankStatusLines(
             bank: bank,
@@ -1015,21 +1025,23 @@ private struct BankLiveStatusText: View {
             calendar: DateText.madridCalendar
         )
         let primary = syncing ? "Conectado · actualizando…" : computed.primary
-        Text(primary)
-            .titan(hasBalance ? .option : .sheetTitle)
-            .foregroundStyle(Theme.label)
-            .contentTransition(.numericText())
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, hasBalance ? 6 : 12)
-            .motionEntrance(2)
-
-        if let secondary = computed.secondary {
-            Text(secondary)
-                .titan(.subtitle)
-                .foregroundStyle(Theme.label2)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(primary)
+                .titan(hasBalance ? .option : .sheetTitle)
+                .foregroundStyle(Theme.label)
+                .contentTransition(.numericText())
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-                .motionEntrance(3)
+                .padding(.top, hasBalance ? 6 : 12)
+                .motionEntrance(2)
+
+            if let secondary = computed.secondary {
+                Text(secondary)
+                    .titan(.subtitle)
+                    .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+                    .motionEntrance(3)
+            }
         }
     }
 }

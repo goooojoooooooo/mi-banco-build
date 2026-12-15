@@ -501,4 +501,55 @@ private func madrid(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ m
         #expect(rows[0].symbol == "IE00B4L5Y983")
         #expect(rows[0].amountCents == -20_000)
     }
+
+    // MARK: - 10. Guardas contra colisiones de frases en SwiftUI (build 6)
+
+    private static var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    @Test func timelineViewStatusHelpersWrapMultipleLinesInVStack() throws {
+        let checks: [(path: String, marker: String)] = [
+            ("App/Views/SettingsView.swift", "private struct SettingsBankStatusText: View"),
+            ("App/Views/Home/AccountCardView.swift", "private struct CardBackStatusLines: View"),
+            ("App/Views/Banks/BankLinkView.swift", "private struct BankLiveStatusText: View"),
+        ]
+        for check in checks {
+            let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(check.path), encoding: .utf8)
+            let start = try #require(source.range(of: check.marker), "Falta \(check.marker) en \(check.path)")
+            let tail = String(source[start.lowerBound...])
+            // El bloque de la vista que envuelve el TimelineView debe apilar sus líneas en un VStack explícito.
+            let slice = String(tail.prefix(2_400))
+            #expect(slice.contains("VStack(alignment: .leading"),
+                    "\(check.marker) en \(check.path) debe envolver sus textos en VStack dentro de TimelineView para no solaparlos")
+            #expect(!slice.contains("@ViewBuilder\n    private func content(now:"),
+                    "\(check.marker) no debe devolver un TupleView sin VStack dentro de TimelineView")
+            #expect(!slice.contains("@ViewBuilder\n    private func linesView(now:"),
+                    "\(check.marker) no debe devolver un TupleView sin VStack dentro de TimelineView")
+        }
+    }
+
+    @Test func flowLayoutsAndCrossfadesGuardAgainstTextOverlap() throws {
+        let alerts = try String(contentsOf: Self.repoRoot.appendingPathComponent("App/Views/Alerts/AlertsView.swift"), encoding: .utf8)
+        let pStart = try #require(alerts.range(of: "struct ParagraphFlow: Layout"))
+        let pSlice = String(alerts[pStart.lowerBound...].prefix(2_500))
+        #expect(pSlice.contains("wrapEpsilon"), "ParagraphFlow debe aplicar margen frente al redondeo de píxel")
+        #expect(pSlice.contains("ceil("), "ParagraphFlow.sizeThatFits debe redondear hacia arriba")
+
+        let briefing = try String(contentsOf: Self.repoRoot.appendingPathComponent("App/Views/Briefing/BriefingLineView.swift"), encoding: .utf8)
+        let sStart = try #require(briefing.range(of: "private struct SentenceFlow: Layout"))
+        let sSlice = String(briefing[sStart.lowerBound...])
+        #expect(sSlice.contains("wrapEpsilon"), "SentenceFlow debe aplicar margen frente al redondeo de píxel")
+        #expect(sSlice.contains("ceil("), "SentenceFlow.sizeThatFits debe redondear hacia arriba")
+
+        let header = try String(contentsOf: Self.repoRoot.appendingPathComponent("App/Views/Spending/SpendingHeader.swift"), encoding: .utf8)
+        #expect(header.contains(".transaction(value: hidden)"),
+                "SpendingSentences no debe cruzar con opacidad la frase oculta y la visible al tocar el ojo")
+        #expect(header.contains("sequentialFade"),
+                "MonthSelector debe fundir en dos tiempos para no montar dos meses a la vez")
+    }
 }

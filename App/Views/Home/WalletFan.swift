@@ -34,6 +34,7 @@ struct WalletFan: View {
 
     @Environment(\.motion) private var motion
     @Environment(\.cardFlight) private var flight
+    @ScaledMetric(relativeTo: .headline) private var scaledRowHeight: CGFloat = 34
     /// Inicio ya está tapado por el negro (primer tiempo de la apertura).
     @State private var dark = false
     @State private var fanned = false
@@ -74,7 +75,10 @@ struct WalletFan: View {
             let count = max(cards.count, 1)
             let room = max(0, geo.size.height - headerHeight - Self.cardHeight - 24)
             let naturalStep = count > 1 ? room / CGFloat(count - 1) : 0
-            let step: CGFloat = count > 1 ? min(78, naturalStep) : 0
+            let minReadableStep = min(78, max(58, scaledRowHeight + 24))
+            let needsScroll = count > 1 && naturalStep < minReadableStep
+            let step: CGFloat = count > 1 ? (needsScroll ? minReadableStep : min(78, naturalStep)) : 0
+            let stackHeight = headerHeight + CGFloat(max(count - 1, 0)) * step + Self.cardHeight + 24
             // Donde está la tarjeta levantada, en las coordenadas de esta capa.
             let startY: CGFloat = (request.origin?.minY ?? frame.minY + 150) - frame.minY
             ZStack(alignment: .top) {
@@ -85,22 +89,48 @@ struct WalletFan: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: close)
                     .accessibilityHidden(true)
-                header
-                    .modifier(FanDrawnOpacity(opacity: headerIn && picked == nil ? 1 : 0, layer: .fan, active: probeActive, recording: recording))
-                    .offset(y: headerIn ? 0 : motion.distance(6))
-                ForEach(Array(cards.enumerated()), id: \.element) { index, card in
-                    FanCard(card: card, cents: cents(for: card), labelDelay: labelDelay(index),
-                            fanned: fanned, action: { pick(card) })
-                        .frame(height: Self.cardHeight)
-                        .padding(.horizontal, 28)
-                        .modifier(FlightSource(card: card))
-                        .modifier(FanPlacement(
-                            index: index, fanned: fanned,
-                            state: picked == nil ? .fanned : (picked == card ? .chosen : .dropped),
-                            startY: startY, slotY: headerHeight + CGFloat(index) * step,
-                            reduceDelay: reduceDelay))
-                        .zIndex(Double(index))
-                        .disabled(picked != nil || closing)
+                if needsScroll {
+                    ScrollView {
+                        ZStack(alignment: .top) {
+                            header
+                                .modifier(FanDrawnOpacity(opacity: headerIn && picked == nil ? 1 : 0, layer: .fan, active: probeActive, recording: recording))
+                                .offset(y: headerIn ? 0 : motion.distance(6))
+                            ForEach(Array(cards.enumerated()), id: \.element) { index, card in
+                                FanCard(card: card, cents: cents(for: card), labelDelay: labelDelay(index),
+                                        fanned: fanned, action: { pick(card) })
+                                    .frame(height: Self.cardHeight)
+                                    .padding(.horizontal, 28)
+                                    .modifier(FlightSource(card: card))
+                                    .modifier(FanPlacement(
+                                        index: index, fanned: fanned,
+                                        state: picked == nil ? .fanned : (picked == card ? .chosen : .dropped),
+                                        startY: startY, slotY: headerHeight + CGFloat(index) * step,
+                                        reduceDelay: reduceDelay))
+                                    .zIndex(Double(index))
+                                    .disabled(picked != nil || closing)
+                            }
+                        }
+                        .frame(width: geo.size.width, height: max(geo.size.height, stackHeight), alignment: .top)
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
+                    header
+                        .modifier(FanDrawnOpacity(opacity: headerIn && picked == nil ? 1 : 0, layer: .fan, active: probeActive, recording: recording))
+                        .offset(y: headerIn ? 0 : motion.distance(6))
+                    ForEach(Array(cards.enumerated()), id: \.element) { index, card in
+                        FanCard(card: card, cents: cents(for: card), labelDelay: labelDelay(index),
+                                fanned: fanned, action: { pick(card) })
+                            .frame(height: Self.cardHeight)
+                            .padding(.horizontal, 28)
+                            .modifier(FlightSource(card: card))
+                            .modifier(FanPlacement(
+                                index: index, fanned: fanned,
+                                state: picked == nil ? .fanned : (picked == card ? .chosen : .dropped),
+                                startY: startY, slotY: headerHeight + CGFloat(index) * step,
+                                reduceDelay: reduceDelay))
+                            .zIndex(Double(index))
+                            .disabled(picked != nil || closing)
+                    }
                 }
             }
         }

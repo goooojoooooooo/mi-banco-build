@@ -70,7 +70,7 @@ struct WeekBlock: View {
                 .padding(.top, Theme.Space.row)
         }
         .padding(.horizontal, Theme.Space.gutter)
-        .padding(.top, Theme.Space.gutter)
+        .padding(.top, stacked ? Theme.Space.gutter : 4)
         .padding(.bottom, Theme.Space.tight)
     }
 
@@ -222,20 +222,21 @@ private struct WeekBars: View {
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(week.days) { day in
                     let isToday = day.id == 6
+                    let peakAlign: Alignment = day.id == 0 ? .leading : (day.id == 6 ? .trailing : .center)
                     VStack(spacing: 6) {
-                        Group {
-                            if day.id == week.peakID {
-                                MaskedAmountText(roundedEUR(day.cents), masked: "•••")
-                                    .titan(.captionStrong)
-                                    .foregroundStyle(Theme.label2)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            } else {
-                                Text(" ")
-                                    .titan(.captionStrong)
-                                    .hidden()
+                        Text(" ")
+                            .titan(.captionStrong)
+                            .hidden()
+                            .frame(maxWidth: .infinity)
+                            .overlay(alignment: peakAlign) {
+                                if day.id == week.peakID {
+                                    MaskedAmountText(roundedEUR(day.cents), masked: "•••")
+                                        .titan(.captionStrong)
+                                        .foregroundStyle(Theme.label2)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
                             }
-                        }
                         ZStack(alignment: .bottom) {
                             Color.clear.frame(height: min(barArea, 64))
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -256,21 +257,28 @@ private struct WeekBars: View {
             HStack(alignment: .bottom, spacing: 9) {
                 ForEach(week.days) { day in
                     let isToday = day.id == 6
-                    VStack(spacing: 6) {
+                    let peakAlign: Alignment = day.id == 0 ? .leading : (day.id == 6 ? .trailing : .center)
+                    VStack(spacing: 3) {
+                        // Reserva el alto exacto del rótulo del pico encima de las barras: no sale hacia arriba
+                        // pisando el bloque anterior y, en los extremos (día 0 y hoy), se alinea hacia dentro.
+                        Text(" ")
+                            .titan(.captionStrong)
+                            .hidden()
+                            .frame(width: 14)
+                            .overlay(alignment: peakAlign) {
+                                if day.id == week.peakID {
+                                    MaskedAmountText(roundedEUR(day.cents), masked: "•••")
+                                        .titan(.captionStrong)
+                                        .foregroundStyle(Theme.label2)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
                         ZStack(alignment: .bottom) {
                             Color.clear.frame(width: 14, height: barArea)
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(isToday ? Theme.label : Theme.barIdle)
                                 .frame(width: 10, height: height(day, maxArea: barArea))
-                                .overlay(alignment: .top) {
-                                    if day.id == week.peakID {
-                                        MaskedAmountText(roundedEUR(day.cents), masked: "•••")
-                                            .titan(.captionStrong)
-                                            .foregroundStyle(Theme.label2)
-                                            .fixedSize()
-                                            .offset(y: -18)
-                                    }
-                                }
                         }
                         Text(day.initial)
                             .titan(.captionStrong)

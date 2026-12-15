@@ -177,9 +177,13 @@ final class NyxPresenceUITests: XCTestCase {
             let size = extra.isEmpty ? "tamaño normal" : "AX-XXXL"
             XCTAssertTrue(app.buttons["nyx-button"].waitForExistence(timeout: 20), "Falta nyx-button (\(size))")
             for tabName in ["Ajustes", "Gasto"] {
-                // Al bajar del todo, la barra de pestañas se encoge (iOS 26): se sube un poco para que vuelva.
+                // Al bajar del todo, la barra de pestañas se encoge en una pastilla (iOS 26): tocarla o subir la lista la despliega.
                 let tab = app.tabBars.buttons[tabName]
-                for _ in 0..<4 where !(tab.exists && tab.isHittable) { app.swipeDown(velocity: .fast) }
+                if !(tab.exists && tab.isHittable) {
+                    let collapsed = app.tabBars.buttons.firstMatch
+                    if collapsed.exists && collapsed.isHittable { collapsed.tap() }
+                }
+                for _ in 0..<6 where !(tab.exists && tab.isHittable) { app.swipeDown(velocity: .fast) }
                 XCTAssertTrue(tab.waitForExistence(timeout: 6), "Falta la pestaña \(tabName)")
                 tab.tap()
                 assertNothingUnderNyxButtonAtBottom("\(tabName) (\(size))")

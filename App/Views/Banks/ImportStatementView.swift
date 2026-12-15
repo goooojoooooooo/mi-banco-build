@@ -79,6 +79,7 @@ struct ImportStatementView: View {
 
     @Environment(\.motion) private var motion
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var applied = false
     @State private var errorText: String?
@@ -166,7 +167,10 @@ struct ImportStatementView: View {
 
                     if let latest = preview.statement.latestBalance {
                         let formattedBalance = formatEUR(latest.cents).replacingOccurrences(of: "-", with: "\u{2212}")
-                        HStack(spacing: 6) {
+                        let balanceLayout = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                            : AnyLayout(HStackLayout(spacing: 6))
+                        balanceLayout {
                             Text("Saldo del extracto:")
                                 .titan(.subtitle)
                                 .foregroundStyle(Theme.label2)
@@ -175,6 +179,8 @@ struct ImportStatementView: View {
                                 .titan(.subtitle)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(Theme.label)
+                                .lineLimit(1)
+                                .fixedSize()
                                 .contentTransition(.identity)
                                 .privacySensitive()
                                 // Las pruebas de toque ven este texto aunque su fila ignore a sus hijos: su etiqueta

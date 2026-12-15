@@ -132,6 +132,7 @@ struct MovementRowView: View {
                             .titan(.row)
                             .foregroundStyle(Theme.label)
                             .lineLimit(stacked ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: stacked)
                         if !row.subtitle.isEmpty || row.unconfirmed || movement.flaggedNotMine {
                             HStack(spacing: 4) {
                                 if movement.flaggedNotMine {
@@ -145,13 +146,16 @@ struct MovementRowView: View {
                                         Text("Sin confirmar por el banco")
                                             .foregroundStyle(Theme.warning)
                                             .lineLimit(stacked ? nil : 1)
+                                            .fixedSize(horizontal: false, vertical: stacked)
                                     } else {
                                         Text("\(row.subtitle)\(Text(" · Sin confirmar por el banco").foregroundStyle(Theme.warning))")
                                             .lineLimit(stacked ? nil : 1)
+                                            .fixedSize(horizontal: false, vertical: stacked)
                                     }
                                 } else if !row.subtitle.isEmpty {
                                     Text(row.subtitle)
                                         .lineLimit(stacked ? nil : 1)
+                                        .fixedSize(horizontal: false, vertical: stacked)
                                 }
                             }
                             .titan(.subtitle)
@@ -166,18 +170,18 @@ struct MovementRowView: View {
                     .foregroundStyle(amountColor)
                     .strikethrough(movement.flaggedNotMine, color: Theme.label3)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(stacked ? 0.75 : 1)
+                    .fixedSize(horizontal: !stacked, vertical: true)
                     // Apunta dónde está el importe en pantalla: el del detalle sale volando desde aquí. Solo
                     // apunta el marco (no cambia el diseño ni los toques) y se lee al tocar la fila, nunca al dibujar.
                     .detailAmountSource(id: movement.id)
                     .modifier(IncomeArrivalCheck(active: isFresh && movement.amountCents > 0))
                     // En una fila deslizada se apaga con la apertura (ver `SwipeAmountFade`); fuera de ella, nada.
                     .modifier(SwipeAmountFade())
-                    .padding(.leading, stacked ? tileSize + 14 : 0)
             }
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.vertical, 10)
-            .frame(minHeight: 64)
+            .frame(minHeight: stacked && openRow != nil ? 112 : 64)
             .freshArrivalBackground(isFresh)
             .overlay(alignment: .bottom) {
                 Rectangle()
@@ -466,7 +470,7 @@ struct UnreadRowView: View {
                             .titan(.row)
                             .foregroundStyle(Theme.label)
                         Text(shownText)
-                            .contentTransition(.opacity)
+                            .contentTransition(.identity)
                             .titan(.subtitle)
                             .foregroundStyle(Theme.label3)
                             .lineLimit(expanded ? nil : 2)

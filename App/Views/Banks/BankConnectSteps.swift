@@ -18,6 +18,7 @@ struct BankConnectedFlash: View {
 
     @Environment(\.motion) private var motion
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var popped = false
     @State private var counts = false
     @State private var burst = 0
@@ -85,12 +86,19 @@ struct BankConnectedFlash: View {
                 }
             }
 
-            HStack(spacing: 10) {
+            let actionsLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            actionsLayout {
                 Button(action: onShowMovements) {
                     Text("Ver movimientos")
                         .titan(.option)
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.onTileSelected)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(Theme.tileSelected, in: Capsule())
                         .contentShape(Capsule())
@@ -101,6 +109,10 @@ struct BankConnectedFlash: View {
                     Text("Listo")
                         .titan(.option)
                         .foregroundStyle(Theme.label)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(Theme.raised, in: Capsule())
                         .contentShape(Capsule())

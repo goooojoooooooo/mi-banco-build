@@ -17,7 +17,7 @@ struct CategoryPickerRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// D2: la ficha blanca de la elegida es UNA sola pieza que se desliza a la nueva al elegir.
     @Namespace private var selection
-    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 72
     @State private var expanded: Bool
     @State private var applyToMerchant: Bool
     @State private var selectTick = 0
@@ -87,15 +87,21 @@ struct CategoryPickerRow: View {
     }
 
     var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let headerLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            headerLayout {
                 Text("Categoría").foregroundStyle(Theme.label2)
-                Spacer(minLength: 8)
+                if !stacked { Spacer(minLength: 8) }
                 chip
             }
             .titan(.option)
             .fontWeight(.regular)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
+            .padding(.vertical, stacked ? 10 : 0)
             .frame(minHeight: 50)
 
             if expanded {

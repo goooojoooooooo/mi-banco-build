@@ -62,6 +62,7 @@ private struct PositionRowView: View {
                             .titan(.row)
                             .foregroundStyle(Theme.label)
                             .lineLimit(stacked ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: stacked)
                         subtitleView(stacked: stacked)
                     }
                 }
@@ -74,13 +75,14 @@ private struct PositionRowView: View {
                             .titan(.row)
                             .foregroundStyle(Theme.label)
                             .lineLimit(1)
-                            .fixedSize()
+                            .minimumScaleFactor(stacked ? 0.75 : 1)
+                            .fixedSize(horizontal: !stacked, vertical: true)
                     } else {
                         Text("Sin precio")
                             .titan(.subtitle)
                             .foregroundStyle(Theme.label3)
                             .lineLimit(1)
-                            .fixedSize()
+                            .fixedSize(horizontal: !stacked, vertical: true)
                     }
                     if let gainCents = value.gainCents {
                         let gainText = gainLabel(cents: gainCents, tenths: value.gainTenths)
@@ -88,10 +90,10 @@ private struct PositionRowView: View {
                             .titan(.meta)
                             .foregroundStyle(gainCents > 0 ? Theme.income : Theme.label2)
                             .lineLimit(1)
-                            .fixedSize()
+                            .minimumScaleFactor(0.75)
                     }
                 }
-                .padding(.leading, stacked ? tileSize + 14 : 0)
+                .padding(.leading, 0)
             }
             .padding(.horizontal, Theme.Space.gutter)
             .padding(.vertical, 10)
@@ -115,22 +117,42 @@ private struct PositionRowView: View {
 
     @ViewBuilder
     private func subtitleView(stacked: Bool) -> some View {
-        let shares = sharesText(value.position.shares)
-        let sessionLayout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 4))
-        sessionLayout {
-            MaskedAmountText(shares, masked: "•••")
-            if let tenths = PositionFormatting.todayTenths(for: value), let day = positionChangeDay {
-                if !stacked { Text("·") }
-                let sessionText = "\(formatPercentTenths(tenths, signed: true).replacingOccurrences(of: "-", with: "\u{2212}")) \(PositionFormatting.sessionShortLabel(changeDay: day))"
-                MaskedAmountText(sessionText, masked: "•••")
-                    .foregroundStyle(tenths > 0 ? Theme.income : Theme.label3)
+        let hidden = preferences.privateMode
+        let shares = hidden ? "•••" : sharesText(value.position.shares)
+        if let tenths = PositionFormatting.todayTenths(for: value), let day = positionChangeDay {
+            let sessionText = hidden
+                ? "•••"
+                : "\(formatPercentTenths(tenths, signed: true).replacingOccurrences(of: "-", with: "\u{2212}")) \(PositionFormatting.sessionShortLabel(changeDay: day))"
+            let sessionColor = (!hidden && tenths > 0) ? Theme.income : Theme.label3
+            if stacked {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(shares)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(sessionText)
+                        .foregroundStyle(sessionColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .titan(.subtitle)
+                .foregroundStyle(Theme.label3)
+                .contentTransition(.identity)
+                .privacySensitive()
+            } else {
+                Text("\(Text(verbatim: shares))\(Text(verbatim: " · "))\(Text(verbatim: sessionText).foregroundStyle(sessionColor))")
+                    .titan(.subtitle)
+                    .foregroundStyle(Theme.label3)
+                    .lineLimit(1)
+                    .contentTransition(.identity)
+                    .privacySensitive()
             }
+        } else {
+            Text(shares)
+                .titan(.subtitle)
+                .foregroundStyle(Theme.label3)
+                .lineLimit(stacked ? nil : 1)
+                .fixedSize(horizontal: false, vertical: stacked)
+                .contentTransition(.identity)
+                .privacySensitive()
         }
-        .titan(.subtitle)
-        .foregroundStyle(Theme.label3)
-        .lineLimit(stacked ? nil : 1)
     }
 
     private func sharesText(_ shares: Decimal) -> String {

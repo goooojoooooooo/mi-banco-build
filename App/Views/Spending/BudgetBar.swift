@@ -44,6 +44,9 @@ struct BudgetBar: View {
                 Text(hidden ? "••\u{00A0}%" : "\(status.percent)\u{00A0}%")
                     .titan(.callout)
                     .fontWeight(.medium)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
                     // El porcentaje va del color de la barra y cambia con ella: mismo instante, mismo fundido.
                     .foregroundStyle(barWarned ? Theme.warning : Theme.label)
                     .animation(motion.calmAnimation(.row), value: barWarned)

@@ -46,7 +46,7 @@ struct ArrivalHeroEffect: ViewModifier {
                 if let displayed, !hidden {
                     ArrivalBadge(pulse: displayed)
                         .id(displayed.token)
-                        .offset(y: -14)
+                        .offset(y: -4)
                 }
             }
             .onChange(of: pulse.token) { _, _ in react(hidden: hidden) }

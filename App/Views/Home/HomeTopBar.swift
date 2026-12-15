@@ -38,6 +38,8 @@ struct HomeTopBar: View {
                             .fontWeight(.medium)
                             .foregroundStyle(Theme.label)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize()
                             .padding(.horizontal, 16)
                             .frame(minHeight: 44)
                             .glassSurface(Capsule())

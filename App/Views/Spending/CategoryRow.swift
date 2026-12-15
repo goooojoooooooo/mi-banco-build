@@ -12,11 +12,13 @@ struct CategoryRow: View {
     var markName = "el mes anterior"
 
     @Environment(AppPreferences.self) private var preferences
-    /// Cabe «+1.234 %» al tamaño de letra que sea.
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Cabe «+1.234 %» al tamaño de letra que sea (tope para no aplastar la barra en AX).
     @ScaledMetric(relativeTo: .caption) private var changeWidth: CGFloat = 66
 
     var body: some View {
         let hidden = preferences.privateMode
+        let stacked = typeSize.isAccessibilitySize
         HStack(spacing: 14) {
             Image(systemName: row.category.symbolName)
                 .font(.system(size: 17, weight: .regular))
@@ -24,19 +26,40 @@ struct CategoryRow: View {
                 .frame(width: 40, height: 40)
                 .background(Theme.raised, in: .rect(cornerRadius: Theme.Radius.logoLarge, style: .continuous))
                 .accessibilityHidden(true)
-            VStack(spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(row.category.displayName)
-                        .titan(.row)
-                        .foregroundStyle(Theme.label)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
-                    Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
-                        .titan(.row)
-                        .foregroundStyle(Theme.label)
-                        .contentTransition(.identity)
-                        .privacySensitive()
+            VStack(alignment: .leading, spacing: 8) {
+                if stacked {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.category.displayName)
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                        // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
+                        Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .contentTransition(.identity)
+                            .privacySensitive()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(row.category.displayName)
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        // Con el ojo cerrado no se monta ninguna cifra: la máscara del kit («•••,•• €»), no un desenfoque.
+                        Text(hidden ? maskedEUR(row.cents, sign: false) : formatEUR(row.cents))
+                            .titan(.row)
+                            .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(1)
+                            .contentTransition(.identity)
+                            .privacySensitive()
+                    }
                 }
                 HStack(spacing: 10) {
                     SpendBar(name: row.category.displayName, fraction: row.fraction, previous: row.previousFraction, index: index)
@@ -45,7 +68,8 @@ struct CategoryRow: View {
                         .titan(.meta)
                         .foregroundStyle(Theme.label3)
                         .lineLimit(1)
-                        .frame(width: changeWidth, alignment: .trailing)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: min(changeWidth, 110), alignment: .trailing)
                         .contentTransition(.identity)
                         .privacySensitive()
                 }

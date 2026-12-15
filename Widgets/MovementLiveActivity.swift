@@ -172,6 +172,8 @@ struct MovementLiveActivity: Widget {
                                     Text("Te quedan\(state.showsEstimated ? " unos" : "")")
                                         .font(Theme.font(size: 13))
                                         .foregroundStyle(Theme.label2)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
                                 }
                                 IslandAnimatedText(text: state.balanceText, transition: state.balanceTransition, value: state.balanceCents)
                                     .font(Theme.font(size: state.showsBalance ? 26 : 15, weight: .semibold))
@@ -180,11 +182,13 @@ struct MovementLiveActivity: Widget {
                                     .privacySensitive()
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)
+                                    .layoutPriority(1)
                                 Spacer(minLength: 4)
                                 Text(state.bankName)
                                     .font(Theme.font(size: 13))
                                     .foregroundStyle(Theme.label2)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("\(state.spokenBalance).\(state.face.spokenExtras)")
@@ -273,13 +277,16 @@ private struct LockScreenView: View {
                         .animation(reduceMotion ? nil : liveSpring, value: state.lastAmountCents)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .padding(.trailing, 30)
+                        .layoutPriority(1)
+                        .padding(.trailing, 32)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if state.showsBalance {
                         Text("Te quedan\(state.showsEstimated ? " unos" : "")")
                             .font(Theme.font(size: subSize))
                             .foregroundStyle(Theme.card2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     Text(state.balanceText)
                         .font(Theme.font(size: state.showsBalance ? balanceSize : headlineSize, weight: .semibold))
@@ -290,11 +297,13 @@ private struct LockScreenView: View {
                         .animation(reduceMotion ? nil : liveSpring, value: state.balanceCents)
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     if state.showsBalance {
                         Text("en \(state.bankName)")
                             .font(Theme.font(size: subSize))
                             .foregroundStyle(Theme.card2)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     Spacer(minLength: 0)
                 }
@@ -320,6 +329,7 @@ private struct LockScreenView: View {
                                     .privacySensitive()
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
+                                    .layoutPriority(1)
                             }
                         }
                     }

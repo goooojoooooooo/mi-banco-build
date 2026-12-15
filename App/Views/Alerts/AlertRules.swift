@@ -184,6 +184,7 @@ private struct MorningTimeRow: View {
     @Environment(\.motion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.presentationGate) private var gate
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var validMinutes: Int {
         (0..<1_440).contains(minutes) ? minutes : defaultMorningBriefingMinutes
@@ -216,6 +217,10 @@ private struct MorningTimeRow: View {
     }
 
     var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.row))
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 guard scenePhase == .active, gate?.isLocked != true else { return }
@@ -223,21 +228,24 @@ private struct MorningTimeRow: View {
                     expanded.toggle()
                 }
             } label: {
-                HStack(spacing: Theme.Space.row) {
+                rowLayout {
                     Text("Hora del resumen")
                         .titan(.subtitle)
                         .foregroundStyle(Theme.label2)
-                    Spacer(minLength: Theme.Space.small)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !stacked { Spacer(minLength: Theme.Space.small) }
                     Text(formattedTime)
                         .titan(.option)
                         .fontWeight(.semibold)
                         .monospacedDigit()
                         .foregroundStyle(Theme.label)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Theme.raised, in: Capsule())
                 }
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.groupedRow)
@@ -256,7 +264,7 @@ private struct MorningTimeRow: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.leading, 60)
+        .padding(.leading, stacked ? 16 : 60)
         .padding(.trailing, 16)
         .padding(.bottom, 10)
         .animation(motion.calmAnimation(.snap), value: canShowWheel)
@@ -301,40 +309,49 @@ private struct ThresholdRow: View {
     @Environment(\.motion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.presentationGate) private var gate
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.small))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.row))
         VStack(alignment: .leading, spacing: Theme.Space.tight) {
-            HStack(spacing: Theme.Space.row) {
+            rowLayout {
                 Text(title)
                     .titan(.subtitle)
                     .foregroundStyle(Theme.label2)
-                Spacer(minLength: Theme.Space.small)
-                if saved {
-                    SavedCheck()
-                        .transition(.opacity)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !stacked { Spacer(minLength: Theme.Space.small) }
+                HStack(spacing: 8) {
+                    if saved {
+                        SavedCheck()
+                            .transition(.opacity)
+                    }
+                    MaskedAmountTextField(placeholder: "100,00 €", text: textBinding, hidden: preferences.privateMode, editing: focused)
+                        .titan(.option)
+                        .fontWeight(.semibold)
+                        .multilineTextAlignment(stacked ? .leading : .trailing)
+                        .keyboardType(.numbersAndPunctuation)
+                        .submitLabel(.done)
+                        .focused($focused)
+                        .onSubmit(commit)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 96, maxWidth: stacked ? .infinity : 128, minHeight: 44)
+                        .background(Theme.fieldFill.opacity(focused ? 1 : 0), in: .rect(cornerRadius: Theme.Radius.field))
+                        .animation(motion.calmAnimation(.pressIn), value: focused)
+                        .accessibilityLabel(title)
                 }
-                MaskedAmountTextField(placeholder: "100,00 €", text: textBinding, hidden: preferences.privateMode, editing: focused)
-                    .titan(.option)
-                    .fontWeight(.semibold)
-                    .multilineTextAlignment(.trailing)
-                    .keyboardType(.numbersAndPunctuation)
-                    .submitLabel(.done)
-                    .focused($focused)
-                    .onSubmit(commit)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 96, maxWidth: 128, minHeight: 44)
-                    .background(Theme.fieldFill.opacity(focused ? 1 : 0), in: .rect(cornerRadius: Theme.Radius.field))
-                    .animation(motion.calmAnimation(.pressIn), value: focused)
-                    .accessibilityLabel(title)
             }
             if let problem {
                 Text(problem)
                     .titan(.meta)
                     .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
         }
-        .padding(.leading, 60)
+        .padding(.leading, stacked ? 16 : 60)
         .padding(.trailing, 16)
         .padding(.bottom, 10)
         .contentShape(Rectangle())

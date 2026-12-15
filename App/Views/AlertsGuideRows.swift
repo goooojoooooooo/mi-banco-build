@@ -52,7 +52,8 @@ struct AlertsGuideRows: View {
                                 .titan(.option)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(.black)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .lineLimit(1)
+                                .fixedSize()
                                 .transition(.opacity)
                         }
                     }
@@ -60,6 +61,7 @@ struct AlertsGuideRows: View {
                     .padding(.horizontal, collapsed ? 0 : 20)
                     .padding(.vertical, collapsed ? 0 : 8)
                     .background(.white, in: Capsule())
+                    .clipShape(Capsule())
                     .contentShape(Capsule())
                     .animation(motion.calmAnimation(.row), value: collapsed)
                     .animation(motion.fade, value: testState)

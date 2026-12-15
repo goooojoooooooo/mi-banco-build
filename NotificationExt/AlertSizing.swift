@@ -11,10 +11,13 @@ enum AlertSizing {
 
     /// El alto que pide el contenido de `model` con este ancho, o nil si no hay ancho o la medida no sirve (entonces la
     /// plataforma se queda con el hueco mínimo del Info.plist y el texto del aviso se ve igual).
-    static func fittedHeight(model: AlertModel, width: CGFloat) -> CGFloat? {
+    static func fittedHeight(model: AlertModel, width: CGFloat, traitCollection: UITraitCollection? = nil) -> CGFloat? {
         guard width > 0 else { return nil }
         guard !AlertView.lines(model).isEmpty else { return nothingToAdd }
         let probe = UIHostingController(rootView: AlertView(model: model, measuring: true))
+        if let traitCollection {
+            probe.traitOverrides.preferredContentSizeCategory = traitCollection.preferredContentSizeCategory
+        }
         let fitted = probe.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         return usable(fitted.height, width: width)
     }

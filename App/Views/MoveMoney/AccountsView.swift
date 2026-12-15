@@ -159,32 +159,43 @@ struct AccountsView: View {
         let stacked = typeSize.isAccessibilitySize
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                BankLogo(bank: bank, size: 28)
-                Text(bank.displayName)
-                    .titan(.option)
-                    .foregroundStyle(Theme.label)
-                Spacer(minLength: 0)
+            let headerLayout = stacked
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 12))
+            headerLayout {
+                HStack(spacing: 12) {
+                    BankLogo(bank: bank, size: 28)
+                    Text(bank.displayName)
+                        .titan(.option)
+                        .foregroundStyle(Theme.label)
+                }
+                if !stacked { Spacer(minLength: 0) }
                 Button(iban == nil ? "Añadir IBAN" : "Editar") {
                     startEditingIBAN(bank)
                 }
                 .titan(.meta)
                 .foregroundStyle(Theme.label2)
-                .frame(minWidth: 44, minHeight: 44)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 44, minHeight: 44, alignment: stacked ? .leading : .trailing)
                 .contentShape(Rectangle())
                 .buttonStyle(.pressable)
                 .accessibilityIdentifier("accounts-edit-iban-\(bank.rawValue)")
             }
 
             if let iban {
-                HStack(spacing: 10) {
+                let ibanLayout = stacked
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                ibanLayout {
                     Text(isRevealed ? formatIBAN(iban) : maskedIBAN(iban))
                         .titan(.subtitle)
                         .foregroundStyle(isRevealed ? Theme.label : Theme.label2)
                         .monospacedDigit()
-                        .lineLimit(isRevealed ? 2 : 1)
+                        .lineLimit(stacked || isRevealed ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
                         .privacySensitive()
-                    Spacer(minLength: 8)
+                    if !stacked { Spacer(minLength: 8) }
                     Button {
                         // Con VoiceOver el doble toque alterna; sin VoiceOver la pulsación mantenida se sigue en `HoldRevealButtonStyle` (U27).
                         guard UIAccessibility.isVoiceOverRunning, canReveal else { return }
@@ -194,6 +205,8 @@ struct AccountsView: View {
                             .titan(.meta)
                             .fontWeight(.medium)
                             .foregroundStyle(Theme.label)
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 14)
                             .frame(minWidth: 44, minHeight: 44)
                             .background(Theme.raised, in: Capsule())
@@ -245,44 +258,55 @@ struct AccountsView: View {
                             .foregroundStyle(Theme.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    HStack(spacing: 10) {
-                        Button {
-                            commitIBAN(bank)
-                        } label: {
-                            Text("Guardar")
-                                .titan(.subtitle)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(Theme.onTileSelected)
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 44)
-                                .background(Theme.tileSelected, in: Capsule())
-                                .opacity(draftEmpty ? 0.45 : 1)
-                                .contentShape(Capsule())
+                    let buttonsLayout = typeSize >= .xLarge
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                        : AnyLayout(HStackLayout(spacing: 10))
+                    buttonsLayout {
+                        HStack(spacing: 10) {
+                            Button {
+                                commitIBAN(bank)
+                            } label: {
+                                Text("Guardar")
+                                    .titan(.subtitle)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Theme.onTileSelected)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .background(Theme.tileSelected, in: Capsule())
+                                    .opacity(draftEmpty ? 0.45 : 1)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.pressable)
+                            .disabled(draftEmpty)
+                            Button {
+                                editingIBANBank = nil
+                                ibanDraft = ""
+                                ibanError = nil
+                                focusedField = nil
+                            } label: {
+                                Text("Cancelar")
+                                    .titan(.subtitle)
+                                    .foregroundStyle(Theme.label2)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.pressable)
                         }
-                        .buttonStyle(.pressable)
-                        .disabled(draftEmpty)
-                        Button {
-                            editingIBANBank = nil
-                            ibanDraft = ""
-                            ibanError = nil
-                            focusedField = nil
-                        } label: {
-                            Text("Cancelar")
-                                .titan(.subtitle)
-                                .foregroundStyle(Theme.label2)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.pressable)
                         if iban != nil {
-                            Spacer(minLength: 4)
+                            if typeSize < .xLarge { Spacer(minLength: 4) }
                             Button {
                                 removeIBAN(bank)
                             } label: {
                                 Text("Quitar IBAN")
                                     .titan(.subtitle)
                                     .foregroundStyle(Theme.warning)
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .padding(.horizontal, 10)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
@@ -350,27 +374,36 @@ struct AccountsView: View {
     private func payeeRow(_ payee: Payee) -> some View {
         let canReveal = scenePhase == .active && gate?.isLocked != true && !preferences.privateMode
         let isRevealed = revealedPayee == payee.id && canReveal
-        return HStack(spacing: 12) {
-            ContactMonogramTile(name: payee.name, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(payee.name)
-                    .titan(.option)
-                    .foregroundStyle(Theme.label)
-                if let iban = payee.iban {
-                    Text(isRevealed ? formatIBAN(iban) : maskedIBAN(iban))
-                        .titan(.meta)
-                        .foregroundStyle(isRevealed ? Theme.label : Theme.label3)
-                        .privacySensitive()
-                }
-                if let phone = payee.phone {
-                    Text(isRevealed ? phone : maskedPhone(phone))
-                        .titan(.meta)
-                        .foregroundStyle(isRevealed ? Theme.label : Theme.label3)
-                        .privacySensitive()
-                        .accessibilityLabel(isRevealed ? phone : spokenMaskedPhone(phone))
+        let stacked = typeSize.isAccessibilitySize
+        let rowLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return rowLayout {
+            HStack(spacing: 12) {
+                ContactMonogramTile(name: payee.name, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(payee.name)
+                        .titan(.option)
+                        .foregroundStyle(Theme.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let iban = payee.iban {
+                        Text(isRevealed ? formatIBAN(iban) : maskedIBAN(iban))
+                            .titan(.meta)
+                            .foregroundStyle(isRevealed ? Theme.label : Theme.label3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .privacySensitive()
+                    }
+                    if let phone = payee.phone {
+                        Text(isRevealed ? phone : maskedPhone(phone))
+                            .titan(.meta)
+                            .foregroundStyle(isRevealed ? Theme.label : Theme.label3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .privacySensitive()
+                            .accessibilityLabel(isRevealed ? phone : spokenMaskedPhone(phone))
+                    }
                 }
             }
-            Spacer(minLength: 8)
+            if !stacked { Spacer(minLength: 8) }
             if payee.iban != nil || payee.phone != nil {
                 Button {
                     guard UIAccessibility.isVoiceOverRunning, canReveal else { return }
@@ -380,6 +413,8 @@ struct AccountsView: View {
                         .titan(.meta)
                         .fontWeight(.medium)
                         .foregroundStyle(Theme.label)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 14)
                         .frame(minWidth: 44, minHeight: 44)
                         .background(Theme.raised, in: Capsule())

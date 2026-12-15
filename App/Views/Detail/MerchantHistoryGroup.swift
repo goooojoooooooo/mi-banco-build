@@ -9,47 +9,77 @@ struct MerchantHistoryGroup: View {
     let current: UUID
 
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var dateWidth: CGFloat = 62
 
     var body: some View {
         let hidden = preferences.privateMode
+        let stacked = typeSize.isAccessibilitySize
         let largest = max(recent.map { abs($0.amountCents) }.max() ?? 1, 1)
+        let amountText = hidden
+            ? maskedEUR(history.totalThisMonthCents, sign: false)
+            : formatEUR(history.totalThisMonthCents)
         DetailGroup {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    Text(headline)
-                    if history.countThisMonth > 0 {
-                        Text(", ")
-                        // Con el ojo cerrado no se monta la cifra: se dibuja su máscara.
-                        MaskedText(cents: history.totalThisMonthCents, hidden: hidden)
-                    }
-                }
-                .titan(.option)
-                .foregroundStyle(Theme.label)
+                // Un solo `Text` fluido: con texto grande salta por palabras completas en vez de partir el importe en columnas.
+                Text(history.countThisMonth > 0 ? "\(headline), \(amountText)" : headline)
+                    .titan(.option)
+                    .foregroundStyle(Theme.label)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.identity)
+                    .privacySensitive()
                 Text(subline)
                     .titan(.subtitle)
                     .foregroundStyle(Theme.label2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
                 if recent.count > 1 {
-                    VStack(spacing: 7) {
+                    VStack(spacing: stacked ? 10 : 7) {
                         ForEach(Array(recent.enumerated()), id: \.element.id) { index, m in
                             let isCurrent = m.id == current
-                            HStack(spacing: 10) {
-                                Text(DateText.day(m.date))
-                                    .frame(width: 62, alignment: .leading)
-                                GeometryReader { geo in
-                                    HistoryBar(
-                                        index: index, color: isCurrent ? Theme.label : .white.opacity(0.22),
-                                        width: geo.size.width * CGFloat(abs(m.amountCents)) / CGFloat(largest))
-                                        .frame(maxHeight: .infinity)
+                            if stacked {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(DateText.day(m.date))
+                                        Spacer(minLength: 8)
+                                        MaskedText(cents: abs(m.amountCents), hidden: hidden)
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                    }
+                                    GeometryReader { geo in
+                                        HistoryBar(
+                                            index: index, color: isCurrent ? Theme.label : .white.opacity(0.22),
+                                            width: geo.size.width * CGFloat(abs(m.amountCents)) / CGFloat(largest))
+                                            .frame(maxHeight: .infinity)
+                                    }
+                                    .frame(height: 16)
+                                    .clipped()
                                 }
-                                .frame(height: 16)
-                                // I-1: la barra nunca sale de su hueco (no pisa el importe de al lado).
-                                .clipped()
-                                MaskedText(cents: abs(m.amountCents), hidden: hidden)
-                                    .frame(minWidth: 66, alignment: .trailing)
+                                .titan(.subtitle)
+                                .foregroundStyle(isCurrent ? Theme.label : Theme.label2)
+                            } else {
+                                HStack(spacing: 10) {
+                                    Text(DateText.day(m.date))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(width: min(dateWidth, 84), alignment: .leading)
+                                    GeometryReader { geo in
+                                        HistoryBar(
+                                            index: index, color: isCurrent ? Theme.label : .white.opacity(0.22),
+                                            width: geo.size.width * CGFloat(abs(m.amountCents)) / CGFloat(largest))
+                                            .frame(maxHeight: .infinity)
+                                    }
+                                    .frame(height: 16)
+                                    // I-1: la barra nunca sale de su hueco (no pisa el importe de al lado).
+                                    .clipped()
+                                    MaskedText(cents: abs(m.amountCents), hidden: hidden)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                        .frame(minWidth: 66, alignment: .trailing)
+                                }
+                                .titan(.subtitle)
+                                .foregroundStyle(isCurrent ? Theme.label : Theme.label2)
                             }
-                            .titan(.subtitle)
-                            .foregroundStyle(isCurrent ? Theme.label : Theme.label2)
                         }
                     }
                     .padding(.top, 10)

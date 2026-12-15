@@ -505,7 +505,7 @@ struct SettingsView: View {
         })
     }
 
-    /// "Diagnóstico: datos en grupo compartido · Versión 1.0.0 (5)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
+    /// "Diagnóstico: datos en grupo compartido · Versión 1.0.0 (6)\nAbrir bancos: Revolut sí · imagin no · Trade Republic sí"
     private func diagnostics(slice: SettingsSlice) -> String {
         let place = SharedStore.location == .appGroup ? "grupo compartido" : "carpeta de la app"
         let info = Bundle.main.infoDictionary
@@ -689,6 +689,8 @@ private struct BalanceRow: View {
                         .titan(.option)
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.label)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 10)
                         .frame(minHeight: 40)
                         .contentTransition(.identity)
@@ -756,20 +758,22 @@ private struct SettingsBankStatusText: View {
         }
     }
 
-    @ViewBuilder
     private func content(now: Date) -> some View {
         let primaryStatus = primary(now: now)
-        Text(primaryStatus)
-            .titan(.meta)
-            .foregroundStyle(Theme.label3)
-            .contentTransition(.opacity)
-            .animation(motion.calmAnimation(.row), value: primaryStatus)
-        if let note = refreshNote(now: now) {
-            Text(note)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(primaryStatus)
                 .titan(.meta)
                 .foregroundStyle(Theme.label3)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
+                .contentTransition(.opacity)
+                .animation(motion.calmAnimation(.row), value: primaryStatus)
+            if let note = refreshNote(now: now) {
+                Text(note)
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings-bank-note-\(bank.rawValue)")
+            }
         }
     }
 
@@ -807,10 +811,16 @@ private struct BalanceRowStatusText: View {
     var body: some View {
         if active && isConnected {
             TimelineView(.everyMinute) { _ in
-                Text(status(now: AppClock.now)).titan(.meta).foregroundStyle(Theme.label3)
+                Text(status(now: AppClock.now))
+                    .titan(.meta)
+                    .foregroundStyle(Theme.label3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            Text(status(now: AppClock.now)).titan(.meta).foregroundStyle(Theme.label3)
+            Text(status(now: AppClock.now))
+                .titan(.meta)
+                .foregroundStyle(Theme.label3)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -867,6 +877,7 @@ private struct SavingsRow: View {
 
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.motion) private var motion
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// La hoja única de `RootView` tapa la fila: un cambio de saldo se guarda para rodar cuando se vea.
     @Environment(\.singleSheetOpen) private var sheetOpen
     /// Animaciones (ronda «vídeos»): la cifra que se enseña mientras una hoja tapa la fila (nil = la del libro). Al
@@ -878,40 +889,52 @@ private struct SavingsRow: View {
 
     var body: some View {
         let hidden = preferences.privateMode
+        let stacked = typeSize.isAccessibilitySize
+        let contentLayout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.small))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: Theme.Space.row))
         let status = savings.map { savingsStatusText(annualRateBasisPoints: $0.annualRateBasisPoints, hidden: hidden) }
             ?? "Revolut no la comparte: pon su saldo una vez"
         Button(action: onOpen) {
             HStack(spacing: Theme.Space.row) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(savings == nil ? "Añadir cuenta remunerada" : "Cuenta remunerada")
-                        .titan(.option)
-                        .foregroundStyle(Theme.label)
-                    Text(status)
-                        .titan(.meta)
-                        .foregroundStyle(Theme.label3)
-                        .fixedSize(horizontal: false, vertical: true)
+                contentLayout {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(savings == nil ? "Añadir cuenta remunerada" : "Cuenta remunerada")
+                            .titan(.option)
+                            .foregroundStyle(Theme.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(status)
+                            .titan(.meta)
+                            .foregroundStyle(Theme.label3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !stacked { Spacer(minLength: Theme.Space.small) }
+                    if confirmed || savings != nil {
+                        HStack(spacing: 8) {
+                            if confirmed {
+                                SavedCheck()
+                                    .transition(.opacity)
+                            }
+                            if let savings {
+                                // Rueda solo cuando CAMBIA (no al aparecer: `countsUp` falso). Con el ojo cerrado (también el de la
+                                // grabación de pantalla, que `RollingAmount` lee de las preferencias) es la máscara de siempre.
+                                RollingAmount(cents: held ?? savings.cents, countsUp: false)
+                                    .titan(.option)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Theme.label)
+                                    .accessibilityIdentifier("settings-savings-amount")
+                            }
+                        }
+                    }
                 }
-                Spacer(minLength: Theme.Space.small)
-                if confirmed {
-                    SavedCheck()
-                        .transition(.opacity)
-                }
-                if let savings {
-                    // Rueda solo cuando CAMBIA (no al aparecer: `countsUp` falso). Con el ojo cerrado (también el de la
-                    // grabación de pantalla, que `RollingAmount` lee de las preferencias) es la máscara de siempre.
-                    RollingAmount(cents: held ?? savings.cents, countsUp: false)
-                        .titan(.option)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.label)
-                        .accessibilityIdentifier("settings-savings-amount")
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.passive)
                     .accessibilityHidden(true)
             }
-            // Sangrada bajo el logo de Revolut (30 pt + 14 de separación).
-            .padding(.leading, 44)
+            // Sangrada bajo el logo de Revolut (30 pt + 14 de separación); en accesibilidad aprovecha todo el ancho.
+            .padding(.leading, stacked ? 0 : 44)
             .padding(.vertical, 4)
             .frame(minHeight: 52)
             .contentShape(Rectangle())

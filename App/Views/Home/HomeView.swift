@@ -91,6 +91,7 @@ struct HomeView: View {
         Section {
             if card == .investments, let summary = portfolio.summary {
                 PositionRows(summary: summary, onOpen: openPosition)
+                    .background(Theme.canvas)
                     .listOpacity(listAlpha)
             } else {
                 QuickActions(

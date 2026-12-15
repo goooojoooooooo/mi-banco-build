@@ -45,7 +45,7 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     /// no tiene nada que añadir al texto del aviso.
     private func fitHeight() {
         let width = view.bounds.width
-        guard let height = AlertSizing.fittedHeight(model: model, width: width) else { return }
+        guard let height = AlertSizing.fittedHeight(model: model, width: width, traitCollection: traitCollection) else { return }
         lastFittedWidth = width
         if abs(height - preferredContentSize.height) > 0.5 || abs(width - preferredContentSize.width) > 0.5 {
             preferredContentSize = CGSize(width: width, height: height)
